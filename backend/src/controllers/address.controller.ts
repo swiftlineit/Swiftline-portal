@@ -18,6 +18,7 @@ import {
   getPlaceAddressDetails,
   validateUkAddressWithPaf
 } from "../services/idealPostcodes.service.js";
+import { canonicalDpdCountryCode } from "../services/als/alsPayload.service.js";
 import { validateShipmentDraftFields } from "../services/shipmentValidation.service.js";
 import {
   assertShipmentDraftMutationAllowed,
@@ -655,6 +656,18 @@ export async function confirmValidatedAddress(request: Request, response: Respon
     });
   }
 
+  // Keep the destination the booker actually selected. The previous code wrote
+  // "GB"/"United Kingdom" unconditionally, so confirming a non-UK address
+  // silently turned it into a UK shipment and made the carrier-label decision
+  // disagree with the destination. Only the UK aliases are canonicalised here.
+  const enteredCountryCode = canonicalDpdCountryCode(draft.consigneeEnteredAddress.countryCode);
+  const validatedCountry = {
+    countryCode: enteredCountryCode,
+    countryName: enteredCountryCode === "GB"
+      ? "United Kingdom"
+      : (draft.consigneeEnteredAddress.countryName || enteredCountryCode)
+  };
+
   draft.consigneeValidatedAddress = usingSuggested
     ? mergeSelectedAddressWithDraft(draft.consigneeEnteredAddress, {
       addressLine1: suggestedAddress?.addressLine1 ?? draft.consigneeEnteredAddress.addressLine1,
@@ -662,13 +675,14 @@ export async function confirmValidatedAddress(request: Request, response: Respon
       townOrCity: suggestedAddress?.townOrCity ?? draft.consigneeEnteredAddress.townOrCity,
       county: suggestedAddress?.county ?? draft.consigneeEnteredAddress.county ?? "",
       postcode: suggestedAddress?.postcode ?? draft.consigneeEnteredAddress.postcode,
+      // A suggested address only exists for a UK lookup, and the merge keeps
+      // the canonical UK country.
       countryCode: "GB",
       countryName: "United Kingdom"
     })
     : {
       ...draft.consigneeEnteredAddress,
-      countryCode: "GB",
-      countryName: "United Kingdom"
+      ...validatedCountry
     };
   draft.addressValidationStatus = "VALIDATED";
   draft.status = "ADDRESS_VALIDATED";

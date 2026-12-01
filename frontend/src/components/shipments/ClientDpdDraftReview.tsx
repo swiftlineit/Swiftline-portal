@@ -1389,15 +1389,16 @@ export default function ClientDpdDraftReview({
       }
 
       if (caughtError instanceof DpdLabelUnavailableError) {
-        const detail = caughtError.carrierErrors.length
-          ? `${caughtError.message} ${caughtError.carrierErrors.join(" ")}`
-          : caughtError.message;
-        setError(detail);
-        toast.error(detail);
+        // The server already returns customer-safe wording. Carrier errors are
+        // written for operations and can name the provider, so they must stay
+        // out of the browser entirely.
+        setError(caughtError.message);
+        toast.error(caughtError.message);
         return;
       }
 
       const message = caughtError instanceof Error ? caughtError.message : "Unable to create shipment.";
+      setError(message);
       toast.error(message);
     } finally {
       setPendingAction(null);

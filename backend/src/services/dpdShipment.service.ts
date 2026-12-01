@@ -43,7 +43,7 @@ import {
   createAlsDocket,
   isAlsEnabled,
 } from "./als/alsClient.service.js";
-import { isDpdLabelDestination } from "./als/alsPayload.service.js";
+import { resolveDpdLabelDestination } from "./als/alsPayload.service.js";
 import { isAlsDpdShippingLabelFormat } from "./als/alsLabelClassification.js";
 import { ensureShipmentInvoiceForDraft } from "./shipmentInvoice.service.js";
 import { notifyShipmentBooked } from "./shipmentBookedNotification.service.js";
@@ -798,6 +798,29 @@ async function createLabelForShipmentDraftInternal(
     });
   }
 
+  // The destination is decided once, from the entered address, because that is
+  // what the booker selected and what pricing used. A validated address may add
+  // postal detail, but it must agree with the entered country: a stale validated
+  // address would otherwise send a non-UK shipment to the carrier, or book a UK
+  // parcel without the carrier label it needs. This runs before any money is
+  // reserved, so a stale draft is stopped while it is still cleanly editable.
+  const dpdDestination = resolveDpdLabelDestination({
+    enteredCountryCode: lockedDraft.consigneeEnteredAddress?.countryCode,
+    validatedCountryCode: lockedDraft.consigneeValidatedAddress?.countryCode
+  });
+  if (dpdDestination.validatedCountryMismatch) {
+    await transitionShipmentDraftBooking({
+      shipmentDraftId: lockedDraft._id as mongoose.Types.ObjectId,
+      bookingAttemptId,
+      bookingState: "EDITABLE"
+    });
+    throw new DpdShipmentServiceError(
+      "The delivery address country changed after it was validated. Re-validate the address before booking this shipment.",
+      409,
+      { code: "ADDRESS_COUNTRY_MISMATCH" }
+    );
+  }
+
   // Every United Kingdom shipment is expected to carry a DPD label, because it
   // is what the parcel travels on. Whether ALS can actually produce one is a
   // separate question the carrier client answers: a switched-off or
@@ -806,7 +829,7 @@ async function createLabelForShipmentDraftInternal(
   // declining it explicitly after being shown why.
   const wantsDpdLabel = !operatorBooking
     && !paymentContext.skipDpdLabel
-    && isDpdLabelDestination(payload.consignee.countryCode);
+    && dpdDestination.requestsDpdLabel;
 
   const pricing = await measureShipmentBookingStage(
     timings,
@@ -2019,7 +2042,18 @@ export async function generateDpdLabelForExistingShipment(
 
   const draft = await ShipmentDraft.findById(initialShipment.shipmentDraftId).exec();
   if (!draft) throw new DpdShipmentServiceError("Shipment draft not found.", 404);
-  if (!isDpdLabelDestination(draft.consigneeEnteredAddress.countryCode)) {
+  const dpdDestination = resolveDpdLabelDestination({
+    enteredCountryCode: draft.consigneeEnteredAddress?.countryCode,
+    validatedCountryCode: draft.consigneeValidatedAddress?.countryCode
+  });
+  if (dpdDestination.validatedCountryMismatch) {
+    throw new DpdShipmentServiceError(
+      "The delivery address country changed after it was validated. Re-validate the address before requesting a DPD label.",
+      409,
+      { code: "ADDRESS_COUNTRY_MISMATCH" }
+    );
+  }
+  if (!dpdDestination.requestsDpdLabel) {
     throw new DpdShipmentServiceError(
       "A DPD carrier label is only available for a supported DPD destination.",
       409

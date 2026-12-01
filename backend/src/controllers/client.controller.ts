@@ -91,7 +91,8 @@ import { normalizeParcelItems } from "../services/parcelItems.service.js";
 import { clientCanAccessShipmentDraft } from "../services/shipmentDraftPolicy.service.js";
 import { isDpdBookingEnabled } from "../services/bookingPause.service.js";
 import { getOperatorContext } from "../middleware/operatorContext.middleware.js";
-import { isDpdLabelDestination } from "../services/als/alsPayload.service.js";
+import { resolveDpdLabelDestination } from "../services/als/alsPayload.service.js";
+import { clientDpdLabelFailureMessage } from "../services/dpdLabelClientMessage.service.js";
 import { getTenantContext } from "../services/tenantScope.service.js";
 import { refundUnallocatedShipmentDirectPayment } from "../services/prepaid/shipmentDirectPayments.service.js";
 import {
@@ -107,15 +108,6 @@ function getAuthenticatedUserId(request: Request) {
 
 function formatStatus(value?: string | null) {
   return value ? value.replace(/_/g, " ") : "Not set";
-}
-
-function clientDpdLabelFailureMessage(error: Pick<DpdLabelUnavailableError, "message" | "carrierErrors">) {
-  const providerMessage = [error.message, ...error.carrierErrors].join(" ");
-  const isCarrierBalanceFailure = /(?:credit\s+limit.*(?:reach|exceed|insufficient|not\s+enough|low)|(?:insufficient|not\s+enough|low|no).*(?:credit|balance|funds)|(?:credit|balance|funds).*(?:insufficient|not\s+enough|low|unavailable))/i.test(providerMessage);
-
-  return isCarrierBalanceFailure
-    ? "DPD label creation is temporarily unavailable. You can still create the shipment without a DPD label."
-    : error.message;
 }
 
 type ClientBranchSnapshot = {
@@ -1605,13 +1597,35 @@ export async function createClientShipment(
   }
 
   const bookingDraft = await ShipmentDraft.findById(draftId)
-    .select("consigneeEnteredAddress.countryCode")
+    .select("consigneeEnteredAddress.countryCode consigneeValidatedAddress.countryCode")
     .lean()
     .exec();
   if (!bookingDraft) {
     return response.status(404).json({ success: false, message: "Shipment draft not found" });
   }
-  const requestsDpdLabel = isDpdLabelDestination(bookingDraft.consigneeEnteredAddress?.countryCode)
+  const dpdDestination = resolveDpdLabelDestination({
+    enteredCountryCode: bookingDraft.consigneeEnteredAddress?.countryCode,
+    validatedCountryCode: bookingDraft.consigneeValidatedAddress?.countryCode
+  });
+  // A validated address that disagrees with the entered country is stale input.
+  // Stop before the booking so nothing is reserved, and refund any payment that
+  // was already taken for this attempt.
+  if (dpdDestination.validatedCountryMismatch) {
+    if (acceptedPricing.data.paymentSource === "DIRECT_RAZORPAY" && acceptedPricing.data.fundingReferenceId) {
+      await refundUnallocatedShipmentDirectPayment({
+        paymentIntentId: new mongoose.Types.ObjectId(acceptedPricing.data.fundingReferenceId),
+        shipmentDraftId: new mongoose.Types.ObjectId(draftId),
+        clientUserId: new mongoose.Types.ObjectId(userId),
+        reason: "The delivery address country changed after it was validated."
+      });
+    }
+    return response.status(409).json({
+      success: false,
+      code: "ADDRESS_COUNTRY_MISMATCH",
+      message: "The delivery address country changed after it was validated. Re-validate the address before booking this shipment."
+    });
+  }
+  const requestsDpdLabel = dpdDestination.requestsDpdLabel
     && !(acceptedPricing.success && acceptedPricing.data.skipDpdLabel === true);
   if (requestsDpdLabel && !await isDpdBookingEnabled()) {
     if (acceptedPricing.data.paymentSource === "DIRECT_RAZORPAY" && acceptedPricing.data.fundingReferenceId) {

@@ -11,7 +11,7 @@ import { CarrierTrackingEvent } from "../models/carrierTrackingEvent.model.js";
 import { allowedBranchIds, canAccessBranch } from "../middleware/branchAccess.middleware.js";
 import { labelContentType, labelFileExtension } from "../services/labelStorage.service.js";
 import { isVisibleShipmentLabel } from "../services/als/alsLabelClassification.js";
-import { isDpdLabelDestination } from "../services/als/alsPayload.service.js";
+import { resolveDpdLabelDestination } from "../services/als/alsPayload.service.js";
 import { isDpdBookingEnabled } from "../services/bookingPause.service.js";
 import {
   ShipmentEvent,
@@ -771,7 +771,7 @@ export async function createShipment(
   // chosen by the caller, so a business shipment can never be booked as a counter
   // sale and skip its credit reservation.
   const draft = await ShipmentDraft.findById(shipmentDraftId)
-    .select("customerType branchId consigneeEnteredAddress.countryCode")
+    .select("customerType branchId consigneeEnteredAddress.countryCode consigneeValidatedAddress.countryCode")
     .lean()
     .exec();
   if (!draft) return response.status(404).json({ success: false, message: "Shipment draft not found" });
@@ -801,7 +801,27 @@ export async function createShipment(
     return response.status(402).json({ success: false, message: "A verified payment reference is required before booking this shipment." });
   }
 
-  const requestsDpdLabel = isDpdLabelDestination(draft.consigneeEnteredAddress?.countryCode)
+  const dpdDestination = resolveDpdLabelDestination({
+    enteredCountryCode: draft.consigneeEnteredAddress?.countryCode,
+    validatedCountryCode: draft.consigneeValidatedAddress?.countryCode
+  });
+  // A validated address that disagrees with the entered country is stale input.
+  // Stop before booking and refund any payment already taken for this attempt.
+  if (dpdDestination.validatedCountryMismatch) {
+    if (paymentSource === "DIRECT_RAZORPAY" && acceptedPricing.data.fundingReferenceId) {
+      await refundUnallocatedShipmentDirectPayment({
+        paymentIntentId: new mongoose.Types.ObjectId(acceptedPricing.data.fundingReferenceId),
+        shipmentDraftId: new mongoose.Types.ObjectId(shipmentDraftId),
+        reason: "The delivery address country changed after it was validated."
+      });
+    }
+    return response.status(409).json({
+      success: false,
+      code: "ADDRESS_COUNTRY_MISMATCH",
+      message: "The delivery address country changed after it was validated. Re-validate the address before booking this shipment."
+    });
+  }
+  const requestsDpdLabel = dpdDestination.requestsDpdLabel
     && acceptedPricing.data.skipDpdLabel !== true;
   if (requestsDpdLabel && !await isDpdBookingEnabled()) {
     if (paymentSource === "DIRECT_RAZORPAY" && acceptedPricing.data.fundingReferenceId) {

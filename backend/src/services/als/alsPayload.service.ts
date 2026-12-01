@@ -13,17 +13,68 @@ import {
 } from "../parcelItems.service.js";
 
 /**
+ * The ISO code DPD uses for a destination.
+ *
+ * The country selector stores "GB", but imported and hand-keyed addresses use
+ * "UK" for the same lane. Both collapse to "GB" so two representations of the
+ * same destination are never compared as different countries.
+ */
+export function canonicalDpdCountryCode(countryCode: string | undefined | null) {
+  const normalized = (countryCode ?? "").trim().toUpperCase();
+  return normalized === "UK" ? "GB" : normalized;
+}
+
+/**
  * Destinations a DPD label is requested for.
  *
- * The country selector stores the ISO code "GB"; "UK" is accepted alongside it
- * because imported and hand-keyed addresses use the two interchangeably. Crown
- * dependencies (IM, JE, GG) are deliberately absent - they are separate ISO
+ * Crown dependencies (IM, JE, GG) are deliberately absent - they are separate ISO
  * codes and have not been confirmed against this account.
  */
-const dpdLabelCountryCodes = new Set(["GB", "UK"]);
+const dpdLabelCountryCodes = new Set(["GB"]);
 
 export function isDpdLabelDestination(countryCode: string | undefined | null) {
-  return dpdLabelCountryCodes.has((countryCode ?? "").trim().toUpperCase());
+  return dpdLabelCountryCodes.has(canonicalDpdCountryCode(countryCode));
+}
+
+export interface DpdLabelDestinationDecision {
+  /** The shipment's destination is on a lane DPD labels. */
+  destinationIsDpd: boolean;
+  /** A validated address is present and names a different country than the entered one. */
+  validatedCountryMismatch: boolean;
+  /** True only when a carrier label should be requested for this shipment. */
+  requestsDpdLabel: boolean;
+}
+
+/**
+ * Decides whether a shipment needs a DPD carrier label, from a single place.
+ *
+ * The entered address is authoritative: it is what the booker selected and what
+ * pricing and the booking UI worked with. A validated address may add postal
+ * detail, but it must never silently change the destination. If the two name
+ * different countries the draft is stale and has to be re-validated; requesting
+ * a label then would send a non-DPD shipment to the carrier, or book a DPD parcel
+ * without the label it needs.
+ *
+ * Legacy drafts can carry only one of the two addresses, so a missing entered
+ * country falls back to the validated one.
+ */
+export function resolveDpdLabelDestination(input: {
+  enteredCountryCode?: string | null;
+  validatedCountryCode?: string | null;
+}): DpdLabelDestinationDecision {
+  const enteredCountryCode = canonicalDpdCountryCode(input.enteredCountryCode);
+  const validatedCountryCode = canonicalDpdCountryCode(input.validatedCountryCode);
+  const destinationCountryCode = enteredCountryCode || validatedCountryCode;
+  const validatedCountryMismatch = Boolean(enteredCountryCode)
+    && Boolean(validatedCountryCode)
+    && enteredCountryCode !== validatedCountryCode;
+  const destinationIsDpd = isDpdLabelDestination(destinationCountryCode);
+
+  return {
+    destinationIsDpd,
+    validatedCountryMismatch,
+    requestsDpdLabel: destinationIsDpd && !validatedCountryMismatch
+  };
 }
 
 export interface AlsDocketItem {

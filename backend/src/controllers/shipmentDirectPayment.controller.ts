@@ -7,7 +7,7 @@ import { BusinessAccountMember, shipmentBookingRoles } from "../models/businessA
 import { ShipmentDirectPayment } from "../models/shipmentDirectPayment.model.js";
 import { ShipmentDraft } from "../models/shipmentDraft.model.js";
 import { isDpdBookingEnabled } from "../services/bookingPause.service.js";
-import { isDpdLabelDestination } from "../services/als/alsPayload.service.js";
+import { resolveDpdLabelDestination } from "../services/als/alsPayload.service.js";
 import { fetchRazorpayPayment, getRazorpayPublicConfig } from "../services/razorpay/client.js";
 import { verifyRazorpayCheckoutSignature } from "../services/razorpay/signatures.js";
 import { buildPricingHash } from "../services/shipmentCostEstimate.service.js";
@@ -89,8 +89,21 @@ async function createPayment(request: Request, response: Response, client: boole
   if (!parsed.success) return response.status(400).json({ success: false, errors: parsed.error.format() });
   const access = await loadDraftForPayment(request, client);
   if (!access) return response.status(404).json({ success: false, message: "Shipment draft not found" });
-  const requestsDpdLabel = isDpdLabelDestination(access.draft.consigneeEnteredAddress?.countryCode)
-    && parsed.data.skipDpdLabel !== true;
+  const dpdDestination = resolveDpdLabelDestination({
+    enteredCountryCode: access.draft.consigneeEnteredAddress?.countryCode,
+    validatedCountryCode: access.draft.consigneeValidatedAddress?.countryCode
+  });
+  // Do not take a payment for a draft whose validated address still names a
+  // different country. It would book the wrong destination, or reach the
+  // carrier for a lane that does not use DPD labels.
+  if (dpdDestination.validatedCountryMismatch) {
+    return response.status(409).json({
+      success: false,
+      code: "ADDRESS_COUNTRY_MISMATCH",
+      message: "The delivery address country changed after it was validated. Re-validate the address before paying for this shipment."
+    });
+  }
+  const requestsDpdLabel = dpdDestination.requestsDpdLabel && parsed.data.skipDpdLabel !== true;
   if (requestsDpdLabel && !await isDpdBookingEnabled()) {
     return response.status(423).json({
       success: false,
@@ -168,8 +181,11 @@ async function verifyPayment(request: Request, response: Response, client: boole
   if (!verified) return response.status(400).json({ success: false, message: "Invalid Razorpay signature." });
 
   try {
-    const requestsDpdLabel = isDpdLabelDestination(access.draft.consigneeEnteredAddress?.countryCode)
-      && parsed.data.skipDpdLabel !== true;
+    const dpdDestination = resolveDpdLabelDestination({
+      enteredCountryCode: access.draft.consigneeEnteredAddress?.countryCode,
+      validatedCountryCode: access.draft.consigneeValidatedAddress?.countryCode
+    });
+    const requestsDpdLabel = dpdDestination.requestsDpdLabel && parsed.data.skipDpdLabel !== true;
     if (requestsDpdLabel && !await isDpdBookingEnabled()) {
       const gatewayPayment = await fetchRazorpayPayment(parsed.data.razorpay_payment_id);
       if (
