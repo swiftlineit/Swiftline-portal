@@ -24,6 +24,7 @@ import {
   staffDocumentKey,
   streamObjectToResponse
 } from "../services/storage/storage.service.js";
+import { recordAudit } from "../services/audit/recordAudit.js";
 
 // Aadhaar numbers are 12 digits and never begin with 0 or 1.
 const aadhaarPattern = /^[2-9][0-9]{11}$/;
@@ -464,6 +465,19 @@ export async function createStaffUser(request: Request, response: Response): Pro
   }
 
   await staffUser.populate("assignedBranches", "name code status");
+  if (createdBy) {
+    await recordAudit({
+      action: "USER_CREATED",
+      entityType: "USER",
+      entityId: staffUser._id as mongoose.Types.ObjectId,
+      performedBy: createdBy,
+      metadata: {
+        email: staffUser.email,
+        role: staffUser.role,
+        assignedBranchCount: staffUser.assignedBranches.length
+      }
+    });
+  }
 
   return response.status(201).json({
     success: true,
@@ -626,6 +640,12 @@ export async function updateStaffUser(request: Request, response: Response): Pro
     return reject(400, "You cannot change your own login status.");
   }
 
+  // Captured before the payload is applied so the Activity page can show the
+  // before/after access state rather than only the final value.
+  const previousRole = currentRole;
+  const previousStatus = staffUser.userStatus;
+  const previousBranches = staffUser.assignedBranches.map((branchId) => String(branchId));
+
   // Branch rules only apply when the request actually touches access. Saving the
   // personal section of a client, or of an internal account that predates branch
   // assignment, must not fail on a branch requirement it never mentioned.
@@ -724,6 +744,43 @@ export async function updateStaffUser(request: Request, response: Response): Pro
   // keep reporting "Active" for a login that has just been suspended or disabled.
   if (data.userStatus !== undefined) {
     await syncAccessWithUserStatus(staffUser._id as mongoose.Types.ObjectId, staffUser.userStatus);
+  }
+
+  if (requesterId) {
+    const nextRole = normalizePortalRole(staffUser.role);
+    const nextBranches = staffUser.assignedBranches.map((branchId) => String(branchId));
+    const accessChanged = nextRole !== previousRole
+      || nextBranches.length !== previousBranches.length
+      || nextBranches.some((branchId, index) => branchId !== previousBranches[index]);
+    if (touchesAccess && accessChanged) {
+      await recordAudit({
+        action: "USER_ACCESS_UPDATED",
+        entityType: "USER",
+        entityId: staffUser._id as mongoose.Types.ObjectId,
+        performedBy: requesterId,
+        metadata: {
+          email: staffUser.email,
+          previousRole,
+          newRole: nextRole,
+          previousBranches,
+          assignedBranches: nextBranches
+        }
+      });
+    }
+    if (data.userStatus !== undefined && data.userStatus !== previousStatus) {
+      await recordAudit({
+        action: "USER_STATUS_CHANGED",
+        entityType: "USER",
+        entityId: staffUser._id as mongoose.Types.ObjectId,
+        performedBy: requesterId,
+        metadata: {
+          email: staffUser.email,
+          role: nextRole,
+          previousStatus,
+          newStatus: staffUser.userStatus
+        }
+      });
+    }
   }
 
   await staffUser.populate("assignedBranches", "name code status");

@@ -9,11 +9,40 @@ import {
   createRazorpayOrder,
   fetchRazorpayPayment
 } from "../razorpay/client.js";
+import { recordAudit } from "../audit/recordAudit.js";
+import type { AuditAction } from "../../models/auditLog.model.js";
 
 function assertPositiveMinor(amountMinor: number) {
   if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
     throw new Error("The shipment payment amount must be a positive integer minor-unit value.");
   }
+}
+
+async function auditDirectPayment(
+  action: AuditAction,
+  payment: InstanceType<typeof ShipmentDirectPayment>,
+  metadata: Record<string, unknown>
+) {
+  // Gateway callbacks can arrive without a client session on the intent. There is
+  // no synthetic "system user" in this schema, so those rows are left to the
+  // reconciliation trail rather than being attributed to an innocent admin.
+  if (!payment.clientUserId) return;
+  await recordAudit({
+    action,
+    entityType: "SHIPMENT_DIRECT_PAYMENT",
+    entityId: payment._id as mongoose.Types.ObjectId,
+    businessAccountId: payment.businessAccountId,
+    performedBy: payment.clientUserId,
+    metadata: {
+      internalReference: payment.internalReference,
+      shipmentDraftId: payment.shipmentDraftId,
+      amendmentId: payment.amendmentId ?? null,
+      purpose: payment.paymentPurpose,
+      amountMinor: payment.amountMinor,
+      currency: payment.currency,
+      ...metadata
+    }
+  });
 }
 
 function assertIntentMatches(existing: InstanceType<typeof ShipmentDirectPayment>, input: {
@@ -171,10 +200,11 @@ export async function createShipmentDirectPayment(input: {
   }
   if (!payment) throw new Error("Shipment payment intent could not be created.");
 
-  return {
-    created: true as const,
-    payment: await createRazorpayOrderForIntent(payment, input)
-  };
+  const createdPayment = await createRazorpayOrderForIntent(payment, input);
+  await auditDirectPayment("SHIPMENT_DIRECT_PAYMENT_CREATED", createdPayment, {
+    status: createdPayment.status
+  });
+  return { created: true as const, payment: createdPayment };
 }
 
 export async function recordCapturedShipmentDirectPayment(input: {
@@ -219,6 +249,10 @@ export async function recordCapturedShipmentDirectPayment(input: {
     { returnDocument: "after", runValidators: true }
   ).exec();
   if (!updated) throw new Error("Shipment payment could not be marked captured.");
+  await auditDirectPayment("SHIPMENT_DIRECT_PAYMENT_CAPTURED", updated, {
+    status: updated.status,
+    capturedAt: updated.capturedAt
+  });
   return updated;
 }
 
@@ -388,6 +422,7 @@ export async function refundCapturedShipmentDirectPayment(input: {
     throw new Error("The shipment payment changed and can no longer be refunded.");
   }
 
+  let refundAccepted = false;
   try {
     const refund = await createRazorpayRefund({
       paymentId: intent.razorpayPaymentId,
@@ -412,6 +447,7 @@ export async function refundCapturedShipmentDirectPayment(input: {
       },
       { runValidators: true }
     ).exec();
+    refundAccepted = true;
   } catch (error) {
     await ShipmentDirectPayment.updateOne(
       { _id: intent._id, status: "REFUND_PENDING", razorpayRefundAmountMinor: targetRefundMinor },
@@ -420,7 +456,16 @@ export async function refundCapturedShipmentDirectPayment(input: {
     ).exec();
   }
 
-  return ShipmentDirectPayment.findById(intent._id).exec();
+  const refundedPayment = await ShipmentDirectPayment.findById(intent._id).exec();
+  if (refundAccepted && refundedPayment) {
+    await auditDirectPayment("SHIPMENT_DIRECT_PAYMENT_REFUNDED", refundedPayment, {
+      status: refundedPayment.status,
+      refundedAmountMinor: amountMinor,
+      cumulativeRefundedMinor: targetRefundMinor,
+      reason: input.reason
+    });
+  }
+  return refundedPayment;
 }
 
 /** Reconcile a captured checkout when booking ended before funding was secured. */

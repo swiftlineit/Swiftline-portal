@@ -77,6 +77,7 @@ export async function recordBusinessAccountAudit(
       action,
       entityType: "BUSINESS_ACCOUNT",
       entityId: account._id,
+      businessAccountId: account._id,
       performedBy: userId,
       performedAt: new Date(),
       metadata: {

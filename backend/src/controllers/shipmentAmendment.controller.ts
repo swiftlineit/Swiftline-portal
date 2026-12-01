@@ -766,6 +766,7 @@ export async function createShipmentAmendment(
     action: "SHIPMENT_AMENDMENT_REQUESTED",
     entityType: "SHIPMENT_AMENDMENT",
     entityId: amendment._id,
+    businessAccountId: amendment.businessAccountId,
     performedBy: userId,
     performedAt: new Date(),
     metadata: {
@@ -1140,11 +1141,15 @@ export async function approveShipmentAmendment(request: Request, response: Respo
     const deltaMinor = savedAmendmentDeltaMinor(pendingRefund as InstanceType<typeof ShipmentAmendment>);
     if (deltaMinor < 0) {
       try {
-        await reconcileAmendmentRefund({ amendmentId: new mongoose.Types.ObjectId(amendmentId) });
+        await reconcileAmendmentRefund({
+          amendmentId: new mongoose.Types.ObjectId(amendmentId),
+          performedBy: userId
+        });
         await prepareAmendmentRefund({
           amendmentId: new mongoose.Types.ObjectId(amendmentId),
           amountMinor: Math.abs(deltaMinor),
-          reason: "Refund for an approved shipment charge reduction."
+          reason: "Refund for an approved shipment charge reduction.",
+          performedBy: userId
         });
       } catch (error) {
         if (!(error instanceof AmendmentPaymentError) || error.code !== "MANUAL_REFUND_REQUIRED") throw error;
@@ -1387,6 +1392,7 @@ export async function approveShipmentAmendment(request: Request, response: Respo
         action: "SHIPMENT_AMENDMENT_APPLIED",
         entityType: "SHIPMENT_AMENDMENT",
         entityId: amendment._id,
+        businessAccountId: amendment.businessAccountId,
         performedBy: userId,
         performedAt: reviewedAt,
         metadata: {
@@ -1527,6 +1533,7 @@ export async function rejectShipmentAmendment(request: Request, response: Respon
     action: "SHIPMENT_AMENDMENT_REJECTED",
     entityType: "SHIPMENT_AMENDMENT",
     entityId: amendment._id,
+    businessAccountId: amendment.businessAccountId,
     performedBy: userId,
     performedAt: new Date(),
     metadata: {

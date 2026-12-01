@@ -193,6 +193,7 @@ export async function createStandaloneCashReceipt(input: StandaloneCashReceiptIn
         action: "STANDALONE_CASH_RECEIPT_CREATED",
         entityType: "CASH_RECEIPT",
         entityId: created._id,
+        businessAccountId: input.businessAccountId ?? null,
         performedBy: input.staffUserId,
         performedAt: now,
         metadata: {

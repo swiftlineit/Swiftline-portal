@@ -1,0 +1,167 @@
+import type { QueryFilter } from "mongoose";
+import type { AuditAction, AuditEntityType, IAuditLog } from "../../models/auditLog.model.js";
+
+/**
+ * How audit actions are grouped in the staff Activity page.
+ *
+ * The catalogue is intentionally module-first rather than one label per action:
+ * most actions are already readable when their enum is split into words, while
+ * a small set of money and access events deserve explicit copy.
+ */
+export const activityModules = [
+  { key: "operations", label: "Operations" },
+  { key: "prepaid-payments", label: "Prepaid payments" },
+  { key: "accounts-pricing", label: "Accounts & pricing" },
+  { key: "people-access", label: "People & access" },
+  { key: "claims", label: "Claims" },
+  { key: "help-desk", label: "Help desk" },
+  { key: "administration", label: "Administration" },
+  { key: "platform", label: "Platform" }
+] as const;
+
+export type ActivityModuleKey = (typeof activityModules)[number]["key"];
+
+/**
+ * Credit-ledger actions are retained in the audit collection for historical
+ * integrity, but they are not part of the current prepaid workflow. They are
+ * excluded from the feed, counts, filters, and exports entirely.
+ */
+export const EXCLUDED_AUDIT_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAction>([
+  "CREDIT_ACCOUNT_ACTIVATED",
+  "CREDIT_ACCOUNT_SUSPENDED",
+  "CREDIT_ACCOUNT_REACTIVATED",
+  "CREDIT_ACCOUNT_CLOSED",
+  "CREDIT_ACCOUNT_EXPIRED",
+  "CREDIT_LIMIT_UPDATED",
+  "CREDIT_STATEMENT_WRITTEN_OFF",
+  "CREDIT_AGREEMENT_DRAFT_CREATED",
+  "CREDIT_AGREEMENT_GENERATED",
+  "CREDIT_AGREEMENT_VIEWED",
+  "CREDIT_AGREEMENT_SIGNED",
+  "CREDIT_BILLING_STATEMENT_ISSUED",
+  "CREDIT_BILLING_STATEMENT_DOWNLOADED",
+  "CREDIT_PAYMENT_SUBMITTED",
+  "CREDIT_PAYMENT_VERIFIED",
+  "SECURITY_DEPOSIT_RECEIVED",
+  "BOOKING_WAIVER_REQUESTED",
+  "BOOKING_WAIVER_APPROVED",
+  "BOOKING_WAIVER_REJECTED",
+  "BOOKING_WAIVER_REVOKED"
+]);
+
+export const EXCLUDED_AUDIT_ENTITY_TYPES: ReadonlySet<AuditEntityType> = new Set<AuditEntityType>([
+  "BUSINESS_CREDIT_ACCOUNT",
+  "CREDIT_BILLING_STATEMENT",
+  "CREDIT_PAYMENT",
+  "CREDIT_AGREEMENT"
+]);
+
+/** Explicit copy for events whose enum name alone is too terse or ambiguous. */
+const actionLabels: Partial<Record<AuditAction, string>> = {
+  ACTIVITY_LOG_EXPORTED: "Exported activity log",
+  BUSINESS_ACCOUNT_KYC_REVIEWED: "Reviewed business account KYC",
+  SHIPMENT_DIRECT_PAYMENT_CREATED: "Started online shipment payment",
+  SHIPMENT_DIRECT_PAYMENT_CAPTURED: "Captured online shipment payment",
+  SHIPMENT_DIRECT_PAYMENT_REFUNDED: "Refunded online shipment payment",
+  SHIPMENT_CASH_RECEIPT_RECORDED: "Recorded shipment cash receipt",
+  SHIPMENT_AMENDMENT_REFUND_RECORDED: "Recorded amendment refund",
+  SHIPMENT_CANCELLATION_REFUND_RECORDED: "Recorded cancellation refund",
+  USER_CREATED: "Created user",
+  USER_ACCESS_UPDATED: "Updated user access",
+  USER_STATUS_CHANGED: "Changed user status",
+  USER_UNLOCKED: "Unlocked user"
+};
+
+/** Actions that belong to prepaid payments despite their SHIPMENT_ prefix. */
+const prepaidPaymentActions = new Set<AuditAction>([
+  "SHIPMENT_DIRECT_PAYMENT_CREATED",
+  "SHIPMENT_DIRECT_PAYMENT_CAPTURED",
+  "SHIPMENT_DIRECT_PAYMENT_REFUNDED",
+  "SHIPMENT_CASH_RECEIPT_RECORDED",
+  "SHIPMENT_AMENDMENT_REFUND_RECORDED",
+  "SHIPMENT_CANCELLATION_REFUND_RECORDED",
+  "STANDALONE_CASH_RECEIPT_CREATED",
+  "PREPAID_ZERO_OPENING_APPLIED"
+]);
+
+function humanizeAction(action: string) {
+  const words = action.toLowerCase().replaceAll("_", " ").trim();
+  return words ? `${words[0]?.toUpperCase() ?? ""}${words.slice(1)}` : action;
+}
+
+export function auditActionLabel(action: AuditAction) {
+  return actionLabels[action] ?? humanizeAction(action);
+}
+
+export function auditActionModule(action: AuditAction): ActivityModuleKey {
+  if (prepaidPaymentActions.has(action)) return "prepaid-payments";
+  if (action.startsWith("OPERATOR_") || action.startsWith("PLATFORM_OPERATOR_")) return "platform";
+  if (action.startsWith("CLAIM_")) return "claims";
+  if (action.startsWith("SUPPORT_TICKET_")) return "help-desk";
+  if (action.startsWith("BUSINESS_ACCOUNT_") || action.startsWith("COUNTRY_")
+    || action.startsWith("LOGISTICS_VENDOR_") || action.startsWith("VENDOR_COST_RATE_")) {
+    return "accounts-pricing";
+  }
+  // Configuration events also begin with DPD_, but they are admin settings rather
+  // than shipment operations, so they have to be classified before that prefix.
+  if (action.startsWith("DPD_CONFIGURATION_") || action.startsWith("DPD_BOOKING_SETTING_")) {
+    return "administration";
+  }
+  if (action.startsWith("USER_") || action.startsWith("DRIVER_")
+    || action.startsWith("PICKUP_") || action.startsWith("POD_")
+    || action.startsWith("DELIVERY_PARTNER_")) {
+    return "people-access";
+  }
+  if (action.startsWith("SHIPMENT_") || action.startsWith("DPD_")
+    || action.startsWith("LABEL_") || action.startsWith("ADDRESS_")
+    || action.startsWith("SUGGESTED_ADDRESS_") || action.startsWith("CUSTOMS_")
+    || action.startsWith("OPERATIONS_") || action.startsWith("FLIGHT_")
+    || action.startsWith("SWIFTLINE_ROUTE_")) {
+    return "operations";
+  }
+  if (action.startsWith("SERVICE_DISRUPTION_") || action.startsWith("CALENDAR_")
+    || action.startsWith("REGULATORY_UPDATE_") || action.startsWith("DASHBOARD_BANNER_")
+    || action.startsWith("FEATURE_ANNOUNCEMENT_") || action.startsWith("BOOKING_PAUSE_")
+    || action.startsWith("DPD_BOOKING_SETTING_") || action.startsWith("AADHAAR_OCR_FEATURE_")
+    || action.startsWith("BRANCH_") || action.startsWith("DPD_CONFIGURATION_")) {
+    return "administration";
+  }
+  return "administration";
+}
+
+export function isActivityActionVisible(action: string): action is AuditAction {
+  return !EXCLUDED_AUDIT_ACTIONS.has(action as AuditAction);
+}
+
+/**
+ * The database-side half of a module filter.
+ *
+ * Actions are grouped by prefix rather than enumerated, so a new SHIPMENT_* action
+ * automatically appears under Operations without another list to maintain. The
+ * prepaid payment actions are carved out first because their enum names begin
+ * with SHIPMENT_ but they belong to the money workflow.
+ */
+export function activityModuleFilter(moduleKey: ActivityModuleKey): QueryFilter<IAuditLog> {
+  const prepaidPatterns = [
+    "^PREPAID_",
+    "^STANDALONE_CASH_RECEIPT_",
+    "^SHIPMENT_DIRECT_PAYMENT_",
+    "^SHIPMENT_CASH_RECEIPT_",
+    "^SHIPMENT_AMENDMENT_REFUND_",
+    "^SHIPMENT_CANCELLATION_REFUND_"
+  ];
+  const patterns: Record<ActivityModuleKey, string[]> = {
+    "prepaid-payments": prepaidPatterns,
+    operations: ["^SHIPMENT_(?!DIRECT_PAYMENT|CASH_RECEIPT|AMENDMENT_REFUND|CANCELLATION_REFUND)", "^DPD_(?!CONFIGURATION|BOOKING_SETTING)", "^LABEL_", "^ADDRESS_", "^SUGGESTED_ADDRESS_", "^CUSTOMS_", "^OPERATIONS_", "^FLIGHT_", "^SWIFTLINE_ROUTE_"],
+    "accounts-pricing": ["^BUSINESS_ACCOUNT_", "^COUNTRY_", "^LOGISTICS_VENDOR_", "^VENDOR_COST_RATE_"],
+    "people-access": ["^USER_", "^DRIVER_", "^PICKUP_", "^POD_", "^DELIVERY_PARTNER_"],
+    claims: ["^CLAIM_"],
+    "help-desk": ["^SUPPORT_TICKET_"],
+    administration: ["^SERVICE_DISRUPTION_", "^CALENDAR_", "^REGULATORY_UPDATE_", "^DASHBOARD_BANNER_", "^FEATURE_ANNOUNCEMENT_", "^BOOKING_PAUSE_", "^DPD_BOOKING_SETTING_", "^AADHAAR_OCR_FEATURE_", "^BRANCH_", "^DPD_CONFIGURATION_"],
+    platform: ["^OPERATOR_", "^PLATFORM_OPERATOR_"]
+  };
+
+  return {
+    $or: (patterns[moduleKey] ?? []).map((pattern) => ({ action: { $regex: pattern } }))
+  };
+}

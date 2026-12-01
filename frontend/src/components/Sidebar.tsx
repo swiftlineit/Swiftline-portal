@@ -7,6 +7,7 @@ import { useGuardedNavigate } from "@/lib/useUnsavedChanges";
 import { usePathname } from "next/navigation";
 import type { IconType } from "react-icons";
 import {
+  FiActivity,
   FiAlertOctagon,
   FiArchive,
   FiBriefcase,
@@ -284,6 +285,12 @@ const staffNavigation: Array<
         icon: FiBriefcase,
         roles: ["admin"] as const,
       }] : []),
+      {
+        label: "Activity",
+        href: "/dashboard/activity",
+        icon: FiActivity,
+        roles: ["admin"] as const,
+      },
     ],
   },
   {

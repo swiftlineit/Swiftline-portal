@@ -600,7 +600,8 @@ test("a pending gateway refund blocks approval and a completed refund unlocks th
   const prepared = await prepareAmendmentRefund({
     amendmentId: amendment._id as mongoose.Types.ObjectId,
     amountMinor: 5_000,
-    reason: "Amendment reduction"
+    reason: "Amendment reduction",
+    performedBy: staffId
   });
   assert.equal(prepared.refundStatus, "REFUND_PENDING");
 
@@ -660,7 +661,8 @@ test("manual refund fallback is required when no gateway payment can cover a red
     prepareAmendmentRefund({
       amendmentId: amendment._id as mongoose.Types.ObjectId,
       amountMinor: 2_500,
-      reason: "Manual refund fallback"
+      reason: "Manual refund fallback",
+      performedBy: staffId
     }),
     /Record a manual refund before approval/i
   );

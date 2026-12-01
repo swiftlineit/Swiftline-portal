@@ -9,6 +9,7 @@ import { errorHandler, notFoundHandler } from "./middleware/error.handler.js";
 import { healthRouter } from "./routes/health.routes.js";
 import { authRouter } from "./routes/auth.routes.js";
 import { userRouter } from "./routes/user.routes.js";
+import { activityRouter } from "./routes/activity.routes.js";
 import { globalLimiter } from "./middleware/rateLimit.middleware.js";
 import { businessAccountRouter } from "./routes/businessAccount.routes.js";
 import { branchRouter } from "./routes/branch.routes.js";
@@ -142,6 +143,7 @@ if (env.OPERATOR_PORTAL_ENABLED) {
   app.use("/api/v1/platform/operators", platformOperatorRouter);
 }
 app.use("/api/v1/users", userRouter);
+app.use("/api/v1/activity", activityRouter);
 app.use("/api/v1/profile", profileRouter);
 // This specific ledger route must precede the generic /:accountId business-account routes.
 app.use("/api/v1/business-accounts", businessAccountPaymentsRouter);

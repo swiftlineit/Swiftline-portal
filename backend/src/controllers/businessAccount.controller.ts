@@ -2207,6 +2207,22 @@ export async function updateBusinessAccountKycReview(request: Request, response:
 
     // Only a settled outcome is worth telling the client about- intermediate
     // per-document edits would otherwise generate noise on every save.
+    await recordBusinessAccountAudit("BUSINESS_ACCOUNT_KYC_REVIEWED", updated, userId, {
+      "kycReview.overallStatus": {
+        from: account.kycReview?.overallStatus ?? null,
+        to: nextReview.overallStatus
+      },
+      ...(nextReview.finalDecision !== (account.kycReview?.finalDecision ?? null)
+        ? {
+            "kycReview.finalDecision": {
+              from: account.kycReview?.finalDecision ?? null,
+              to: nextReview.finalDecision
+            }
+          }
+        : {}),
+      checkCount: { from: null, to: Object.keys(nextReview.checks).length }
+    });
+
     if (
       nextReview.overallStatus !== account.kycReview?.overallStatus
       && ["verified", "rejected"].includes(nextReview.overallStatus)

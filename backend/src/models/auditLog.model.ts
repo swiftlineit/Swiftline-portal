@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { addTenantOwnership, type TenantOwnedFields } from "./plugins/tenantOwnedSchema.plugin.js";
+import { User } from "./user.model.js";
 
 export type AuditAction =
   | "PREPAID_ZERO_OPENING_APPLIED"
@@ -78,6 +79,11 @@ export type AuditAction =
   | "SHIPMENT_AMENDMENT_REQUESTED"
   | "SHIPMENT_AMENDMENT_REJECTED"
   | "SHIPMENT_AMENDMENT_APPLIED"
+  | "SHIPMENT_AMENDMENT_REFUND_RECORDED"
+  | "SHIPMENT_DIRECT_PAYMENT_CREATED"
+  | "SHIPMENT_DIRECT_PAYMENT_CAPTURED"
+  | "SHIPMENT_DIRECT_PAYMENT_REFUNDED"
+  | "SHIPMENT_CASH_RECEIPT_RECORDED"
   | "SHIPMENT_INVOICE_GENERATED"
   | "SHIPMENT_INVOICE_DOWNLOADED"
   // Document-only edited copies of the tax invoice. They live in their own
@@ -91,6 +97,7 @@ export type AuditAction =
   | "SHIPMENT_CANCELLATION_REQUESTED"
   | "SHIPMENT_CANCELLATION_REJECTED"
   | "SHIPMENT_CANCELLATION_COMPLETED"
+  | "SHIPMENT_CANCELLATION_REFUND_RECORDED"
   | "STANDALONE_CASH_RECEIPT_CREATED"
   | "SHIPMENT_MANIFEST_GENERATED"
   | "SHIPMENT_MANIFEST_DOWNLOADED"
@@ -160,10 +167,15 @@ export type AuditAction =
   | "CLAIM_LEGAL_HOLD_CHANGED"
   | "CLAIM_REOPENED"
   | "CLAIM_CLOSED"
+  | "USER_CREATED"
+  | "USER_ACCESS_UPDATED"
+  | "USER_STATUS_CHANGED"
+  | "USER_UNLOCKED"
   | "USER_PROFILE_UPDATED"
   | "USER_PASSWORD_CHANGED"
   | "USER_GOOGLE_LOGIN_LINKED"
   | "USER_LOGIN_OTP_VERIFIED"
+  | "ACTIVITY_LOG_EXPORTED"
   | "DRIVER_PROFILE_CREATED"
   | "DRIVER_PROFILE_UPDATED"
   | "DRIVER_INVITATION_CREATED"
@@ -200,6 +212,7 @@ export type AuditAction =
   | "BUSINESS_ACCOUNT_RATE_CARD_MIGRATED"
   | "BUSINESS_ACCOUNT_GST_BILLING_REQUESTED"
   | "BUSINESS_ACCOUNT_GST_BILLING_REVIEWED"
+  | "BUSINESS_ACCOUNT_KYC_REVIEWED"
   | "COUNTRY_RATE_CARD_CREATED"
   | "COUNTRY_RATE_CARD_UPDATED"
   | "COUNTRY_RATE_CARD_DELETED"
@@ -275,8 +288,10 @@ export type AuditEntityType =
   | "DPD_SHIPMENT"
   | "LABEL_DOCUMENT"
   | "SHIPMENT_AMENDMENT"
-  | "SHIPMENT_INVOICE"
+  | "SHIPMENT_CHARGE_VERIFICATION"
   | "SHIPMENT_CANCELLATION"
+  | "SHIPMENT_DIRECT_PAYMENT"
+  | "SHIPMENT_INVOICE"
   | "CASH_RECEIPT"
   | "SHIPMENT_CREDIT_NOTE"
   | "CANCELLATION_FEE_INVOICE"
@@ -332,6 +347,20 @@ export interface IAuditLog extends mongoose.Document, TenantOwnedFields {
   performedBy: mongoose.Types.ObjectId;
   performedAt: Date;
   metadata: Record<string, unknown>;
+  /**
+   * The account the event belongs to, stored at write time so the Activity page
+   * can filter without rebuilding the account's entity graph on every request.
+   * Older rows are filled in by `backfillAuditBusinessAccountIds.ts`.
+   */
+  businessAccountId?: mongoose.Types.ObjectId | null;
+  /**
+   * Actor details copied onto the row. The audit trail outlives the user record,
+   * so a later rename, role change, or deletion must not rewrite history.
+   */
+  actorRole?: string;
+  actorName?: string;
+  actorEmail?: string;
+  actorEmployeeCode?: string;
 }
 
 const auditLogSchema = new mongoose.Schema<IAuditLog>(
@@ -341,10 +370,122 @@ const auditLogSchema = new mongoose.Schema<IAuditLog>(
     entityId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
     performedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
     performedAt: { type: Date, default: Date.now, index: true },
-    metadata: { type: mongoose.Schema.Types.Mixed, default: {} }
+    metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
+    businessAccountId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "BusinessAccount",
+      default: null
+    },
+    actorRole: { type: String, default: "" },
+    actorName: { type: String, default: "" },
+    actorEmail: { type: String, default: "" },
+    actorEmployeeCode: { type: String, default: "" }
   },
   { timestamps: false }
 );
+
+// The Activity page reads one tenant's feed in reverse chronological order and
+// narrows it by actor, account, action, or entity. These compound indexes match
+// those access paths; the field-level indexes above remain for smaller queries.
+auditLogSchema.index({ tenantId: 1, performedAt: -1 }, { name: "audit_tenant_performed" });
+auditLogSchema.index({ tenantId: 1, businessAccountId: 1, performedAt: -1 }, { name: "audit_tenant_account_performed" });
+auditLogSchema.index({ tenantId: 1, performedBy: 1, performedAt: -1 }, { name: "audit_tenant_actor_performed" });
+auditLogSchema.index({ tenantId: 1, action: 1, performedAt: -1 }, { name: "audit_tenant_action_performed" });
+auditLogSchema.index({ tenantId: 1, entityType: 1, entityId: 1, performedAt: -1 }, { name: "audit_tenant_entity_performed" });
+
+const AUDIT_LOG_IMMUTABLE_MESSAGE = "Audit log entries are immutable.";
+
+type ActorSnapshotSource = {
+  _id?: unknown;
+  role?: string | null;
+  name?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  staffProfile?: { employeeCode?: string | null } | null;
+};
+
+type ActorSnapshotRecord = {
+  performedBy?: mongoose.Types.ObjectId | unknown;
+  actorRole?: string;
+  actorName?: string;
+  actorEmail?: string;
+  actorEmployeeCode?: string;
+  set?: (path: string, value: unknown) => void;
+};
+
+function applyActorSnapshot(record: ActorSnapshotRecord, actor: ActorSnapshotSource) {
+  const name = [actor.firstName, actor.lastName].filter(Boolean).join(" ").trim() || actor.name?.trim() || "";
+  const values = {
+    actorRole: actor.role ?? "",
+    actorName: name,
+    actorEmail: actor.email ?? "",
+    actorEmployeeCode: actor.staffProfile?.employeeCode?.trim() ?? ""
+  };
+
+  for (const [path, value] of Object.entries(values)) {
+    if (typeof record.set === "function") record.set(path, value);
+    else (record as Record<string, unknown>)[path] = value;
+  }
+}
+
+/**
+ * Copies the actor's current identity onto the audit row at write time.
+ *
+ * The existing direct `AuditLog.create` calls all get this for free, including
+ * rows written inside transactions through `insertMany`. A failed lookup leaves
+ * the snapshot blank rather than blocking the business operation being logged.
+ */
+async function attachActorSnapshots(records: ActorSnapshotRecord[]) {
+  const ids = [...new Set(
+    records
+      .map((record) => record.performedBy)
+      .filter((value): value is mongoose.Types.ObjectId => value instanceof mongoose.Types.ObjectId)
+      .map((value) => String(value))
+  )];
+  if (!ids.length) return;
+
+  const actors = await User.find({ _id: { $in: ids } })
+    .select("name firstName lastName email role staffProfile.employeeCode")
+    .lean()
+    .exec();
+  const byId = new Map(actors.map((actor) => [String(actor._id), actor]));
+
+  for (const record of records) {
+    const actor = byId.get(String(record.performedBy ?? ""));
+    if (actor) applyActorSnapshot(record, actor);
+  }
+}
+
+auditLogSchema.pre("save", async function auditActorSnapshotOnSave() {
+  if (this.isNew) await attachActorSnapshots([this as unknown as ActorSnapshotRecord]);
+});
+
+auditLogSchema.pre("insertMany", async function auditActorSnapshotOnInsertMany(records) {
+  await attachActorSnapshots(records as unknown as ActorSnapshotRecord[]);
+});
+
+// Audit rows are append-only. Inserts stay open, including the read-only support
+// session append allowed by the tenant plugin; any update or delete is refused.
+// A correction is a new entry, never an edit to the old one.
+auditLogSchema.pre("save", function auditLogImmutableOnSave() {
+  if (!this.isNew) throw new Error(AUDIT_LOG_IMMUTABLE_MESSAGE);
+});
+
+for (const operation of [
+  "updateOne",
+  "updateMany",
+  "findOneAndUpdate",
+  "findOneAndReplace",
+  "replaceOne",
+  "findOneAndDelete",
+  "deleteOne",
+  "deleteMany"
+] as const) {
+  auditLogSchema.pre(operation, function auditLogImmutableOnQuery() {
+    throw new Error(AUDIT_LOG_IMMUTABLE_MESSAGE);
+  });
+}
 
 addTenantOwnership(auditLogSchema, { allowReadOnlyAuditAppend: true });
 

@@ -9,6 +9,14 @@ import { syncAccessWithUserStatus } from "../services/userStatusSync.service.js"
 import { validateAssignedBranches } from "../utils/assignedBranches.js";
 import { normalizePortalRole } from "../utils/portalRole.js";
 import { serializeStaffProfile } from "./staff.controller.js";
+import { recordAudit } from "../services/audit/recordAudit.js";
+
+function getAuthenticatedUserId(request: Request): mongoose.Types.ObjectId | null {
+  const user = (request as Request & { user?: { _id?: unknown } }).user;
+  const id = user?._id;
+  if (!id || !mongoose.Types.ObjectId.isValid(String(id))) return null;
+  return new mongoose.Types.ObjectId(String(id));
+}
 
 const createUserSchema = z.object({
   email: z.string().email(),
@@ -60,6 +68,21 @@ export async function createUser(req: Request, res: Response): Promise<Response>
     assignedBranches: role === "client" ? [] : branchIds
   });
 
+  const actorId = getAuthenticatedUserId(req);
+  if (actorId) {
+    await recordAudit({
+      action: "USER_CREATED",
+      entityType: "USER",
+      entityId: user._id as mongoose.Types.ObjectId,
+      performedBy: actorId,
+      metadata: {
+        email: user.email,
+        role: user.role,
+        assignedBranchCount: user.assignedBranches.length
+      }
+    });
+  }
+
   return res.status(201).json({ success: true, user: { id: user._id, email: user.email, role: user.role, name: user.name, assignedBranches: user.assignedBranches } });
 }
 
@@ -68,9 +91,25 @@ export async function unlockUser(req: Request, res: Response): Promise<Response>
   const user = await User.findById(id).exec();
   if (!user) return res.status(404).json({ success: false });
 
+  const wasLocked = Boolean(user.lockedUntil) || user.failedLoginAttempts > 0;
   user.lockedUntil = null;
   user.failedLoginAttempts = 0;
   await user.save();
+
+  const actorId = getAuthenticatedUserId(req);
+  if (actorId) {
+    await recordAudit({
+      action: "USER_UNLOCKED",
+      entityType: "USER",
+      entityId: user._id as mongoose.Types.ObjectId,
+      performedBy: actorId,
+      metadata: {
+        email: user.email,
+        role: user.role,
+        wasLocked
+      }
+    });
+  }
 
   return res.status(200).json({ success: true });
 }
@@ -98,6 +137,7 @@ export async function updateUserStatus(req: Request, res: Response): Promise<Res
     });
   }
 
+  const previousStatus = user.userStatus;
   user.userStatus = parsed.data.status;
   if (parsed.data.status === "active") {
     user.lockedUntil = null;
@@ -113,6 +153,24 @@ export async function updateUserStatus(req: Request, res: Response): Promise<Res
   // check in `attachUser` would catch them on their next request anyway, but
   // ending the sessions is what makes the audit log record the moment access was
   // actually withdrawn, and what the admin session list then reflects.
+  const actorId = requesterId && mongoose.Types.ObjectId.isValid(String(requesterId))
+    ? new mongoose.Types.ObjectId(String(requesterId))
+    : getAuthenticatedUserId(req);
+  if (actorId) {
+    await recordAudit({
+      action: "USER_STATUS_CHANGED",
+      entityType: "USER",
+      entityId: user._id as mongoose.Types.ObjectId,
+      performedBy: actorId,
+      metadata: {
+        email: user.email,
+        role: user.role,
+        previousStatus,
+        newStatus: user.userStatus
+      }
+    });
+  }
+
   if (user.userStatus !== "active") {
     await endSessions(
       { userId: user._id },
@@ -163,9 +221,28 @@ export async function updateUserAccess(req: Request, res: Response): Promise<Res
   const branchIds = await validateAssignedBranches(parsed.data.assignedBranches);
   if (!branchIds) return res.status(400).json({ success: false, message: "Select valid active branches." });
 
+  const previousRole = user.role;
+  const previousBranches = user.assignedBranches.map((branchId) => String(branchId));
   user.role = parsed.data.role;
   user.assignedBranches = ["admin", "client"].includes(parsed.data.role) ? [] : branchIds;
   await user.save();
+
+  const actorId = getAuthenticatedUserId(req);
+  if (actorId) {
+    await recordAudit({
+      action: "USER_ACCESS_UPDATED",
+      entityType: "USER",
+      entityId: user._id as mongoose.Types.ObjectId,
+      performedBy: actorId,
+      metadata: {
+        email: user.email,
+        previousRole,
+        newRole: user.role,
+        previousBranches,
+        assignedBranches: user.assignedBranches.map((branchId) => String(branchId))
+      }
+    });
+  }
 
   await user.populate("assignedBranches", "name code status");
   return res.status(200).json({

@@ -4,6 +4,7 @@ import { ShipmentAmendment } from "../../models/shipmentAmendment.model.js";
 import type { AmendmentBillingAdjustment } from "../amendmentBilling.service.js";
 import { refundCapturedShipmentDirectPayment } from "./shipmentDirectPayments.service.js";
 import { fetchRazorpayRefund } from "../razorpay/client.js";
+import { recordAudit } from "../audit/recordAudit.js";
 
 export class AmendmentPaymentError extends Error {
   constructor(public readonly statusCode: number, message: string, public readonly code = "AMENDMENT_PAYMENT_ERROR") {
@@ -148,6 +149,7 @@ export async function prepareAmendmentRefund(input: {
   amendmentId: mongoose.Types.ObjectId;
   amountMinor: number;
   reason: string;
+  performedBy: mongoose.Types.ObjectId;
 }) {
   const amendment = await ShipmentAmendment.findById(input.amendmentId).exec();
   if (!amendment) throw new AmendmentPaymentError(404, "Amendment not found.");
@@ -192,12 +194,26 @@ export async function prepareAmendmentRefund(input: {
     providerStatus: refunded?.status ?? "REFUND_PENDING"
   };
   await amendment.save();
+  await recordAudit({
+    action: "SHIPMENT_AMENDMENT_REFUND_RECORDED",
+    entityType: "SHIPMENT_AMENDMENT",
+    entityId: amendment._id as mongoose.Types.ObjectId,
+    businessAccountId: amendment.businessAccountId,
+    performedBy: input.performedBy,
+    metadata: {
+      method: "RAZORPAY",
+      amountMinor: input.amountMinor,
+      refundStatus: amendment.refundStatus,
+      reason: input.reason
+    }
+  });
   return amendment;
 }
 
 /** Refreshes a pending gateway refund before the revised invoice is allowed through. */
 export async function reconcileAmendmentRefund(input: {
   amendmentId: mongoose.Types.ObjectId;
+  performedBy?: mongoose.Types.ObjectId;
 }) {
   const amendment = await ShipmentAmendment.findById(input.amendmentId).exec();
   if (!amendment || amendment.refundStatus !== "REFUND_PENDING" || !amendment.refundReferenceId) return amendment;
@@ -226,6 +242,21 @@ export async function reconcileAmendmentRefund(input: {
     providerStatus: refund.status
   };
   await amendment.save();
+  if (input.performedBy) {
+    await recordAudit({
+      action: "SHIPMENT_AMENDMENT_REFUND_RECORDED",
+      entityType: "SHIPMENT_AMENDMENT",
+      entityId: amendment._id as mongoose.Types.ObjectId,
+      businessAccountId: amendment.businessAccountId,
+      performedBy: input.performedBy,
+      metadata: {
+        method: "RAZORPAY",
+        amountMinor: payment.razorpayRefundAmountMinor,
+        refundStatus: amendment.refundStatus,
+        reconciled: true
+      }
+    });
+  }
   return amendment;
 }
 
@@ -247,6 +278,20 @@ export async function recordManualAmendmentRefund(input: {
     recordedBy: String(input.createdBy)
   };
   await amendment.save({ session: input.session });
+  await recordAudit({
+    action: "SHIPMENT_AMENDMENT_REFUND_RECORDED",
+    entityType: "SHIPMENT_AMENDMENT",
+    entityId: amendment._id as mongoose.Types.ObjectId,
+    businessAccountId: amendment.businessAccountId,
+    performedBy: input.createdBy,
+    metadata: {
+      method: "CASH",
+      amountMinor: Math.abs(storedDeltaMinor(amendment)),
+      refundStatus: amendment.refundStatus,
+      note: input.note
+    },
+    session: input.session
+  });
   return amendment;
 }
 

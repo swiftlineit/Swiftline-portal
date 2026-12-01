@@ -39,6 +39,7 @@ import {
 } from "./operatorShipmentCancellationPolicy.service.js";
 import { suspensionMessage } from "./businessAccountSuspension.service.js";
 import { ensureCancellationGatewayRefund } from "./prepaid/cancellationRefunds.service.js";
+import { recordAudit } from "./audit/recordAudit.js";
 
 // The default fee and threshold for requiring an additional-fee reason; lower
 // fees are valid and are not subject to a minimum.
@@ -363,6 +364,7 @@ export async function requestShipmentCancellation(input: {
     action: "SHIPMENT_CANCELLATION_REQUESTED",
     entityType: "SHIPMENT_CANCELLATION",
     entityId: cancellation._id,
+    businessAccountId: cancellation.businessAccountId,
     performedBy: input.requestedBy,
     performedAt: cancellation.requestedAt,
     metadata: { shipmentDraftId: draft._id, dpdShipmentId: dpdShipment._id, requesterType: input.requesterType }
@@ -497,6 +499,7 @@ export async function rejectShipmentCancellation(input: {
     action: "SHIPMENT_CANCELLATION_REJECTED",
     entityType: "SHIPMENT_CANCELLATION",
     entityId: cancellation._id,
+    businessAccountId: cancellation.businessAccountId,
     performedBy: input.reviewedBy,
     performedAt: cancellation.reviewedAt ?? new Date(),
     metadata: { shipmentDraftId: cancellation.shipmentDraftId, reviewNote: input.reviewNote }
@@ -641,6 +644,7 @@ async function completeLegacyCreditCancellation(input: {
         action: "SHIPMENT_CANCELLATION_COMPLETED",
         entityType: "SHIPMENT_CANCELLATION",
         entityId: cancellation._id,
+        businessAccountId: cancellation.businessAccountId,
         performedBy: input.reviewedBy,
         performedAt: completedAt,
         metadata: {
@@ -1175,6 +1179,7 @@ export async function approveShipmentCancellation(input: {
         action: "SHIPMENT_CANCELLATION_COMPLETED",
         entityType: "SHIPMENT_CANCELLATION",
         entityId: cancellation._id,
+        businessAccountId: cancellation.businessAccountId,
         performedBy: input.reviewedBy,
         performedAt: issuedAt,
         metadata: {
@@ -1189,6 +1194,23 @@ export async function approveShipmentCancellation(input: {
           manualRefundNote: legacyWalletFunding ? input.refundPayout?.note?.trim() || null : null
         }
       }], { session });
+      if (amounts.refundableAmountMinor > 0) {
+        await recordAudit({
+          action: "SHIPMENT_CANCELLATION_REFUND_RECORDED",
+          entityType: "SHIPMENT_CANCELLATION",
+          entityId: cancellation._id as mongoose.Types.ObjectId,
+          businessAccountId: cancellation.businessAccountId,
+          performedBy: input.reviewedBy,
+          performedAt: issuedAt,
+          metadata: {
+            method: paymentRefundStatus,
+            amountMinor: amounts.refundableAmountMinor,
+            shipmentDraftId: cancellation.shipmentDraftId,
+            feeTotalMinor: amounts.feeTotalMinor
+          },
+          session
+        });
+      }
       const clientHref = operatorCancellation && input.portalSlug
         ? `/portal/${encodeURIComponent(input.portalSlug)}/shipments/${String(cancellation.shipmentDraftId)}`
         : `/client/shipments/${String(cancellation.shipmentDraftId)}#shipment-cancellation`;

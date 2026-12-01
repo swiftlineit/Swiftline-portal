@@ -7,6 +7,7 @@ import { User } from "../../models/user.model.js";
 import { buildPricingHash } from "../shipmentCostEstimate.service.js";
 import { buildPricingInputFromDraft, calculateShipmentPricingEstimate } from "../shipmentPricing.service.js";
 import { notifyActiveAdmins, notifyBusinessFinancialMembers, notifyOperationsStaff } from "../portalNotification.service.js";
+import { recordAudit } from "../audit/recordAudit.js";
 
 type HistoricalAllocationInput = {
   statementId: mongoose.Types.ObjectId;
@@ -280,6 +281,23 @@ export async function finalizeCashReceiptForBooking(input: {
         createdBy: input.staffUserId
       }));
       await CashAllocationEvent.create(events, { session, ordered: true });
+      await recordAudit({
+        action: "SHIPMENT_CASH_RECEIPT_RECORDED",
+        entityType: "CASH_RECEIPT",
+        entityId: finalized._id as mongoose.Types.ObjectId,
+        businessAccountId: finalized.businessAccountId,
+        performedBy: input.staffUserId,
+        performedAt: finalized.issuedAt ?? new Date(),
+        metadata: {
+          receiptNumber: finalized.receiptNumber,
+          shipmentDraftId: finalized.shipmentDraftId,
+          amountMinor: finalized.totalReceivedMinor,
+          currency: finalized.currency,
+          receiptDate: finalized.receiptDate,
+          status: finalized.status
+        },
+        session
+      });
       const receiptAttachment = [{
         kind: "CASH_RECEIPT_PDF" as const,
         refId: finalized._id as mongoose.Types.ObjectId,
