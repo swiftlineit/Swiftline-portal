@@ -19,7 +19,7 @@ export default function RateCardSearch({
   onChange,
   onSelect,
   coveredCodes,
-  placeholder = "Search a destination, for example Belgium or Germany"
+  placeholder = "Search a destination ",
 }: {
   value: string;
   onChange: (value: string) => void;

@@ -9,8 +9,9 @@ import {
   activityModules,
   auditActionLabel,
   auditActionModule,
-  EXCLUDED_AUDIT_ACTIONS,
   EXCLUDED_AUDIT_ENTITY_TYPES,
+  hiddenActivityActions,
+  isActivityActionVisible,
   type ActivityModuleKey
 } from "../audit/auditActionCatalog.js";
 import { sanitizeAuditMetadata } from "../audit/auditSanitizer.js";
@@ -66,12 +67,12 @@ type LeanAuditLog = Pick<
 const moduleLabels = new Map(activityModules.map((module) => [module.key, module.label]));
 
 /**
- * The one filter every Activity query starts from: this tenant's rows, minus
- * the legacy credit-ledger events that are no longer part of the product.
+ * The one filter every Activity query starts from. Hidden actions are retained
+ * in storage but never reach the feed, counts, filters, or exports.
  */
 function baseActivityFilter(): Record<string, unknown> {
   return {
-    action: { $nin: [...EXCLUDED_AUDIT_ACTIONS] },
+    action: { $nin: hiddenActivityActions() },
     entityType: { $nin: [...EXCLUDED_AUDIT_ENTITY_TYPES] }
   };
 }
@@ -86,8 +87,8 @@ function objectId(value: string | undefined): mongoose.Types.ObjectId | null {
 
 async function buildActivityFilter(filters: ActivityFilters): Promise<Record<string, unknown>> {
   // Callers validate these before they reach the query, but keeping the guard
-  // here means a direct service call cannot accidentally re-enable credit rows.
-  if (filters.action && EXCLUDED_AUDIT_ACTIONS.has(filters.action as never)) return { _id: { $in: [] } };
+  // here means a direct service call cannot re-enable hidden draft rows.
+  if (filters.action && !isActivityActionVisible(filters.action)) return { _id: { $in: [] } };
   if (filters.entityType && EXCLUDED_AUDIT_ENTITY_TYPES.has(filters.entityType as never)) return { _id: { $in: [] } };
 
   const clauses: Record<string, unknown>[] = [baseActivityFilter()];
@@ -358,7 +359,7 @@ export async function getActivityMeta() {
   ]);
 
   const visibleActions = (actions as string[])
-    .filter((action) => !EXCLUDED_AUDIT_ACTIONS.has(action as never))
+    .filter(isActivityActionVisible)
     .map((action) => ({
       key: action,
       label: auditActionLabel(action as Parameters<typeof auditActionLabel>[0]),

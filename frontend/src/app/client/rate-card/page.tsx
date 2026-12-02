@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { FiAlertTriangle, FiChevronRight } from "react-icons/fi";
 import { ClientDashboardLoading } from "@/components/client/ClientDashboardShell";
 import RateCardSearch from "@/components/client/rate-card/RateCardSearch";
@@ -45,6 +46,7 @@ export default function ClientRateCardPage() {
   const [assigned, setAssigned] = useState(false);
   const [rateCardTitle, setRateCardTitle] = useState("Your Swiftline Rate Card");
   const [canRequestQuote, setCanRequestQuote] = useState(false);
+  const [canCalculateRates, setCanCalculateRates] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [view, setView] = useState<View>({ kind: "regions" });
@@ -63,6 +65,15 @@ export default function ClientRateCardPage() {
           setCanRequestQuote(
             dashboard.accounts.some((item) =>
               ["account_owner", "account_admin", "operations", "finance"].includes(
+                item.membership.role,
+              ),
+            ),
+          );
+          // Mirrors the sidebar's booking gate, so the call to action never
+          // offers a page the navigation itself would hide.
+          setCanCalculateRates(
+            dashboard.accounts.some((item) =>
+              ["account_owner", "account_admin", "operations"].includes(
                 item.membership.role,
               ),
             ),
@@ -149,14 +160,27 @@ export default function ClientRateCardPage() {
             </p>
           </div>
 
-          {showSearch ? (
-            <div className="order-2 min-w-0 flex-1 lg:ml-auto lg:max-w-md xl:max-w-lg">
-              <RateCardSearch
-                value={query}
-                onChange={setQuery}
-                onSelect={(countryCode) => setView({ kind: "country", iso2: countryCode })}
-                coveredCodes={coveredCodes}
-              />
+          {showSearch || canCalculateRates ? (
+            <div className="order-2 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center lg:ml-auto">
+              {showSearch ? (
+                <div className="min-w-0 flex-1 sm:w-64 lg:w-80 xl:w-96">
+                  <RateCardSearch
+                    value={query}
+                    onChange={setQuery}
+                    onSelect={(countryCode) => setView({ kind: "country", iso2: countryCode })}
+                    coveredCodes={coveredCodes}
+                  />
+                </div>
+              ) : null}
+              {canCalculateRates ? (
+                <Link
+                  href="/client/rate-calculator"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0D1282] px-3 py-4 text-sm font-semibold text-white transition hover:bg-[#0a0e66]"
+                >
+                  Calculate shipment price
+                  <FiChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              ) : null}
             </div>
           ) : null}
         </div>

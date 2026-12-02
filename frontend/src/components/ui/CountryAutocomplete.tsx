@@ -26,13 +26,15 @@ export default function CountryAutocomplete({
   value,
   onChange,
   placeholder,
-  disabled = false
+  disabled = false,
+  compact = false
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   const inputId = useId();
   const listboxId = useId();
@@ -99,10 +101,12 @@ export default function CountryAutocomplete({
           fields this sits beside. Putting the small type on the label itself
           shortens its line box and lifts the whole field out of alignment. */}
       <label htmlFor={inputId} className="block">
-        <span className="text-xs font-semibold uppercase text-slate-600">{label}</span>
+        <span className={`font-semibold uppercase text-slate-600 ${compact ? "text-[11px] tracking-wide" : "text-xs"}`}>
+          {label}
+        </span>
       </label>
 
-      <div className="relative mt-2">
+      <div className={`relative ${compact ? "mt-1.5" : "mt-2"}`}>
         {/* The flag sits inside the box so the confirmation of what was
             understood is on the field itself, not somewhere alongside it. */}
         {selected ? (
@@ -130,7 +134,7 @@ export default function CountryAutocomplete({
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={handleKeyDown}
-          className={`h-11 w-full rounded-xl border border-slate-300 text-sm outline-none focus:border-blue-900 disabled:bg-slate-50 ${selected ? "pl-10" : "pl-3"} ${selected ? "pr-14" : "pr-3"}`}
+          className={`w-full border border-slate-300 outline-none focus:border-blue-900 disabled:bg-slate-50 ${compact ? "h-10 rounded-lg text-[13px]" : "h-11 rounded-xl text-sm"} ${selected ? "pl-10" : "pl-3"} ${selected ? "pr-14" : "pr-3"}`}
         />
 
         {selected ? (

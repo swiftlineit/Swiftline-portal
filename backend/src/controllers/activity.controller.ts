@@ -2,8 +2,8 @@ import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import {
   activityModules,
-  EXCLUDED_AUDIT_ACTIONS,
   EXCLUDED_AUDIT_ENTITY_TYPES,
+  isActivityActionVisible,
   type ActivityModuleKey
 } from "../services/audit/auditActionCatalog.js";
 import { recordAudit } from "../services/audit/recordAudit.js";
@@ -67,7 +67,7 @@ function parseFilters(request: Request, limit: number): ActivityFilters | { erro
   }
 
   const action = queryString(request, "action").slice(0, 120);
-  if (action && EXCLUDED_AUDIT_ACTIONS.has(action as never)) {
+  if (action && !isActivityActionVisible(action)) {
     return { error: "That activity type is not available." };
   }
 

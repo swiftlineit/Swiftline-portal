@@ -825,6 +825,14 @@ export async function updateShipmentDraft(request: Request, response: Response):
   }
 
   if (parsed.data.declarationNote !== undefined) {
+    recordFieldChange(
+      changedFields,
+      "declarationNote",
+      shipmentDraft.declarationNote,
+      parsed.data.declarationNote,
+      userId,
+      changedAt
+    );
     shipmentDraft.declarationNote = parsed.data.declarationNote;
   }
 
@@ -868,12 +876,20 @@ export async function updateShipmentDraft(request: Request, response: Response):
 
   shipmentDraft.validationIssues = validateShipmentDraftFields(shipmentDraft);
   shipmentDraft.status = shipmentDraft.validationIssues.length ? "VALIDATION_FAILED" : "READY_FOR_DPD";
-  await shipmentDraft.save();
 
-  await writeShipmentDraftAuditLog("SHIPMENT_DRAFT_UPDATED", shipmentDraft._id as mongoose.Types.ObjectId, userId, {
-    changedFields,
-    changeCount: changedFields.length
-  });
+  // Autosave can repeat the same PATCH. Only persist when Mongoose has a real
+  // change, and only audit when at least one user-visible field changed.
+  const draftWasModified = shipmentDraft.isModified();
+  if (draftWasModified) {
+    await shipmentDraft.save();
+  }
+
+  if (draftWasModified && changedFields.length > 0) {
+    await writeShipmentDraftAuditLog("SHIPMENT_DRAFT_UPDATED", shipmentDraft._id as mongoose.Types.ObjectId, userId, {
+      changedFields,
+      changeCount: changedFields.length
+    });
+  }
 
   return response.status(200).json({ success: true, shipmentDraft });
 }

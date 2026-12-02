@@ -49,6 +49,14 @@ export const EXCLUDED_AUDIT_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAct
   "BOOKING_WAIVER_REVOKED"
 ]);
 
+/**
+ * Draft-edit rows stay in the audit collection as part of the permanent trail,
+ * but they are hidden from the Activity feed, counts, filters, and exports.
+ */
+export const HIDDEN_ACTIVITY_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAction>([
+  "SHIPMENT_DRAFT_UPDATED"
+]);
+
 export const EXCLUDED_AUDIT_ENTITY_TYPES: ReadonlySet<AuditEntityType> = new Set<AuditEntityType>([
   "BUSINESS_CREDIT_ACCOUNT",
   "CREDIT_BILLING_STATEMENT",
@@ -129,8 +137,14 @@ export function auditActionModule(action: AuditAction): ActivityModuleKey {
   return "administration";
 }
 
+/** Every action the Activity surface must not show, including hidden draft edits. */
+export function hiddenActivityActions(): AuditAction[] {
+  return [...EXCLUDED_AUDIT_ACTIONS, ...HIDDEN_ACTIVITY_ACTIONS];
+}
+
 export function isActivityActionVisible(action: string): action is AuditAction {
-  return !EXCLUDED_AUDIT_ACTIONS.has(action as AuditAction);
+  return !EXCLUDED_AUDIT_ACTIONS.has(action as AuditAction)
+    && !HIDDEN_ACTIVITY_ACTIONS.has(action as AuditAction);
 }
 
 /**

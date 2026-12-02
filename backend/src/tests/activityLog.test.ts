@@ -6,6 +6,8 @@ import {
   auditActionLabel,
   auditActionModule,
   EXCLUDED_AUDIT_ACTIONS,
+  HIDDEN_ACTIVITY_ACTIONS,
+  hiddenActivityActions,
   isActivityActionVisible
 } from "../services/audit/auditActionCatalog.js";
 import { sanitizeAuditMetadata } from "../services/audit/auditSanitizer.js";
@@ -89,6 +91,12 @@ describe("activity catalogue", () => {
     assert.equal(EXCLUDED_AUDIT_ACTIONS.has("CREDIT_PAYMENT_VERIFIED"), true);
     assert.equal(isActivityActionVisible("CREDIT_PAYMENT_VERIFIED"), false);
     assert.equal(isActivityActionVisible("SHIPMENT_DIRECT_PAYMENT_CAPTURED"), true);
+  });
+
+  test("keeps draft-edit actions in storage but out of the activity surface", () => {
+    assert.equal(HIDDEN_ACTIVITY_ACTIONS.has("SHIPMENT_DRAFT_UPDATED"), true);
+    assert.equal(isActivityActionVisible("SHIPMENT_DRAFT_UPDATED"), false);
+    assert.ok(hiddenActivityActions().includes("SHIPMENT_DRAFT_UPDATED"));
   });
 
   test("the operations query does not pull prepaid shipment events back in", () => {

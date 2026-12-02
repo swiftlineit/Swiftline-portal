@@ -179,7 +179,7 @@ export default function ClientDocumentsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5">
+    <div className="mx-auto max-w-8xl space-y-5">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           {/* <p className="text-sm font-semibold text-[#0D1282]">Documents &amp; Compliance</p> */}

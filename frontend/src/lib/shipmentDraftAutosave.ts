@@ -1,4 +1,6 @@
-export const SHIPMENT_DRAFT_AUTOSAVE_DELAY_MS = 1_500;
+// A longer quiet period reduces repeated draft writes while explicit saves still
+// flush immediately through the saver.
+export const SHIPMENT_DRAFT_AUTOSAVE_DELAY_MS = 5_000;
 
 export type ShipmentDraftAutosaveStatus = "idle" | "saving" | "saved" | "failed";
 

@@ -26,6 +26,7 @@ import {
   FiPackage,
   FiPlusSquare,
   FiSearch,
+  FiSliders,
   FiTag,
   FiTruck,
   FiUser,
@@ -200,6 +201,12 @@ const clientNavigation: Array<
         label: "Your Rate Card",
         href: "/client/rate-card",
         icon: FiTag,
+      },
+      {
+        label: "Advanced Rate Calculator",
+        href: "/client/rate-calculator",
+        icon: FiSliders,
+        access: "booking",
       },
       {
         label: "Serviceability Checker",

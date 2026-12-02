@@ -70,6 +70,7 @@ import {
   downloadClientShipmentDocument
 } from "../controllers/clientOverview.controller.js";
 import { listClientCountryRateCards } from "../controllers/clientRateCard.controller.js";
+import { estimateClientRateCalculator, createClientRateCalculatorDraft, getClientRateCalculatorContext } from "../controllers/clientRateCalculator.controller.js";
 import {
   downloadClientRateCardSharePdf,
   downloadClientRateCardShareWorkbook,
@@ -167,6 +168,9 @@ clientRouter.post("/quotes/:quoteId/convert", convertClientShipmentQuote);
 clientRouter.get("/payment-terms", getClientPaymentTerms);
 clientRouter.post("/payment-terms/accept", acceptClientPaymentTerms);
 clientRouter.get("/country-rate-cards", listClientCountryRateCards);
+clientRouter.get("/rate-calculator/context", getClientRateCalculatorContext);
+clientRouter.post("/rate-calculator/estimate", estimateClientRateCalculator);
+clientRouter.post("/rate-calculator/draft", createClientRateCalculatorDraft);
 clientRouter.get("/rate-card-shares", listClientRateCardShares);
 clientRouter.get("/rate-card-shares/:shareId", getClientRateCardShare);
 clientRouter.get("/rate-card-shares/:shareId/pdf", downloadClientRateCardSharePdf);
