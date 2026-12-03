@@ -68,9 +68,40 @@ export const shipmentHoldReasonValues = [
   "other"
 ] as const;
 
+export const shipmentHoldCategoryValues = [
+  "PAYMENT",
+  "CUSTOMS",
+  "DOCUMENTATION",
+  "OPERATIONAL"
+] as const;
+
 export type ShipmentEventStatus = (typeof shipmentEventStatusValues)[number];
 export type ShipmentHoldReason = (typeof shipmentHoldReasonValues)[number];
+export type ShipmentHoldCategory = (typeof shipmentHoldCategoryValues)[number];
 export type ShipmentEventSource = (typeof shipmentEventSourceValues)[number];
+
+export function holdCategoryForReason(reason?: string | null): ShipmentHoldCategory {
+  switch (reason) {
+    case "payment_issue":
+      return "PAYMENT";
+    case "customs_query":
+      return "CUSTOMS";
+    case "missing_documents":
+      return "DOCUMENTATION";
+    default:
+      return "OPERATIONAL";
+  }
+}
+
+export function resolveHoldCategory(
+  reason?: string | null,
+  category?: string | null
+): ShipmentHoldCategory {
+  if (category && (shipmentHoldCategoryValues as readonly string[]).includes(category)) {
+    return category as ShipmentHoldCategory;
+  }
+  return holdCategoryForReason(reason);
+}
 
 /**
  * The customer journey milestone represented by an event status.
@@ -94,6 +125,8 @@ export interface IShipmentEvent extends mongoose.Document, TenantOwnedFields {
   /** Canonical single-occurrence milestone; blank for repeatable events. */
   milestoneKey: string;
   holdReason?: ShipmentHoldReason | null;
+  /** Coarse hold category shown to clients. Derived from `holdReason` when absent. */
+  holdCategory?: ShipmentHoldCategory | null;
   note: string;
   /**
    * Where the scan happened, as Operations typed it- "Delhi Hub",
@@ -145,6 +178,11 @@ const shipmentEventSchema = new mongoose.Schema<IShipmentEvent>(
     holdReason: {
       type: String,
       enum: [...shipmentHoldReasonValues, null],
+      default: null
+    },
+    holdCategory: {
+      type: String,
+      enum: [...shipmentHoldCategoryValues, null],
       default: null
     },
     note: { type: String, trim: true, maxlength: 500, default: "" },

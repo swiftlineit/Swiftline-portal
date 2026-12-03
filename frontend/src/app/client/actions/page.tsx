@@ -1,7 +1,8 @@
 "use client";
 
-import { ClientActionsPage } from "@/components/client/AttentionPages";
+import { ClientHoldsPage } from "@/components/client/HoldShipmentsPage";
 
+/** Action Required was merged into Hold Shipments; keep the URL working. */
 export default function Page() {
-  return <ClientActionsPage />;
+  return <ClientHoldsPage />;
 }

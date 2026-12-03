@@ -157,14 +157,14 @@ export default function AdminKpiGrid({
           />
 
           <KpiCard
-            label="Needs attention"
-            value={formatCount(shipments.exceptions)}
-            description={`${shipments.onHold} on hold, plus returns, cancellations, and failed bookings`}
-            href="/dashboard/shipments?attention=1"
-            tone={shipments.exceptions > 0 ? "attention" : "soft"}
+            label="Hold Shipments"
+            value={formatCount(shipments.onHold)}
+            description="Paused shipments waiting to be released"
+            href="/dashboard/shipments?status=ON_HOLD"
+            tone={shipments.onHold > 0 ? "attention" : "soft"}
             aside={
-              shipments.onHold > 0
-                ? `${formatCount(shipments.onHold)} on hold`
+              shipments.exceptions > shipments.onHold
+                ? `${formatCount(shipments.exceptions - shipments.onHold)} other exceptions`
                 : undefined
             }
           />

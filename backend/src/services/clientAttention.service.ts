@@ -5,7 +5,12 @@ import { DeliveryAssignment, DeliveryAttempt, PodDispute } from "../models/pod.m
 import { DpdShipment } from "../models/dpdShipment.model.js";
 import { ShipmentChargeVerification } from "../models/shipmentChargeVerification.model.js";
 import { ShipmentDraft } from "../models/shipmentDraft.model.js";
-import { ShipmentEvent } from "../models/shipmentEvent.model.js";
+import {
+  ShipmentEvent,
+  resolveHoldCategory,
+  type ShipmentHoldCategory,
+  type ShipmentHoldReason
+} from "../models/shipmentEvent.model.js";
 import { SupportTicket } from "../models/supportTicket.model.js";
 
 /**
@@ -140,6 +145,53 @@ const exceptionNextSteps: Record<ShipmentExceptionType, string> = {
   CARRIER_EXCEPTION: "Swiftline Operations is following this up with the carrier."
 };
 
+/** Customer-facing hold categories, deliberately broader than a hold reason. */
+export const shipmentHoldCategoryLabels: Record<ShipmentHoldCategory, string> = {
+  PAYMENT: "Payment",
+  CUSTOMS: "Customs",
+  DOCUMENTATION: "Documentation",
+  OPERATIONAL: "Operational"
+};
+
+/** The reason itself, kept separate from the operator's longer note. */
+export const holdReasonLabels: Record<ShipmentHoldReason, string> = {
+  missing_documents: "Documents requested",
+  customs_query: "Customs query",
+  payment_issue: "Payment issue",
+  customer_request: "Customer request",
+  address_issue: "Address confirmation",
+  restricted_item_check: "Restricted item check",
+  operational_delay: "Operational delay",
+  missed_connection: "Missed connection",
+  offloaded: "Offloaded from flight",
+  other: "Operational hold"
+};
+
+/**
+ * What the customer should do about a hold, in plain words. Payment is a manual
+ * settlement for now: we tell them it is due and who to contact, and a later
+ * change can replace the note with a real payment control without moving the
+ * rest of the hold experience.
+ */
+export const holdRequiredActions: Record<ShipmentHoldCategory, string> = {
+  PAYMENT: "Payment is due. Contact Swiftline to settle it.",
+  CUSTOMS: "Provide any information Swiftline Customs has asked for.",
+  DOCUMENTATION: "Upload the documents requested for this shipment.",
+  OPERATIONAL: "Swiftline Operations is reviewing the hold. No action needed from you yet."
+};
+
+/**
+ * The short note shown in the "charges" column. Only payment holds carry money;
+ * the others keep the column meaningful without suggesting an amount we do not
+ * calculate yet.
+ */
+export const holdChargeNotes: Record<ShipmentHoldCategory, string> = {
+  PAYMENT: "Payment is due — contact Swiftline.",
+  CUSTOMS: "No payment requested by Swiftline.",
+  DOCUMENTATION: "No payment requested by Swiftline.",
+  OPERATIONAL: "No payment requested by Swiftline."
+};
+
 // ── pure classification ───────────────────────────────────────────────────────
 
 /**
@@ -205,6 +257,8 @@ export function exceptionTypeForPodDispute(category?: string | null): ShipmentEx
 
 // ── shapes ────────────────────────────────────────────────────────────────────
 
+export type AttentionSource = "HOLD" | "DELIVERY" | "POD" | "REWEIGH";
+
 export type ShipmentException = {
   /** Stable across refreshes, so a list can key on it without reordering. */
   id: string;
@@ -219,6 +273,11 @@ export type ShipmentException = {
   severity: AttentionSeverity;
   lastUpdateAt: Date;
   href: string;
+  /** Where the signal came from, so holds can be split from other issues. */
+  source: AttentionSource;
+  /** Set on holds only, so the client can group them without re-deriving. */
+  holdCategory?: ShipmentHoldCategory;
+  reasonLabel?: string;
 };
 
 export type ClientAction = {
@@ -235,9 +294,32 @@ export type ClientAction = {
   raisedAt: Date;
 };
 
+/**
+ * A hold as the Hold Shipments page shows it: the raw reason plus the coarse
+ * category, what the customer can do, and the charges note. Derived from the
+ * same events as the exception feed, so the two can never disagree.
+ */
+export type ClientHold = {
+  id: string;
+  shipmentDraftId: string;
+  awb: string;
+  category: ShipmentHoldCategory;
+  categoryLabel: string;
+  reason: string;
+  reasonLabel: string;
+  problem: string;
+  requiredAction: string;
+  chargesNote: string;
+  severity: AttentionSeverity;
+  lastUpdateAt: Date;
+  href: string;
+};
+
 export type ClientAttention = {
   exceptions: ShipmentException[];
   actions: ClientAction[];
+  holds: ClientHold[];
+  holdCountsByCategory: Record<string, number>;
   exceptionCountsByType: Record<string, number>;
 };
 
@@ -282,7 +364,7 @@ export async function collectClientAttention(scope: AttentionScope): Promise<Cli
   // work stays proportional to one account rather than to the whole database.
   const accountDrafts = await ShipmentDraft.find(draftFilter).select("_id").lean().exec();
   if (!accountDrafts.length) {
-    return { exceptions: [], actions: [], exceptionCountsByType: {} };
+    return { exceptions: [], actions: [], holds: [], holdCountsByCategory: {}, exceptionCountsByType: {} };
   }
 
   // Only booked shipments can carry an operational exception, and only booked
@@ -304,13 +386,13 @@ export async function collectClientAttention(scope: AttentionScope): Promise<Cli
   };
 
   if (!draftIds.length) {
-    return { exceptions: [], actions: [], exceptionCountsByType: {} };
+    return { exceptions: [], actions: [], holds: [], holdCountsByCategory: {}, exceptionCountsByType: {} };
   }
 
   const [events, assignments, disputes, verifications, statements, tickets, claims] = await Promise.all([
     ShipmentEvent.find({ shipmentDraftId: { $in: draftIds }, customerVisible: true })
       .sort({ eventAt: -1, createdAt: -1 })
-      .select("shipmentDraftId status holdReason note location eventAt")
+      .select("shipmentDraftId status holdReason holdCategory note location eventAt")
       .lean()
       .exec(),
     DeliveryAssignment.find({ shipmentDraftId: { $in: draftIds } })
@@ -370,6 +452,7 @@ export async function collectClientAttention(scope: AttentionScope): Promise<Cli
 
   const exceptions: ShipmentException[] = [];
   const actions: ClientAction[] = [];
+  const holds: ClientHold[] = [];
 
   // ── holds ───────────────────────────────────────────────────────────────────
   for (const draftId of inFlightDraftIds) {
@@ -377,15 +460,38 @@ export async function collectClientAttention(scope: AttentionScope): Promise<Cli
     if (latest?.status !== "ON_HOLD") continue;
 
     const type = exceptionTypeForHoldReason(latest.holdReason);
+    const holdCategory = resolveHoldCategory(latest.holdReason, latest.holdCategory);
+    const reasonLabel = holdReasonLabels[latest.holdReason ?? "other"];
+    const problem = latest.note?.trim() || reasonLabel;
+
     exceptions.push({
       id: `hold:${draftId}`,
       shipmentDraftId: draftId,
       awb: awbFor(draftId),
       type,
       label: shipmentExceptionLabels[type],
-      problem: latest.note || shipmentExceptionLabels[type],
+      problem,
       requiredAction: exceptionNextSteps[type],
       assignedTeam: exceptionTeams[type],
+      severity: exceptionSeverities[type],
+      lastUpdateAt: latest.eventAt,
+      href: `/client/shipments/${draftId}`,
+      source: "HOLD",
+      holdCategory,
+      reasonLabel
+    });
+
+    holds.push({
+      id: `hold:${draftId}`,
+      shipmentDraftId: draftId,
+      awb: awbFor(draftId),
+      category: holdCategory,
+      categoryLabel: shipmentHoldCategoryLabels[holdCategory],
+      reason: String(latest.holdReason ?? ""),
+      reasonLabel,
+      problem,
+      requiredAction: holdRequiredActions[holdCategory],
+      chargesNote: holdChargeNotes[holdCategory],
       severity: exceptionSeverities[type],
       lastUpdateAt: latest.eventAt,
       href: `/client/shipments/${draftId}`
@@ -458,7 +564,8 @@ export async function collectClientAttention(scope: AttentionScope): Promise<Cli
       assignedTeam: exceptionTeams[type],
       severity: exceptionSeverities[type],
       lastUpdateAt: attempt?.attemptedAt ?? assignment.updatedAt ?? new Date(),
-      href: `/client/shipments/${draftId}`
+      href: `/client/shipments/${draftId}`,
+      source: "DELIVERY"
     });
   }
 
@@ -477,7 +584,8 @@ export async function collectClientAttention(scope: AttentionScope): Promise<Cli
       assignedTeam: exceptionTeams[type],
       severity: exceptionSeverities[type],
       lastUpdateAt: dispute.createdAt,
-      href: `/client/shipments/${draftId}`
+      href: `/client/shipments/${draftId}`,
+      source: "POD"
     });
   }
 
@@ -498,7 +606,8 @@ export async function collectClientAttention(scope: AttentionScope): Promise<Cli
       assignedTeam: exceptionTeams.WEIGHT_DIFFERENCE,
       severity: exceptionSeverities.WEIGHT_DIFFERENCE,
       lastUpdateAt: verification.verifiedAt,
-      href: `/client/shipments/${draftId}`
+      href: `/client/shipments/${draftId}`,
+      source: "REWEIGH"
     });
   }
 
@@ -558,7 +667,18 @@ export async function collectClientAttention(scope: AttentionScope): Promise<Cli
     exceptionCountsByType[exception.type] = (exceptionCountsByType[exception.type] ?? 0) + 1;
   }
 
+  const holdCountsByCategory: Record<string, number> = {};
+  for (const hold of holds) {
+    holdCountsByCategory[hold.category] = (holdCountsByCategory[hold.category] ?? 0) + 1;
+  }
+
   exceptions.sort(byUrgency);
+  holds.sort((left, right) =>
+    byUrgency(
+      { severity: left.severity, lastUpdateAt: left.lastUpdateAt },
+      { severity: right.severity, lastUpdateAt: right.lastUpdateAt }
+    )
+  );
   actions.sort((left, right) =>
     byUrgency(
       { severity: left.severity, lastUpdateAt: left.raisedAt },
@@ -566,5 +686,5 @@ export async function collectClientAttention(scope: AttentionScope): Promise<Cli
     )
   );
 
-  return { exceptions, actions, exceptionCountsByType };
+  return { exceptions, actions, holds, holdCountsByCategory, exceptionCountsByType };
 }

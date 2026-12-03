@@ -154,14 +154,9 @@ const clientNavigation: Array<
         icon: FiCheckSquare,
       },
       {
-        label: "Exceptions",
-        href: "/client/exceptions",
+        label: "Hold Shipments",
+        href: "/client/holds",
         icon: FiAlertTriangle,
-      },
-      {
-        label: "Action Required",
-        href: "/client/actions",
-        icon: FiCheckSquare,
       },
     ],
   },

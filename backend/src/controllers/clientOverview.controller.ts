@@ -85,6 +85,36 @@ export async function listClientActions(request: Request, response: Response): P
   return response.status(200).json({ success: true, actions });
 }
 
+/**
+ * The Hold Shipments page. Holds are split out from the broader exception feed
+ * so the client can scan and filter by what Swiftline is holding the shipment
+ * for, while anything that is not a hold stays visible under "Other shipment
+ * issues" instead of disappearing with the old Exceptions page.
+ */
+export async function listClientHolds(request: Request, response: Response): Promise<Response> {
+  const scope = await resolveClientScope(request);
+  if (!scope.ok) {
+    return response.status(scope.status).json({ success: false, message: scope.message });
+  }
+
+  const { holds, holdCountsByCategory, exceptions, actions } = await collectClientAttention(scope);
+
+  // A hold already carries its own required action in the table. Showing the
+  // derived document/address action again below would make one problem look like
+  // two, so only keep actions that are not attached to a held shipment.
+  const heldDraftIds = new Set(holds.map((hold) => hold.shipmentDraftId));
+
+  return response.status(200).json({
+    success: true,
+    holds,
+    holdCountsByCategory,
+    otherExceptions: exceptions.filter((item) => item.source !== "HOLD"),
+    otherActions: actions.filter((action) =>
+      !action.shipmentDraftId || !heldDraftIds.has(action.shipmentDraftId)
+    )
+  });
+}
+
 /** Global search, across every kind of record a customer holds a number for. */
 export async function searchClient(request: Request, response: Response): Promise<Response> {
   const scope = await resolveClientScope(request);

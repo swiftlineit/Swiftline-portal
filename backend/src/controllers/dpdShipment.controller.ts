@@ -15,7 +15,10 @@ import { resolveDpdLabelDestination } from "../services/als/alsPayload.service.j
 import { isDpdBookingEnabled } from "../services/bookingPause.service.js";
 import {
   ShipmentEvent,
+  holdCategoryForReason,
+  resolveHoldCategory,
   shipmentEventStatusValues,
+  shipmentHoldCategoryValues,
   shipmentHoldReasonValues,
   shipmentMilestoneKey,
   shipmentOperationalStatusValues,
@@ -50,6 +53,10 @@ import {
 } from "../services/bulkShipmentStatus.service.js";
 import { resolveShipmentEventNote } from "../services/shipmentEventCopy.service.js";
 import { notifyShipmentDelivered } from "../services/shipmentDeliveredNotification.service.js";
+import {
+  notifyShipmentHoldPlaced,
+  notifyShipmentHoldReleased
+} from "../services/shipmentHoldNotification.service.js";
 import {
   DpdLabelUnavailableError,
   DpdShipmentServiceError,
@@ -112,6 +119,10 @@ const eventLocationSchema = z.string().trim().max(120).optional().default("");
 
 const holdShipmentSchema = z.object({
   reason: z.enum(shipmentHoldReasonValues),
+  // Optional: staff normally let the reason choose the category, and only pick
+  // one explicitly when a hold straddles two (a customs query that also needs a
+  // payment, for example).
+  category: z.enum(shipmentHoldCategoryValues).optional(),
   note: z.string().trim().min(3).max(500),
   location: eventLocationSchema
 });
@@ -482,6 +493,7 @@ function serializeShipmentEvent(event: {
   dpdShipmentId?: unknown;
   status: string;
   holdReason?: string | null;
+  holdCategory?: string | null;
   note?: string;
   location?: string;
   customerVisible: boolean;
@@ -503,6 +515,7 @@ function serializeShipmentEvent(event: {
       ? formatTrackingEventLabel(event.status, journey)
       : formatShipmentEventLabel(event.status),
     holdReason: event.holdReason ?? null,
+    holdCategory: event.holdCategory ?? null,
     note: resolveShipmentEventNote(event.note, event.status),
     location: event.location ?? "",
     customerVisible: event.customerVisible,
@@ -1630,10 +1643,16 @@ export async function holdDpdShipment(request: Request, response: Response): Pro
   const shipment = await DpdShipment.findById(dpdShipmentId).lean().exec();
   if (!shipment) return response.status(404).json({ success: false, message: "Shipment not found" });
 
-  const cancellation = await ShipmentCancellation.findOne({
-    shipmentDraftId: shipment.shipmentDraftId,
-    status: { $in: ["REQUESTED", "COMPLETED"] }
-  }).select("status").lean().exec();
+  const [cancellation, draft] = await Promise.all([
+    ShipmentCancellation.findOne({
+      shipmentDraftId: shipment.shipmentDraftId,
+      status: { $in: ["REQUESTED", "COMPLETED"] }
+    }).select("status").lean().exec(),
+    ShipmentDraft.findById(shipment.shipmentDraftId)
+      .select("businessAccountId")
+      .lean()
+      .exec()
+  ]);
   if (cancellation) {
     return response.status(409).json({
       success: false,
@@ -1651,11 +1670,17 @@ export async function holdDpdShipment(request: Request, response: Response): Pro
     return response.status(409).json({ success: false, message: "Shipment is already on hold." });
   }
 
+  // Persist the category, not just the reason: the mapping is expected to grow,
+  // and a hold recorded today should keep telling the customer what it meant
+  // even if the reason is later reclassified.
+  const holdCategory = resolveHoldCategory(parsed.data.reason, parsed.data.category);
+
   const event = await ShipmentEvent.create({
     shipmentDraftId: shipment.shipmentDraftId,
     dpdShipmentId: shipment._id,
     status: "ON_HOLD",
     holdReason: parsed.data.reason,
+    holdCategory,
     note: parsed.data.note,
     location: parsed.data.location,
     source: "MANUAL",
@@ -1673,9 +1698,22 @@ export async function holdDpdShipment(request: Request, response: Response): Pro
     metadata: {
       shipmentDraftId: shipment.shipmentDraftId,
       reason: parsed.data.reason,
+      holdCategory,
       note: parsed.data.note
     }
   });
+
+  if (draft?.businessAccountId) {
+    await notifyShipmentHoldPlaced({
+      businessAccountId: draft.businessAccountId as mongoose.Types.ObjectId,
+      shipmentDraftId: shipment.shipmentDraftId as mongoose.Types.ObjectId,
+      eventId: event._id as mongoose.Types.ObjectId,
+      awb: shipment.swiftlineTrackingNumber ?? "",
+      category: holdCategory,
+      reason: parsed.data.reason,
+      note: parsed.data.note
+    });
+  }
 
   return response.status(201).json({
     success: true,
@@ -1705,10 +1743,16 @@ export async function releaseDpdShipment(request: Request, response: Response): 
   const shipment = await DpdShipment.findById(dpdShipmentId).lean().exec();
   if (!shipment) return response.status(404).json({ success: false, message: "Shipment not found" });
 
-  const cancellation = await ShipmentCancellation.findOne({
-    shipmentDraftId: shipment.shipmentDraftId,
-    status: { $in: ["REQUESTED", "COMPLETED"] }
-  }).select("status").lean().exec();
+  const [cancellation, draft] = await Promise.all([
+    ShipmentCancellation.findOne({
+      shipmentDraftId: shipment.shipmentDraftId,
+      status: { $in: ["REQUESTED", "COMPLETED"] }
+    }).select("status").lean().exec(),
+    ShipmentDraft.findById(shipment.shipmentDraftId)
+      .select("businessAccountId")
+      .lean()
+      .exec()
+  ]);
   if (cancellation) {
     return response.status(409).json({
       success: false,
@@ -1745,9 +1789,22 @@ export async function releaseDpdShipment(request: Request, response: Response): 
     performedAt: new Date(),
     metadata: {
       shipmentDraftId: shipment.shipmentDraftId,
+      holdCategory: latestEvent.holdCategory ?? holdCategoryForReason(latestEvent.holdReason),
       note: parsed.data.note
     }
   });
+
+  if (draft?.businessAccountId) {
+    await notifyShipmentHoldReleased({
+      businessAccountId: draft.businessAccountId as mongoose.Types.ObjectId,
+      shipmentDraftId: shipment.shipmentDraftId as mongoose.Types.ObjectId,
+      eventId: event._id as mongoose.Types.ObjectId,
+      awb: shipment.swiftlineTrackingNumber ?? "",
+      category: resolveHoldCategory(latestEvent.holdReason, latestEvent.holdCategory),
+      reason: String(latestEvent.holdReason ?? ""),
+      note: parsed.data.note
+    });
+  }
 
   return response.status(201).json({
     success: true,

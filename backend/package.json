@@ -157,6 +157,7 @@
     "test:rate-card-import-integration": "tsx --test src/tests/rateCardImport.integration.test.ts",
     "test:swiftline-routes:bulk": "tsx --test src/tests/swiftlineRouteBulk.integration.test.ts",
     "test:shipment-position": "tsx --test src/tests/shipmentPosition.test.ts",
+    "test:shipment-hold-category": "tsx --test src/tests/shipmentHoldCategory.test.ts",
     "test:shipment-gateway": "tsx --test src/tests/shipmentGateway.test.ts",
     "test:client-identities": "tsx --test src/tests/clientIdentity.test.ts",
     "test:user-status-sync": "tsx --test src/tests/userStatusSync.test.ts",

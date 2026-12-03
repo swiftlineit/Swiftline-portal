@@ -632,7 +632,7 @@ function buildTasks(input: {
       label: "Shipments on hold",
       detail: "Release or resolve the hold reason",
       count: shipments.onHold,
-      href: "/dashboard/dpd-labels",
+      href: "/dashboard/shipments?status=ON_HOLD",
       tone: "critical"
     });
   }

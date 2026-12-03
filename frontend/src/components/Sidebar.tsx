@@ -112,9 +112,15 @@ const staffNavigation: Array<
       {
         label: "All Shipments",
         // Explicitly clear saved dashboard drill-down filters such as
-        // "Needs attention" when the operator chooses the canonical list.
+        // "Hold Shipments" when the operator chooses the canonical list.
         href: "/dashboard/shipments?view=all",
         icon: FiPackage,
+        roles: withAdmin(SHIPMENT_VIEW_AREA),
+      },
+      {
+        label: "Hold Shipments",
+        href: "/dashboard/shipments?status=ON_HOLD",
+        icon: FiAlertOctagon,
         roles: withAdmin(SHIPMENT_VIEW_AREA),
       },
       {

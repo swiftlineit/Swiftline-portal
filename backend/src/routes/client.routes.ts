@@ -64,6 +64,7 @@ import {
   getClientOverview,
   listClientActions,
   listClientExceptions,
+  listClientHolds,
   searchClient,
   listClientShipmentDocuments,
   uploadClientShipmentDocument,
@@ -151,6 +152,8 @@ clientRouter.get("/dashboard", getClientDashboard);
 // The control tower: every dashboard figure counted server-side, plus the
 // exception and action feeds the same engine produces.
 clientRouter.get("/overview", getClientOverview);
+clientRouter.get("/holds", listClientHolds);
+// Kept so an already-open tab keeps working after the pages were merged.
 clientRouter.get("/exceptions", listClientExceptions);
 clientRouter.get("/actions", listClientActions);
 clientRouter.get("/search", searchClient);

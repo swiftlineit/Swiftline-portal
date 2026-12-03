@@ -23,6 +23,7 @@ import {
 import { Branch, listBranches } from "@/lib/branches";
 import {
   DpdShipmentHistoryItem,
+  ShipmentHoldCategory,
   ShipmentHoldReason,
   ShipmentOperationalStatus,
   createManualShipmentDraft,
@@ -33,6 +34,7 @@ import {
   holdDpdShipment,
   listDpdShipments,
   releaseDpdShipment,
+  shipmentHoldCategoryOptions,
   shipmentHoldReasonOptions,
   shipmentOperationalStatusOptions,
   updateDpdShipmentOperationalStatus,
@@ -265,6 +267,9 @@ export default function DpdLabelsPage() {
   } | null>(null);
   const [holdReason, setHoldReason] =
     useState<ShipmentHoldReason>("missing_documents");
+  // Blank means "use the reason's default", which is what staff want most of the
+  // time; choosing one only overrides a reason that spans two categories.
+  const [holdCategory, setHoldCategory] = useState<ShipmentHoldCategory | "">("");
   const [nextStatus, setNextStatus] =
     useState<ShipmentOperationalStatus>("PARCEL_COLLECTED");
   const [actionNote, setActionNote] = useState("");
@@ -511,6 +516,7 @@ export default function DpdLabelsPage() {
         await holdDpdShipment({
           dpdShipmentId: shipmentAction.shipment.dpdShipment.id,
           reason: holdReason,
+          category: holdCategory || undefined,
           note: actionNote,
         });
       } else if (shipmentAction.mode === "release") {
@@ -751,30 +757,58 @@ export default function DpdLabelsPage() {
                 : "lg:grid-cols-[220px_minmax(0,1fr)_auto]"
             }`}>
               {shipmentAction.mode === "hold" ? (
-                <label>
-                  <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Hold Reason
-                  </span>
-                  <div className="relative mt-2">
-                    <select
-                      value={holdReason}
-                      onChange={(event) =>
-                        setHoldReason(event.target.value as ShipmentHoldReason)
-                      }
-                      className="h-10 w-full appearance-none border border-slate-300 bg-white px-3 pr-10 text-sm font-semibold text-slate-900 focus:border-blue-900 focus:outline-none"
-                    >
-                      {shipmentHoldReasonOptions.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                    <FiArrowDown
-                      aria-hidden="true"
-                      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                    />
-                  </div>
-                </label>
+                <div className="space-y-3">
+                  <label className="block">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Hold Reason
+                    </span>
+                    <div className="relative mt-2">
+                      <select
+                        value={holdReason}
+                        onChange={(event) => {
+                          setHoldReason(event.target.value as ShipmentHoldReason);
+                          setHoldCategory("");
+                        }}
+                        className="h-10 w-full appearance-none border border-slate-300 bg-white px-3 pr-10 text-sm font-semibold text-slate-900 focus:border-blue-900 focus:outline-none"
+                      >
+                        {shipmentHoldReasonOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <FiArrowDown
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      />
+                    </div>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Customer category <span className="normal-case">(optional)</span>
+                    </span>
+                    <div className="relative mt-2">
+                      <select
+                        value={holdCategory}
+                        onChange={(event) =>
+                          setHoldCategory(event.target.value as ShipmentHoldCategory | "")
+                        }
+                        className="h-10 w-full appearance-none border border-slate-300 bg-white px-3 pr-10 text-sm font-semibold text-slate-900 focus:border-blue-900 focus:outline-none"
+                      >
+                        <option value="">Default from reason</option>
+                        {shipmentHoldCategoryOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <FiArrowDown
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      />
+                    </div>
+                  </label>
+                </div>
               ) : shipmentAction.mode === "status" ? (
                 <label>
                   <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -1089,6 +1123,7 @@ export default function DpdLabelsPage() {
                                 });
                                 setActionNote("");
                                 setActionAt("");
+                                setHoldCategory("");
                               }}
                               className="font-semibold text-amber-700 hover:text-amber-800"
                             >

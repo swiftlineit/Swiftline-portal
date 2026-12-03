@@ -27,6 +27,13 @@ const catalog: Record<string, CatalogEntry> = {
   // Staff-facing: a held shipment cannot move until someone looks at this.
   SHIPMENT_DOCUMENT_UPLOADED: { category: "TRANSACTIONAL", priority: 70 },
 
+  // Shipment holds. A hold is a contractual event for the customer, so it is
+  // transactional and bypasses digest preferences; a release is lower priority
+  // good news and obeys them.
+  SHIPMENT_HOLD_PLACED: { category: "TRANSACTIONAL", priority: 85 },
+  SHIPMENT_HOLD_DOCUMENTS_REQUESTED: { category: "TRANSACTIONAL", priority: 85 },
+  SHIPMENT_HOLD_RELEASED: { category: "OPERATIONAL", priority: 60 },
+
   // Flight control: high/critical operational exceptions are also emailed to
   // the branch's assigned operations team and active admins. Lower-severity
   // flight information remains in-app to avoid alert fatigue.

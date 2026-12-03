@@ -25,7 +25,7 @@ export default function AdminTasksCard({
   return (
     <SectionCard
       icon={FiClock}
-      title="Tasks requiring attention"
+      title="Tasks requiring action"
       subtitle="Operational items that need follow-up"
     >
       {dataLoading ? <RowsSkeleton rows={5} /> : null}
@@ -87,7 +87,7 @@ export default function AdminTasksCard({
           <EmptyState
             icon={FiCheckCircle}
             title="All caught up"
-            message="There are no operational tasks requiring attention."
+            message="There are no operational tasks requiring action."
           />
         </div>
       ) : null}

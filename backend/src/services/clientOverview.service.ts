@@ -8,6 +8,7 @@ import { openSupportTicketStatusValues, SupportTicket } from "../models/supportT
 import {
   collectClientAttention,
   type ClientAction,
+  type ClientHold,
   type ShipmentException
 } from "./clientAttention.service.js";
 
@@ -76,6 +77,8 @@ export type ClientOverviewSummary = {
   deliveredToday: number;
   delayed: number;
   customsHold: number;
+  /** Shipments currently held, at any category. */
+  holds: number;
   exceptions: number;
   actionRequired: number;
   openClaims: number;
@@ -104,6 +107,8 @@ export type ClientOverview = {
   needsAttention: AttentionItem[];
   exceptions: ShipmentException[];
   actions: ClientAction[];
+  holds: ClientHold[];
+  holdCountsByCategory: Record<string, number>;
 };
 
 /** How many rows the dashboard strip shows before "view all". */
@@ -226,7 +231,8 @@ export async function buildClientOverview(input: {
     outForDelivery: countOf(["OUT_FOR_DELIVERY"]),
     deliveredToday,
     delayed: delayedShipmentIds.size,
-    customsHold: attention.exceptionCountsByType.CUSTOMS_HOLD ?? 0,
+    customsHold: attention.holdCountsByCategory.CUSTOMS ?? 0,
+    holds: attention.holds.length,
     exceptions: attention.exceptions.length,
     actionRequired: attention.actions.length,
     openClaims,
@@ -254,6 +260,8 @@ export async function buildClientOverview(input: {
     summary,
     needsAttention,
     exceptions: attention.exceptions,
-    actions: attention.actions
+    actions: attention.actions,
+    holds: attention.holds,
+    holdCountsByCategory: attention.holdCountsByCategory
   };
 }

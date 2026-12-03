@@ -5,6 +5,8 @@ import { getAccessToken, refreshAccessToken } from "@/lib/auth";
 
 export type AttentionSeverity = "CRITICAL" | "WARNING" | "INFO";
 
+export type ShipmentHoldCategory = "PAYMENT" | "CUSTOMS" | "DOCUMENTATION" | "OPERATIONAL";
+
 export type ShipmentExceptionType =
   | "CUSTOMS_HOLD" | "ADDRESS_PROBLEM" | "DELIVERY_ATTEMPTED" | "CONSIGNEE_UNAVAILABLE"
   | "DAMAGED_SHIPMENT" | "MISSED_CONNECTION" | "SHIPMENT_DELAYED" | "REMOTE_AREA_ISSUE"
@@ -19,6 +21,26 @@ export type ShipmentException = {
   problem: string;
   requiredAction: string;
   assignedTeam: string;
+  severity: AttentionSeverity;
+  lastUpdateAt: string;
+  href: string;
+  source: "HOLD" | "DELIVERY" | "POD" | "REWEIGH";
+  holdCategory?: ShipmentHoldCategory;
+  reasonLabel?: string;
+};
+
+/** A shipment Swiftline has deliberately stopped, with the action that clears it. */
+export type ClientHold = {
+  id: string;
+  shipmentDraftId: string;
+  awb: string;
+  category: ShipmentHoldCategory;
+  categoryLabel: string;
+  reason: string;
+  reasonLabel: string;
+  problem: string;
+  requiredAction: string;
+  chargesNote: string;
   severity: AttentionSeverity;
   lastUpdateAt: string;
   href: string;
@@ -56,6 +78,7 @@ export type ClientOverviewSummary = {
   deliveredToday: number;
   delayed: number;
   customsHold: number;
+  holds: number;
   exceptions: number;
   actionRequired: number;
   openClaims: number;
@@ -67,6 +90,8 @@ export type ClientOverview = {
   needsAttention: AttentionItem[];
   exceptions: ShipmentException[];
   actions: ClientAction[];
+  holds: ClientHold[];
+  holdCountsByCategory: Record<string, number>;
 };
 
 function buildAuthHeaders(headers: HeadersInit | undefined, token: string | null) {
@@ -100,6 +125,17 @@ function scopeQuery(input: { businessAccountId: string; branchId?: string }) {
 export async function getClientOverview(input: { businessAccountId: string; branchId?: string }) {
   const response = await fetchWithAuth(apiUrl(`/api/v1/client/overview?${scopeQuery(input)}`));
   return parseApiResponse<{ success: true } & ClientOverview>(response);
+}
+
+export async function listClientHolds(input: { businessAccountId: string; branchId?: string }) {
+  const response = await fetchWithAuth(apiUrl(`/api/v1/client/holds?${scopeQuery(input)}`));
+  return parseApiResponse<{
+    success: true;
+    holds: ClientHold[];
+    holdCountsByCategory: Record<string, number>;
+    otherExceptions: ShipmentException[];
+    otherActions: ClientAction[];
+  }>(response);
 }
 
 export async function listClientExceptions(input: { businessAccountId: string; branchId?: string }) {

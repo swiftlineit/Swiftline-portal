@@ -84,25 +84,25 @@ export function ClientSummaryCards({ summary }: {
         label="Delayed"
         value={summary.delayed}
         tone={summary.delayed ? "warn" : "neutral"}
-        href="/client/exceptions"
+        href="/client/holds"
       />
       <StatCard
         label="Customs Hold"
         value={summary.customsHold}
         tone={summary.customsHold ? "bad" : "neutral"}
-        href="/client/exceptions"
+        href="/client/holds"
       />
       <StatCard
-        label="Exceptions"
-        value={summary.exceptions}
-        tone={summary.exceptions ? "warn" : "neutral"}
-        href="/client/exceptions"
+        label="Hold Shipments"
+        value={summary.holds}
+        tone={summary.holds ? "warn" : "neutral"}
+        href="/client/holds"
       />
       <StatCard
         label="Action Required"
         value={summary.actionRequired}
         tone={summary.actionRequired ? "bad" : "neutral"}
-        href="/client/actions"
+        href="/client/holds"
       />
       <StatCard label="Open Claims" value={summary.openClaims} href="/client/claims" />
       <StatCard label="Open Tickets" value={summary.openTickets} href="/client/tickets" />
@@ -122,10 +122,10 @@ export function NeedsAttention({ items }: { items: AttentionItem[] }) {
     <section className="rounded-2xl border border-slate-200 bg-white">
       <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-          Needs Your Attention
+          Hold Shipments
         </h2>
         {items.length ? (
-          <Link href="/client/actions" className="text-xs font-semibold text-[#0D1282] hover:underline">
+          <Link href="/client/holds" className="text-xs font-semibold text-[#0D1282] hover:underline">
             View all
           </Link>
         ) : null}
@@ -134,10 +134,10 @@ export function NeedsAttention({ items }: { items: AttentionItem[] }) {
       {!items.length ? (
         <div className="px-4 py-10 text-center">
           <FiCheckCircle aria-hidden="true" className="mx-auto h-8 w-8 text-emerald-500" />
-          <p className="mt-3 text-sm font-semibold text-slate-800">Nothing needs you right now</p>
+          <p className="mt-3 text-sm font-semibold text-slate-800">No shipments on hold</p>
           <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-            Every shipment is moving normally and nothing is waiting on your side. Anything that
-            stops- a customs hold, an address problem, a document request- appears here first.
+            Every shipment is moving normally. When Swiftline pauses a shipment- for customs, a
+            document request or a payment- it appears here with the action that clears it.
           </p>
         </div>
       ) : (

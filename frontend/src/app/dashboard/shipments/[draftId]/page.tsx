@@ -24,6 +24,7 @@ import {
   ShipmentAmendment,
   rebookShipmentDraft,
   ShipmentAmendmentInput,
+  ShipmentHoldCategory,
   ShipmentHoldReason,
   ShipmentDraft,
   ShipmentOperationalStatus,
@@ -45,6 +46,7 @@ import {
   reconcileAlsCarrierBooking,
   refreshCarrierTracking,
   releaseDpdShipment,
+  shipmentHoldCategoryOptions,
   shipmentHoldReasonOptions,
   shipmentOperationalStatusOptions,
   updateDpdShipmentOperationalStatus
@@ -241,6 +243,7 @@ export default function AdminShipmentDetailsPage() {
   // the dropdown was recorded as "missing documents", which raises a customer
   // -facing demand for paperwork nobody actually asked for.
   const [holdReason, setHoldReason] = useState<ShipmentHoldReason | "">("");
+  const [holdCategory, setHoldCategory] = useState<ShipmentHoldCategory | "">("");
   const [nextStatus, setNextStatus] = useState<ShipmentOperationalStatus>("PARCEL_COLLECTED");
   const [actionNote, setActionNote] = useState("");
   // Where this scan happened. Optional- an event without a location is still
@@ -394,6 +397,7 @@ export default function AdminShipmentDetailsPage() {
         await holdDpdShipment({
           dpdShipmentId: history.dpdShipment.id,
           reason: holdReason as ShipmentHoldReason,
+          category: holdCategory || undefined,
           note: actionNote,
           location: actionLocation
         });
@@ -705,6 +709,7 @@ export default function AdminShipmentDetailsPage() {
                     onClick={() => {
                       setActionMode("hold");
                       setActionNote("");
+                      setHoldCategory("");
                     }}
                     className="h-10 border border-amber-700 px-4 rounded-4xl text-sm font-semibold text-amber-700 hover:bg-amber-50"
                   >
@@ -779,24 +784,49 @@ export default function AdminShipmentDetailsPage() {
                     : "lg:grid-cols-[220px_minmax(0,1fr)_220px_auto]"
                 }`}>
                   {actionMode === "hold" ? (
-                    <label>
-                      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Hold Reason</span>
-                      <div className="relative mt-2">
-                        <select
-                          value={holdReason}
-                          onChange={(event) => setHoldReason(event.target.value as ShipmentHoldReason)}
-                          className={`h-10 w-full appearance-none rounded-xl border bg-white px-3 pr-9 text-sm font-semibold focus:border-blue-900 focus:outline-none ${
-                            holdReason ? "border-slate-300 text-slate-900" : "border-amber-300 text-slate-400"
-                          }`}
-                        >
-                          <option value="" disabled>Select a hold reason</option>
-                          {shipmentHoldReasonOptions.map((option) => (
-                            <option key={option.value} value={option.value}>{option.label}</option>
-                          ))}
-                        </select>
-                        <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                      </div>
-                    </label>
+                    <div className="space-y-3">
+                      <label className="block">
+                        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Hold Reason</span>
+                        <div className="relative mt-2">
+                          <select
+                            value={holdReason}
+                            onChange={(event) => {
+                              setHoldReason(event.target.value as ShipmentHoldReason);
+                              setHoldCategory("");
+                            }}
+                            className={`h-10 w-full appearance-none rounded-xl border bg-white px-3 pr-9 text-sm font-semibold focus:border-blue-900 focus:outline-none ${
+                              holdReason ? "border-slate-300 text-slate-900" : "border-amber-300 text-slate-400"
+                            }`}
+                          >
+                            <option value="" disabled>Select a hold reason</option>
+                            {shipmentHoldReasonOptions.map((option) => (
+                              <option key={option.value} value={option.value}>{option.label}</option>
+                            ))}
+                          </select>
+                          <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        </div>
+                      </label>
+                      <label className="block">
+                        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                          Customer category <span className="normal-case">(optional)</span>
+                        </span>
+                        <div className="relative mt-2">
+                          <select
+                            value={holdCategory}
+                            onChange={(event) =>
+                              setHoldCategory(event.target.value as ShipmentHoldCategory | "")
+                            }
+                            className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 pr-9 text-sm font-semibold text-slate-900 focus:border-blue-900 focus:outline-none"
+                          >
+                            <option value="">Default from reason</option>
+                            {shipmentHoldCategoryOptions.map((option) => (
+                              <option key={option.value} value={option.value}>{option.label}</option>
+                            ))}
+                          </select>
+                          <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        </div>
+                      </label>
+                    </div>
                   ) : actionMode === "status" ? (
                     <label>
                       <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Shipment Status</span>

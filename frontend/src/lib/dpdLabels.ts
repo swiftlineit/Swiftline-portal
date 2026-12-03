@@ -576,6 +576,7 @@ export type ShipmentEvent = {
   status: string;
   statusLabel: string;
   holdReason?: string | null;
+  holdCategory?: string | null;
   note: string;
   /** Where the scan happened, as Operations recorded it. Empty when not known. */
   location: string;
@@ -604,6 +605,19 @@ export const shipmentHoldReasonOptions = [
 ] as const;
 
 export type ShipmentHoldReason = (typeof shipmentHoldReasonOptions)[number]["value"];
+
+/**
+ * Coarse customer-facing categories. The reason still drives the default; a
+ * category is only sent when the operator wants to override it.
+ */
+export const shipmentHoldCategoryOptions = [
+  { value: "PAYMENT", label: "Payment" },
+  { value: "CUSTOMS", label: "Customs" },
+  { value: "DOCUMENTATION", label: "Documentation" },
+  { value: "OPERATIONAL", label: "Operational" }
+] as const;
+
+export type ShipmentHoldCategory = (typeof shipmentHoldCategoryOptions)[number]["value"];
 
 export const shipmentOperationalStatusOptions = [
   { value: "PARCEL_COLLECTED", label: "Shipment Collected" },
@@ -1204,13 +1218,19 @@ export async function listDpdShipments(
 export async function holdDpdShipment(input: {
   dpdShipmentId: string;
   reason: ShipmentHoldReason;
+  category?: ShipmentHoldCategory;
   note: string;
   location?: string;
 }) {
   const response = await fetchWithAuth(apiUrl(`/api/v1/dpd-shipments/${input.dpdShipmentId}/hold`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason: input.reason, note: input.note, location: input.location ?? "" })
+    body: JSON.stringify({
+      reason: input.reason,
+      category: input.category,
+      note: input.note,
+      location: input.location ?? ""
+    })
   });
 
   return parseApiResponse<{

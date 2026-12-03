@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { FiFile, FiUploadCloud } from "react-icons/fi";
+import { FiChevronDown, FiFile, FiUploadCloud } from "react-icons/fi";
 import { apiUrl } from "@/lib/api";
 import { getAccessToken, refreshAccessToken } from "@/lib/auth";
 import { formatDashboardDateTime } from "@/lib/dateFormat";
@@ -133,17 +133,23 @@ export default function ShipmentSupportingDocuments({ draftId }: { draftId: stri
       {canUpload ? (
         <div className="mt-4 grid gap-3 sm:grid-cols-[200px_minmax(0,1fr)]">
           <label className="block">
-            <span className="text-xs font-semibold uppercase text-slate-500">Document type</span>
-            <select
-              value={documentType}
-              onChange={(event) => setDocumentType(event.target.value)}
-              className="mt-2 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
-            >
-              {documentTypes.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-          </label>
+  <span className="text-xs font-semibold uppercase text-slate-500">Document type</span>
+  <div className="relative mt-2">
+    <select
+      value={documentType}
+      onChange={(event) => setDocumentType(event.target.value)}
+      className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white pl-3 pr-10 text-sm"
+    >
+      {documentTypes.map((option) => (
+        <option key={option.value} value={option.value}>{option.label}</option>
+      ))}
+    </select>
+    <FiChevronDown
+      aria-hidden="true"
+      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+    />
+  </div>
+</label>
 
           <label className="block">
             <span className="text-xs font-semibold uppercase text-slate-500">
@@ -153,7 +159,7 @@ export default function ShipmentSupportingDocuments({ draftId }: { draftId: stri
               value={note}
               onChange={(event) => setNote(event.target.value)}
               maxLength={500}
-              placeholder="Anything Operations should know about this document"
+              placeholder="Add a note for Swiftline Operations"
               className="mt-2 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-blue-900"
             />
           </label>

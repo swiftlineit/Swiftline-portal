@@ -1102,6 +1102,7 @@ function serializeClientShipmentEvent(event: {
   dpdShipmentId?: unknown;
   status: string;
   holdReason?: string | null;
+  holdCategory?: string | null;
   note?: string;
   location?: string;
   customerVisible: boolean;
@@ -1116,6 +1117,7 @@ function serializeClientShipmentEvent(event: {
       ? formatTrackingEventLabel(event.status, journey)
       : formatShipmentEventLabel(event.status),
     holdReason: event.holdReason ?? null,
+    holdCategory: event.holdCategory ?? null,
     note: resolveShipmentEventNote(event.note, event.status),
     location: event.location ?? "",
     customerVisible: event.customerVisible,

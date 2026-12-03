@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { FiCheckCircle, FiClock, FiFileText, FiMapPin, FiPackage, FiTruck } from "react-icons/fi";
@@ -101,6 +102,56 @@ function getDestination(shipment: ClientShipmentDetails) {
     consignee.postcode,
     consignee.countryName || consignee.countryCode
   ].filter(Boolean).join(", ");
+}
+
+type HoldCategory = "PAYMENT" | "CUSTOMS" | "DOCUMENTATION" | "OPERATIONAL";
+
+const holdCategoryCopy: Record<HoldCategory, {
+  label: string;
+  action: string;
+  charges: string;
+}> = {
+  PAYMENT: {
+    label: "Payment hold",
+    action: "Payment is due. Contact Swiftline to settle it.",
+    charges: "Payment is due — contact Swiftline."
+  },
+  CUSTOMS: {
+    label: "Customs hold",
+    action: "Provide any information Swiftline Customs has asked for.",
+    charges: "No payment requested by Swiftline."
+  },
+  DOCUMENTATION: {
+    label: "Documentation hold",
+    action: "Upload the documents requested for this shipment.",
+    charges: "No payment requested by Swiftline."
+  },
+  OPERATIONAL: {
+    label: "Operational hold",
+    action: "Swiftline Operations is reviewing the hold. No action needed from you yet.",
+    charges: "No payment requested by Swiftline."
+  }
+};
+
+/**
+ * The category is stored on newer holds and derived from the reason for older
+ * ones, matching the server so an existing shipment does not show a blank badge
+ * simply because it was held before categories existed.
+ */
+function resolveHoldCategory(event: { holdCategory?: string | null; holdReason?: string | null }): HoldCategory {
+  if (event.holdCategory && event.holdCategory in holdCategoryCopy) {
+    return event.holdCategory as HoldCategory;
+  }
+  switch (event.holdReason) {
+    case "payment_issue":
+      return "PAYMENT";
+    case "customs_query":
+      return "CUSTOMS";
+    case "missing_documents":
+      return "DOCUMENTATION";
+    default:
+      return "OPERATIONAL";
+  }
 }
 
 function getShipmentStatus(shipment: ClientShipmentDetails) {
@@ -242,6 +293,20 @@ export default function ClientShipmentDetailsPage() {
     }) : [],
     [shipment]
   );
+
+  /** Deep links from holds land on this section; scroll to it once it exists. */
+  const scrollToSupportingDocuments = useCallback(() => {
+    document.getElementById("supporting-documents")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  useEffect(() => {
+    if (loading || !shipment || window.location.hash !== "#supporting-documents") return;
+    // The documents panel mounts with the shipment, so wait one paint before
+    // scrolling- the browser's own hash jump runs before that element exists.
+    const timer = window.setTimeout(scrollToSupportingDocuments, 80);
+    return () => window.clearTimeout(timer);
+  }, [loading, shipment, scrollToSupportingDocuments]);
 
   useEffect(() => {
     let mounted = true;
@@ -385,6 +450,13 @@ export default function ClientShipmentDetailsPage() {
 
   if (!loading && !user) return <ClientDashboardLoading />;
 
+  const activeHold = shipment?.currentEvent?.status === "ON_HOLD"
+    ? {
+      category: resolveHoldCategory(shipment.currentEvent),
+      event: shipment.currentEvent
+    }
+    : null;
+
   return (
       <div className="mx-auto max-w-8xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -439,6 +511,61 @@ export default function ClientShipmentDetailsPage() {
                 <p className="mt-1 text-sm text-amber-800">Do not submit it again. Your account allocation remains protected while carrier documents are finalized.</p>
               </section>
             ) : null}
+
+            {/* The hold note sits at the very top of the detail page: it is the
+                reason the shipment stopped, in the operator's own words, with
+                the action that clears it. Everything below is context. */}
+            {activeHold ? (
+              <section className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3" aria-label="Hold details">
+                <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_auto] md:items-center">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-semibold text-amber-950">
+                      {holdCategoryCopy[activeHold.category].label}
+                    </h2>
+                    <p className="mt-0.5 line-clamp-2 text-xs leading-5 text-amber-900">
+                      {activeHold.event.holdReason ? (
+                        <span className="font-semibold">{formatLabel(activeHold.event.holdReason)}</span>
+                      ) : null}
+                      {activeHold.event.note ? ` — ${activeHold.event.note}` : null}
+                    </p>
+                    {activeHold.event.location ? (
+                      <p className="mt-0.5 text-[11px] text-amber-700">At {activeHold.event.location}</p>
+                    ) : null}
+                  </div>
+
+                  <div className="min-w-0 space-y-0.5 text-xs leading-5">
+                    <p className="text-amber-900">
+                      <span className="font-semibold">Action: </span>
+                      {holdCategoryCopy[activeHold.category].action}
+                    </p>
+                    <p className={activeHold.category === "PAYMENT" ? "font-semibold text-rose-700" : "text-amber-800"}>
+                      <span className="font-semibold">Charges: </span>
+                      {holdCategoryCopy[activeHold.category].charges}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <Link
+                      href="/client/holds"
+                      className="inline-flex h-9 items-center rounded-lg border border-[#0D1282]/30 bg-white px-3 text-xs font-semibold text-[#0D1282] shadow-sm transition hover:bg-slate-50"
+                    >
+                      All holds
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={scrollToSupportingDocuments}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0D1282] px-3 text-xs font-semibold text-white transition hover:bg-[#0D1282]/90"
+                    >
+                      <FiFileText aria-hidden="true" className="h-3.5 w-3.5" />
+                      {activeHold.category === "DOCUMENTATION"
+                        ? "Upload documents"
+                        : "Supporting documents"}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            ) : null}
+
             <ClientPodPanel shipmentId={params.draftId} />
 
             <section className="border border-slate-200 bg-white rounded-2xl">
@@ -574,7 +701,7 @@ export default function ClientShipmentDetailsPage() {
               progress={shipment.parcelProgress}
             />
 
-            <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+            <section className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_560px]">
               <div className="border border-slate-200 bg-white p-5 rounded-2xl">
                 <div className="flex items-center gap-2 text-slate-500">
                   <FiMapPin aria-hidden="true" className="h-4 w-4" />
@@ -601,29 +728,9 @@ export default function ClientShipmentDetailsPage() {
                 />
               </div>
 
-              {/* Why the shipment stopped, in the operator's own words, at the
-                  top of the page rather than buried in the timeline. Without it
-                  the customer is told to act without being told what happened. */}
-              {shipment.currentEvent?.status === "ON_HOLD" ? (
-                <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
-                  <h2 className="text-sm font-semibold uppercase tracking-wide text-amber-900">
-                    Shipment on hold
-                  </h2>
-                  {shipment.currentEvent.holdReason ? (
-                    <p className="mt-1 text-sm font-semibold text-amber-900">
-                      {shipment.currentEvent.holdReason.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase())}
-                    </p>
-                  ) : null}
-                  {shipment.currentEvent.note ? (
-                    <p className="mt-1 text-sm text-amber-900">{shipment.currentEvent.note}</p>
-                  ) : null}
-                  {shipment.currentEvent.location ? (
-                    <p className="mt-1 text-xs text-amber-800">At {shipment.currentEvent.location}</p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <ShipmentSupportingDocuments draftId={params.draftId} />
+              <div id="supporting-documents" className="scroll-mt-24">
+                <ShipmentSupportingDocuments draftId={params.draftId} />
+              </div>
 
               <div className="border border-slate-200 bg-white p-5 rounded-2xl">
                 <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Shipment Timeline</h2>

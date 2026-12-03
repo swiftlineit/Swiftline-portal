@@ -1285,10 +1285,10 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
 
               {attentionOnly ? (
               <span className="ml-4 inline-flex items-center gap-2 rounded-full bg-amber-50 px-2.5 py-1 text-sm font-semibold text-amber-800 ring-1 ring-inset ring-amber-200">
-                Attention needed only
+                Exceptions only
                 <button
                   type="button"
-                  aria-label="Clear attention filter"
+                  aria-label="Clear exception filter"
                   onClick={() => {
                     setAttentionOnly(false);
                     setPage(1);
@@ -1299,10 +1299,28 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
                 </button>
               </span>
             ) : null}
+              {status === "ON_HOLD" ? (
+              <span className="ml-4 inline-flex items-center gap-2 rounded-full bg-rose-50 px-2.5 py-1 text-sm font-semibold text-rose-700 ring-1 ring-inset ring-rose-200">
+                On hold only
+                <button
+                  type="button"
+                  aria-label="Clear hold filter"
+                  onClick={() => {
+                    setStatus("");
+                    setPage(1);
+                  }}
+                  className="rounded-full p-0.5 hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700"
+                >
+                  <FiX aria-hidden="true" className="h-3 w-3" />
+                </button>
+              </span>
+            ) : null}
             </h1>
 
             <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-500">
-              {attentionOnly
+              {status === "ON_HOLD"
+                ? "Showing shipments currently on hold. Open one to see the reason and release history."
+                : attentionOnly
                 ? "Showing shipments with an active exception or unresolved booking outcome."
                 : audience === "client"
                 ? "Your booked shipments. Select one or more to generate a manifest."
