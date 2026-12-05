@@ -2582,7 +2582,7 @@ export default function DpdLabelDraftPage() {
                     <label className={`flex cursor-pointer items-start gap-2 rounded-lg border bg-white px-3 py-2.5 ${staffPaymentSource === "STATIC_QR" ? "border-blue-700 ring-1 ring-blue-700" : "border-slate-200"}`}>
                       <input type="radio" name="staff-shipment-payment" value="STATIC_QR" checked={staffPaymentSource === "STATIC_QR"} onChange={() => setStaffPaymentSource("STATIC_QR")} disabled={busy} className="mt-0.5 accent-blue-800" />
                       <span>
-                        <span className="block text-xs font-semibold text-slate-950">Static UPI QR</span>
+                        <span className="block text-xs font-semibold text-slate-950">UPI QR</span>
                         <span className="mt-0.5 block text-[11px] text-slate-600">Show the branch QR, record the UTR, and book now</span>
                       </span>
                     </label>
