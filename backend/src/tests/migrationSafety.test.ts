@@ -156,6 +156,19 @@ test("cash receipt active shipment indexes are separately authorized after tenan
   assert.equal((productionTenantMigrationSteps as readonly string[]).includes(step), false);
 });
 
+test("offline payment and Activity indexes are separately authorized after tenant activation", () => {
+  for (const step of ["offline-payment-indexes", "activity-log-indexes"] as const) {
+    assert.equal(standaloneProductionTenantMigrationSteps.includes(step), true);
+    assert.equal((productionTenantMigrationSteps as readonly string[]).includes(step), false);
+    assert.throws(() => assertTenantMigrationExecutionAllowed({
+      nodeEnvironment: "production",
+      step,
+      expectedDatabase: "swiftline",
+      mongoUri: "mongodb+srv://migration:secret@cluster.example.mongodb.net/swiftline"
+    }), /not authorized/);
+  }
+});
+
 test("prepaid release indexes are separately authorized after tenant activation", () => {
   assert.equal(standaloneProductionTenantMigrationSteps.includes("prepaid-release-indexes"), true);
   assert.equal((productionTenantMigrationSteps as readonly string[]).includes("prepaid-release-indexes"), false);

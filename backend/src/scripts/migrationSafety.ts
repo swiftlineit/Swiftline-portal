@@ -18,6 +18,8 @@ export const standaloneProductionTenantMigrationSteps = [
   "feature-announcement-indexes",
   "shipment-manifest-reuse-indexes",
   "cash-receipt-active-indexes",
+  "offline-payment-indexes",
+  "activity-log-indexes",
   "prepaid-release-indexes"
 ] as const;
 

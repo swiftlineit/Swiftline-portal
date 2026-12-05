@@ -84,6 +84,8 @@ try {
     'direct payment creation rejects DPD-required shipments before opening checkout',
     'explicit no-DPD choice passes the ALS preflight without creating an order',
     'payment verification does not capture an authorized payment if ALS becomes unavailable',
+    'QR payment submission atomically stores and links an amendment payment',
+    'QR payment submission rolls back its record when linking the amendment fails',
     'requires the operational switch, ALS switch, and valid ALS configuration',
     'keeps the existing enabled-by-default behavior when all prerequisites are ready',
     'reopens the same order while clearing only its failed payment attempt',

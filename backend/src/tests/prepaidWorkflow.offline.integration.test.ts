@@ -42,7 +42,11 @@ import {
   listShipmentRefundPayouts,
   recordShipmentRefundPayout
 } from "../services/prepaid/shipmentRefundPayouts.service.js";
-import { listShipmentQrPayments, reviewShipmentQrPayment } from "../services/prepaid/shipmentQrPayments.service.js";
+import {
+  createShipmentQrPaymentSubmission,
+  listShipmentQrPayments,
+  reviewShipmentQrPayment
+} from "../services/prepaid/shipmentQrPayments.service.js";
 import { cancelShipmentDirectly, getShipmentCancellationPreview } from "../services/shipmentCancellation.service.js";
 import { reserveShipmentBookingCharge } from "../services/shipmentBookingBilling.service.js";
 import { createLabelForShipmentDraft } from "../services/dpdShipment.service.js";
@@ -343,6 +347,100 @@ function zeroAdjustment(deltaAmountMinor: number, previousAmountMinor: number): 
     settledAmountMinor: Math.max(amendedAmountMinor, 0)
   };
 }
+
+test("QR payment submission atomically stores and links an amendment payment", () => root(async () => {
+  const f = await bookingFixture();
+  const amendmentId = new mongoose.Types.ObjectId();
+  const amountMinor = 5_000;
+  await ShipmentAmendment.create({
+    _id: amendmentId,
+    tenantId: rootId,
+    shipmentDraftId: f.draft._id,
+    dpdShipmentId: new mongoose.Types.ObjectId(),
+    businessAccountId: f.businessAccountId,
+    branchId,
+    requestedBy: staffId,
+    actorRole: "client",
+    status: "AWAITING_PAYMENT",
+    paymentStatus: "PENDING_VERIFICATION",
+    paymentSource: "STATIC_QR",
+    paymentAmountMinor: amountMinor,
+    reason: "Increase parcel weight",
+    requestedChanges: { parcelList: [] },
+    previousSnapshot: { snapshot: "before" },
+    fundingPreview: { deltaAmountMinor: amountMinor }
+  });
+  const input = {
+    audience: "CLIENT" as const,
+    shipmentDraftId: f.draft._id as mongoose.Types.ObjectId,
+    amendmentId,
+    branchId,
+    businessAccountId: f.businessAccountId,
+    amountMinor,
+    amountPaidMinor: amountMinor,
+    pricingHash: f.pricingHash,
+    utr: "UTR-ATOMIC-AMENDMENT",
+    idempotencyKey: `atomic-amendment-${String(amendmentId)}`,
+    submittedBy: staffId
+  };
+
+  const payment = await createShipmentQrPaymentSubmission(input);
+  const amendment = await ShipmentAmendment.findById(amendmentId).orFail();
+  assert.equal(String(amendment.paymentReferenceId), String(payment._id));
+  assert.equal(amendment.paymentStatus, "PENDING_VERIFICATION");
+
+  const retry = await createShipmentQrPaymentSubmission(input);
+  assert.equal(String(retry._id), String(payment._id));
+  assert.equal(await ShipmentQrPayment.countDocuments({ idempotencyKey: input.idempotencyKey }), 1);
+}));
+
+test("QR payment submission rolls back its record when linking the amendment fails", () => root(async () => {
+  const f = await bookingFixture();
+  const amendmentId = new mongoose.Types.ObjectId();
+  const amountMinor = 5_000;
+  await ShipmentAmendment.create({
+    _id: amendmentId,
+    tenantId: rootId,
+    shipmentDraftId: f.draft._id,
+    dpdShipmentId: new mongoose.Types.ObjectId(),
+    businessAccountId: f.businessAccountId,
+    branchId,
+    requestedBy: staffId,
+    actorRole: "client",
+    status: "AWAITING_PAYMENT",
+    paymentStatus: "PENDING_VERIFICATION",
+    paymentSource: "STATIC_QR",
+    paymentAmountMinor: amountMinor,
+    reason: "Increase parcel weight",
+    requestedChanges: { parcelList: [] },
+    previousSnapshot: { snapshot: "before" },
+    fundingPreview: { deltaAmountMinor: amountMinor }
+  });
+  const input = {
+    audience: "CLIENT" as const,
+    shipmentDraftId: f.draft._id as mongoose.Types.ObjectId,
+    amendmentId,
+    branchId,
+    businessAccountId: f.businessAccountId,
+    amountMinor,
+    amountPaidMinor: amountMinor,
+    pricingHash: f.pricingHash,
+    utr: "UTR-ROLLBACK-AMENDMENT",
+    idempotencyKey: `rollback-amendment-${String(amendmentId)}`,
+    submittedBy: staffId
+  };
+  const originalUpdateOne = ShipmentAmendment.updateOne;
+  try {
+    ShipmentAmendment.updateOne = () => { throw new Error("intentional amendment-link failure"); };
+    await assert.rejects(createShipmentQrPaymentSubmission(input), /intentional amendment-link failure/);
+  } finally {
+    ShipmentAmendment.updateOne = originalUpdateOne;
+  }
+
+  assert.equal(await ShipmentQrPayment.countDocuments({ idempotencyKey: input.idempotencyKey }), 0);
+  const amendment = await ShipmentAmendment.findById(amendmentId).orFail();
+  assert.equal(amendment.paymentReferenceId ?? null, null);
+}));
 
 test("submitted amendment QR payment appears in verification queue and unlocks billing after review", () => root(async () => {
   const f = await bookingFixture();

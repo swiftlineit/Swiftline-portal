@@ -1,209 +1,355 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
 import mongoose from "mongoose";
 import { tenantMigrationEnv } from "./tenantMigrationEnv.js";
-import { assertNonProductionEnvironment } from "./migrationSafety.js";
+import {
+  assertExpectedDatabaseName,
+  assertProductionTenantAuditTarget,
+  assertTenantMigrationExecutionAllowed,
+  createProductionTenantMigrationAuthorization,
+  isEnvironmentFlagEnabled,
+  isMainModule,
+  parseMongoSrvCredentialUser,
+  parseMongoSrvTarget,
+  type ProductionTenantMigrationAuthorization
+} from "./migrationSafety.js";
+import {
+  duplicateUniqueIndexPipeline,
+  findConflictingOfflinePaymentIndexes,
+  findMissingOfflinePaymentIndexes,
+  findOfflinePaymentIndexNameCollisions,
+  isLegacyQrAttemptIndex,
+  offlinePaymentIndexPlans
+} from "./offlinePaymentIndexMigration.js";
+import type { ExistingIndexShape, PlannedIndexShape } from "./tenantMigrationIndexHelpers.js";
 
-const usage = "Usage: npm run audit:offline-payment-indexes -- --database <name> | npm run migrate:offline-payment-indexes -- --database <name> --apply";
+const migrationStep = "offline-payment-indexes" as const;
+const productionFlags = ["--cluster-host", "--change-id", "--backup-ref", "--run-id", "--artifact-sha", "--confirm", "--log-file"] as const;
+const usage = "Usage: npm run audit:offline-payment-indexes -- --database swiftline [--cluster-host <host>] | npm run migrate:offline-payment-indexes -- --database swiftline --apply --cluster-host <host> --change-id <id> --backup-ref <ref> --run-id <id> --artifact-sha <sha> --confirm \"APPLY SWIFTLINE TENANT MIGRATION swiftline\" --log-file <absolute-path>";
 
-function parseArgs(args: string[]) {
+type Options = {
+  apply: boolean;
+  database: string;
+  values: Map<string, string>;
+};
+
+type CollectionAudit = {
+  collection: string;
+  exists: boolean;
+  records: number;
+  indexes: ExistingIndexShape[];
+  missing: PlannedIndexShape[];
+  conflicts: Array<{ plan: PlannedIndexShape; index: ExistingIndexShape }>;
+  nameCollisions: Array<{ plan: PlannedIndexShape; index: ExistingIndexShape }>;
+  duplicateIndexes: string[];
+  qrRowsMissingRequiredFields: number;
+};
+
+function parseArguments(args: string[]): Options {
+  const values = new Map<string, string>();
   let apply = false;
-  let database = "";
-  for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === "--apply") apply = true;
-    else if (args[i] === "--database") database = String(args[++i] ?? "").trim();
-    else throw new Error(usage);
+  for (let index = 0; index < args.length; index += 1) {
+    const flag = args[index]!;
+    if (flag === "--apply") {
+      if (apply) throw new Error(usage);
+      apply = true;
+      continue;
+    }
+    if (!["--database", ...productionFlags].includes(flag)) throw new Error(usage);
+    const value = args[index + 1];
+    if (!value || value.startsWith("--") || values.has(flag)) throw new Error(usage);
+    values.set(flag, value.trim());
+    index += 1;
   }
+  const database = values.get("--database");
   if (!database) throw new Error(usage);
-  return { apply, database };
+  return { apply, database, values };
 }
 
-function isLegacyQrAttemptIndex(index: { unique?: boolean; key?: unknown }) {
-  const key = index.key as Record<string, number> | undefined;
-  if (index.unique !== true || !key) return false;
-  return "shipmentDraftId" in key
-    && ("isActive" in key || "attemptNumber" in key)
-    && !("targetKey" in key);
+function insideDirectory(parent: string, candidate: string) {
+  const relative = path.relative(parent, candidate);
+  return relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
 }
 
-export async function migrateOfflinePaymentIndexes(args = process.argv.slice(2)) {
-  const { apply, database } = parseArgs(args);
-  if (apply) assertNonProductionEnvironment(tenantMigrationEnv.nodeEnvironment, "Offline payment index migration");
-  const uri = tenantMigrationEnv.applicationMongoUri;
-  if (!uri) throw new Error("MONGODB_URI is required.");
-
-  await mongoose.connect(uri, { family: 4, autoIndex: false, autoCreate: false, serverSelectionTimeoutMS: 15_000 });
-  try {
-  if (mongoose.connection.db?.databaseName !== database) {
-    throw new Error(`Expected database ${database}, connected to ${mongoose.connection.db?.databaseName ?? "unknown"}.`);
+function verifyRelease(expectedSha: string) {
+  const repository = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repository, encoding: "utf8" }).trim();
+  const changes = execFileSync("git", ["status", "--porcelain"], { cwd: repository, encoding: "utf8" });
+  if (!/^[a-f\d]{7,40}$/i.test(expectedSha) || !head.toLowerCase().startsWith(expectedSha.toLowerCase()) || changes.trim()) {
+    throw new Error("Production apply requires the matching release commit in a clean Git checkout.");
   }
+  return { repository, sha: head };
+}
+
+async function openAuditLog(filePath: string, repository: string) {
+  if (!path.isAbsolute(filePath)) throw new Error("--log-file must be an absolute path outside the repository.");
+  const absolutePath = path.resolve(filePath);
+  if (insideDirectory(repository, absolutePath)) throw new Error("Production migration logs must be outside the release checkout.");
+  return fs.open(absolutePath, "wx", 0o600);
+}
+
+function plansByCollection() {
+  const result = new Map<string, typeof offlinePaymentIndexPlans>();
+  for (const plan of offlinePaymentIndexPlans) {
+    const plans = result.get(plan.collection) ?? [];
+    plans.push(plan);
+    result.set(plan.collection, plans);
+  }
+  return result;
+}
+
+async function inspect(): Promise<CollectionAudit[]> {
+  const db = mongoose.connection.db;
+  if (!db) throw new Error("No MongoDB database is connected.");
+  const collections = await db.listCollections({}, { nameOnly: false }).toArray();
+  const collectionByName = new Map(collections.map((entry) => [entry.name, entry]));
+  const audits: CollectionAudit[] = [];
+
+  for (const [collectionName, plans] of plansByCollection()) {
+    const collectionInfo = collectionByName.get(collectionName);
+    if (collectionInfo && collectionInfo.type !== "collection") {
+      throw new Error(`${collectionName} exists but is not a MongoDB collection.`);
+    }
+    const exists = Boolean(collectionInfo);
+    const collection = db.collection(collectionName);
+    const indexes = exists ? await collection.listIndexes().toArray() as ExistingIndexShape[] : [];
+    const records = exists ? await collection.countDocuments({}, { maxTimeMS: 30_000 }) : 0;
+    const missing = findMissingOfflinePaymentIndexes(indexes, plans);
+    const conflicts = findConflictingOfflinePaymentIndexes(indexes, plans);
+    const nameCollisions = findOfflinePaymentIndexNameCollisions(indexes, plans);
+    const duplicateIndexes: string[] = [];
+    if (exists) {
+      for (const plan of plans.filter((item) => item.options.unique === true)) {
+        const duplicates = await collection.aggregate(duplicateUniqueIndexPipeline(plan), {
+          maxTimeMS: 30_000,
+          allowDiskUse: false
+        }).toArray();
+        if (duplicates.length) duplicateIndexes.push(plan.options.name ?? "unnamed");
+      }
+    }
+    const qrRowsMissingRequiredFields = collectionName === "shipmentqrpayments" && exists
+      ? await collection.countDocuments({
+          $or: [
+            { paymentPurpose: { $exists: false } },
+            { paymentPurpose: null },
+            { targetKey: { $exists: false } },
+            { targetKey: null },
+            { targetKey: "" },
+            { normalizedReference: { $exists: false } },
+            { normalizedReference: "" },
+            { idempotencyKey: { $exists: false } },
+            { idempotencyKey: "" },
+            { attemptNumber: { $exists: false } }
+          ]
+        }, { maxTimeMS: 30_000 })
+      : 0;
+
+    audits.push({
+      collection: collectionName,
+      exists,
+      records,
+      indexes,
+      missing,
+      conflicts,
+      nameCollisions,
+      duplicateIndexes,
+      qrRowsMissingRequiredFields
+    });
+  }
+  return audits;
+}
+
+function report(audits: CollectionAudit[], database: string) {
+  console.log(`Offline payment index audit for ${database}:`);
+  for (const audit of audits) {
+    console.log(`  ${audit.collection}: exists=${audit.exists}; records=${audit.records}`);
+    console.log(`    missing indexes: ${audit.missing.map((plan) => plan.options.name).join(", ") || "none"}`);
+    console.log(`    duplicate unique-index keys: ${audit.duplicateIndexes.join(", ") || "none"}`);
+    if (audit.collection === "shipmentqrpayments") {
+      console.log(`    rows missing required payment keys: ${audit.qrRowsMissingRequiredFields}`);
+    }
+  }
+}
+
+function assertSafeToApply(audits: CollectionAudit[]) {
+  const conflicts = audits.flatMap((audit) => audit.conflicts);
+  const nameCollisions = audits.flatMap((audit) => audit.nameCollisions);
+  const duplicateIndexes = audits.flatMap((audit) => audit.duplicateIndexes.map((name) => `${audit.collection}.${name}`));
+  const incompleteQrRows = audits.find((audit) => audit.collection === "shipmentqrpayments")?.qrRowsMissingRequiredFields ?? 0;
+  if (conflicts.length || nameCollisions.length || duplicateIndexes.length || incompleteQrRows) {
+    throw new Error([
+      conflicts.length ? "Conflicting indexes were found." : "",
+      nameCollisions.length ? "Unexpected index-name collisions were found." : "",
+      duplicateIndexes.length ? `Duplicate keys prevent unique indexes: ${duplicateIndexes.join(", ")}.` : "",
+      incompleteQrRows ? `${incompleteQrRows} QR payment row(s) lack required target/idempotency fields; repair them before applying indexes.` : ""
+    ].filter(Boolean).join(" "));
+  }
+}
+
+async function applyIndexes() {
+  const before = await inspect();
+  assertSafeToApply(before);
   const db = mongoose.connection.db;
   if (!db) throw new Error("No MongoDB database is connected.");
 
-  const qr = db.collection("shipmentqrpayments");
-  const cash = db.collection("cashreceipts");
-  const refund = db.collection("shipmentrefundpayouts");
-
-  const qrMissingPurpose = await qr.countDocuments({ paymentPurpose: { $exists: false } }, { maxTimeMS: 30_000 });
-  const qrMissingTarget = await qr.countDocuments({ targetKey: { $exists: false } }, { maxTimeMS: 30_000 });
-  const qrIndexes = await qr.listIndexes().toArray();
-  const legacyQrIndexes = qrIndexes.filter(isLegacyQrAttemptIndex);
-  const cashMissingPurpose = await cash.countDocuments({
-    receiptType: { $ne: "STANDALONE" },
-    $or: [{ receiptPurpose: { $exists: false } }, { receiptPurpose: null }]
-  }, { maxTimeMS: 30_000 });
-  const cashMissingTarget = await cash.countDocuments({
-    receiptType: { $ne: "STANDALONE" },
-    status: { $in: ["DRAFT", "FINALIZED"] },
-    $or: [{ activeReceiptKey: { $exists: false } }, { activeReceiptKey: null }, { activeReceiptKey: "" }]
-  }, { maxTimeMS: 30_000 });
-  const standaloneCashWithActiveKey = await cash.countDocuments({
-    receiptType: "STANDALONE",
-    activeReceiptKey: { $type: "string" }
-  }, { maxTimeMS: 30_000 });
-  const duplicateActiveTargets = await cash.aggregate([
-    { $match: { shipmentDraftId: { $type: "objectId" }, status: { $in: ["DRAFT", "FINALIZED"] } } },
-    {
-      $project: {
-        tenantId: 1,
-        targetKey: {
-          $cond: [
-            { $eq: [{ $type: "$amendmentId" }, "objectId"] },
-            { $concat: ["AMENDMENT:", { $toString: "$amendmentId" }] },
-            { $concat: ["BOOKING:", { $toString: "$shipmentDraftId" }] }
-          ]
-        }
-      }
-    },
-    { $group: { _id: { tenantId: "$tenantId", targetKey: "$targetKey" }, rows: { $sum: 1 } } },
-    { $match: { rows: { $gt: 1 } } },
-    { $limit: 1 }
-  ], { maxTimeMS: 30_000 }).toArray();
-
-  console.log(`Offline payment migration audit for ${database}:`);
-  console.log(`  QR rows missing purpose: ${qrMissingPurpose}`);
-  console.log(`  QR rows missing target key: ${qrMissingTarget}`);
-  console.log(`  Legacy unique QR attempt indexes: ${legacyQrIndexes.map((index) => String(index.name ?? "unnamed")).join(", ") || "none"}`);
-  console.log(`  Cash receipt rows missing purpose: ${cashMissingPurpose}`);
-  console.log(`  Cash receipt rows missing target key: ${cashMissingTarget}`);
-  console.log(`  Standalone cash receipts with a shipment target key: ${standaloneCashWithActiveKey}`);
-  console.log(`  Duplicate active cash-receipt targets: ${duplicateActiveTargets.length}`);
-
-  if (apply) {
-    if (duplicateActiveTargets.length) {
-      throw new Error("Duplicate active cash-receipt targets were found. No records or indexes were changed.");
+  for (const audit of before) {
+    if (!audit.exists) await db.createCollection(audit.collection);
+    const collection = db.collection(audit.collection);
+    const currentIndexes = await collection.listIndexes().toArray() as ExistingIndexShape[];
+    const plans = plansByCollection().get(audit.collection) ?? [];
+    const missing = findMissingOfflinePaymentIndexes(currentIndexes, plans);
+    for (const plan of missing) {
+      await collection.createIndex(plan.key, {
+        ...(plan.options.name ? { name: plan.options.name } : {}),
+        ...(plan.options.unique === true ? { unique: true } : {}),
+        ...(plan.options.partialFilterExpression ? { partialFilterExpression: plan.options.partialFilterExpression } : {})
+      });
     }
-    await qr.updateMany(
-      { $or: [{ paymentPurpose: { $exists: false } }, { paymentPurpose: null }] },
-      [{ $set: { paymentPurpose: "SHIPMENT_BOOKING", targetKey: { $concat: ["BOOKING:", { $toString: "$shipmentDraftId" }] } } }],
-      { maxTimeMS: 30_000 }
-    );
-    await qr.updateMany(
-      { paymentPurpose: "SHIPMENT_AMENDMENT", amendmentId: { $type: "objectId" }, $or: [{ targetKey: { $exists: false } }, { targetKey: null }, { targetKey: "" }] },
-      [{ $set: { targetKey: { $concat: ["AMENDMENT:", { $toString: "$amendmentId" }] } } }],
-      { maxTimeMS: 30_000 }
-    );
-    await cash.updateMany(
-      {
-        receiptType: { $ne: "STANDALONE" },
-        $or: [{ receiptPurpose: { $exists: false } }, { receiptPurpose: null }]
-      },
-      [{
-        $set: {
-          receiptPurpose: { $cond: [{ $ne: [{ $ifNull: ["$amendmentId", null] }, null] }, "SHIPMENT_AMENDMENT", "SHIPMENT_BOOKING"] },
-          activeReceiptKey: {
-            $cond: [
-              { $in: ["$status", ["DRAFT", "FINALIZED"]] },
-              {
-                $cond: [
-                  { $ne: [{ $ifNull: ["$amendmentId", null] }, null] },
-                  { $concat: ["AMENDMENT:", { $toString: "$amendmentId" }] },
-                  { $concat: ["BOOKING:", { $toString: "$shipmentDraftId" }] }
-                ]
-              },
-              null
-            ]
-          }
-        }
-      }],
-      { maxTimeMS: 30_000 }
-    );
-    await cash.updateMany(
-      {
-        receiptType: { $ne: "STANDALONE" },
-        status: { $in: ["DRAFT", "FINALIZED"] },
-        $or: [{ activeReceiptKey: { $exists: false } }, { activeReceiptKey: null }, { activeReceiptKey: "" }]
-      },
-      [{
-        $set: {
-          activeReceiptKey: {
-            $cond: [
-              { $ne: [{ $ifNull: ["$amendmentId", null] }, null] },
-              { $concat: ["AMENDMENT:", { $toString: "$amendmentId" }] },
-              { $concat: ["BOOKING:", { $toString: "$shipmentDraftId" }] }
-            ]
-          }
-        }
-      }],
-      { maxTimeMS: 30_000 }
-    );
-    await cash.updateMany(
-      { receiptType: "STANDALONE", activeReceiptKey: { $type: "string" } },
-      { $set: { activeReceiptKey: null } },
-      { maxTimeMS: 30_000 }
-    );
-
-    for (const collection of [qr, cash]) {
-      const indexes = await collection.listIndexes().toArray();
-      for (const index of indexes) {
-        const name = String(index.name ?? "");
-        const legacyQrIndex = collection === qr && isLegacyQrAttemptIndex(index);
-        const legacyCashIndex = collection === cash
-          && ["tenant_active_cash_receipt", "tenant_one_active_shipment_cash_receipt"].includes(name);
-        if (legacyQrIndex || legacyCashIndex) await collection.dropIndex(name);
-      }
-    }
-
-    await qr.createIndex(
-      { tenantId: 1, normalizedReference: 1 },
-      { unique: true, name: "tenant_qr_payment_reference_unique", partialFilterExpression: { status: { $in: ["SUBMITTED", "APPROVED"] } } }
-    );
-    await qr.createIndex(
-      { tenantId: 1, targetKey: 1, isActive: 1 },
-      { unique: true, name: "tenant_qr_payment_one_active_target_attempt", partialFilterExpression: { isActive: true } }
-    );
-    await qr.createIndex(
-      { tenantId: 1, targetKey: 1, attemptNumber: 1 },
-      { unique: true, name: "tenant_qr_payment_target_attempt_number" }
-    );
-    await qr.createIndex(
-      { tenantId: 1, idempotencyKey: 1 },
-      { unique: true, name: "tenant_qr_payment_idempotency" }
-    );
-    await qr.createIndex(
-      { tenantId: 1, branchId: 1, status: 1, submittedAt: -1 },
-      { name: "tenant_qr_payment_queue" }
-    );
-    await cash.createIndex(
-      { tenantId: 1, activeReceiptKey: 1 },
-      { unique: true, name: "tenant_one_active_target_cash_receipt", partialFilterExpression: { activeReceiptKey: { $type: "string" } } }
-    );
-    await refund.createIndex(
-      { tenantId: 1, targetKey: 1 },
-      { unique: true, name: "tenant_refund_payout_one_active_target", partialFilterExpression: { status: { $in: ["PENDING_VERIFICATION", "VERIFIED"] } } }
-    );
-
-    console.log("Offline payment migration apply completed.");
-  } else {
-    console.log("Read-only audit complete. No records or indexes were changed.");
   }
 
+  const postCreate = await inspect();
+  assertSafeToApply(postCreate);
+  const qr = db.collection("shipmentqrpayments");
+  const qrIndexes = await qr.listIndexes().toArray();
+  const legacyToDrop = qrIndexes.filter(isLegacyQrAttemptIndex).map((index) => index.name).filter(Boolean);
+  for (const name of legacyToDrop) await qr.dropIndex(String(name));
+
+  const after = await inspect();
+  assertSafeToApply(after);
+  const missing = after.flatMap((audit) => audit.missing.map((plan) => `${audit.collection}.${plan.options.name}`));
+  if (missing.length) throw new Error(`Post-migration verification failed; missing indexes: ${missing.join(", ")}.`);
+  return { before, after, dropped: legacyToDrop.map(String) };
+}
+
+export async function migrateOfflinePaymentIndexes(args = process.argv.slice(2)) {
+  const options = parseArguments(args);
+  const production = tenantMigrationEnv.nodeEnvironment === "production";
+  let auditUri = tenantMigrationEnv.applicationMongoUri;
+  let migrationUri = auditUri;
+  let authorization: ProductionTenantMigrationAuthorization | undefined;
+  let auditLog: fs.FileHandle | undefined;
+  let release: { repository: string; sha: string } | undefined;
+  let changeId: string | undefined;
+  let runId: string | undefined;
+
+  try {
+    if (production) {
+      if ([process.env.CI, process.env.GITHUB_ACTIONS].some(isEnvironmentFlagEnabled)) {
+        throw new Error("Production index migrations cannot run from CI/CD.");
+      }
+      const clusterHost = options.values.get("--cluster-host");
+      auditUri = tenantMigrationEnv.auditMongoUri ?? "";
+      if (!clusterHost || !auditUri) throw new Error("--cluster-host and TENANT_AUDIT_MONGODB_URI are required in production.");
+      const auditTarget = assertProductionTenantAuditTarget({
+        nodeEnvironment: tenantMigrationEnv.nodeEnvironment,
+        expectedDatabase: options.database,
+        expectedClusterHost: clusterHost,
+        mongoUri: auditUri,
+        allowedClusterHost: tenantMigrationEnv.allowedClusterHost,
+        applyRequested: false
+      });
+
+      if (options.apply) {
+        const missing = productionFlags.filter((flag) => !options.values.get(flag));
+        if (missing.length) throw new Error(`Production apply requires ${missing.join(", ")}.`);
+        migrationUri = tenantMigrationEnv.migrationMongoUri ?? "";
+        if (!migrationUri) throw new Error("TENANT_MIGRATION_MONGODB_URI is required for production apply.");
+        if (parseMongoSrvCredentialUser(auditUri) === parseMongoSrvCredentialUser(migrationUri)) {
+          throw new Error("Audit and migration must use separate MongoDB users.");
+        }
+        const migrationTarget = parseMongoSrvTarget(migrationUri);
+        if (migrationTarget.database !== auditTarget.database || migrationTarget.clusterHost !== auditTarget.clusterHost) {
+          throw new Error("Migration credentials do not match the audited database and cluster.");
+        }
+        authorization = createProductionTenantMigrationAuthorization({
+          nodeEnvironment: tenantMigrationEnv.nodeEnvironment,
+          ci: process.env.CI ?? process.env.GITHUB_ACTIONS,
+          expectedDatabase: options.database,
+          expectedClusterHost: clusterHost,
+          mongoUri: migrationUri,
+          allowedClusterHost: tenantMigrationEnv.allowedClusterHost,
+          apply: true,
+          confirmation: options.values.get("--confirm")!,
+          changeId: options.values.get("--change-id")!,
+          backupReference: options.values.get("--backup-ref")!,
+          runId: options.values.get("--run-id")!
+        });
+        release = verifyRelease(options.values.get("--artifact-sha")!);
+        changeId = options.values.get("--change-id");
+        runId = options.values.get("--run-id");
+        auditLog = await openAuditLog(options.values.get("--log-file")!, release.repository);
+      }
+    } else {
+      if (!auditUri) throw new Error("MONGODB_URI is required outside production.");
+      if (options.apply && !auditUri) throw new Error("MONGODB_URI is required.");
+    }
+
+    if (!auditUri) throw new Error("A MongoDB URI is required.");
+    await mongoose.connect(auditUri, { family: 4, autoIndex: false, autoCreate: false, serverSelectionTimeoutMS: 15_000 });
+    assertExpectedDatabaseName(options.database, mongoose.connection.db?.databaseName);
+    const preflight = await inspect();
+    report(preflight, options.database);
+    assertSafeToApply(preflight);
+    if (!options.apply) {
+      console.log("Read-only audit complete. No records or indexes were changed.");
+      return;
+    }
+
+    assertTenantMigrationExecutionAllowed({
+      nodeEnvironment: tenantMigrationEnv.nodeEnvironment,
+      step: migrationStep,
+      expectedDatabase: options.database,
+      mongoUri: migrationUri,
+      authorization
+    });
+
+    if (production) {
+      await mongoose.disconnect();
+      await mongoose.connect(migrationUri, { family: 4, autoIndex: false, autoCreate: false, serverSelectionTimeoutMS: 15_000 });
+      assertExpectedDatabaseName(options.database, mongoose.connection.db?.databaseName);
+      const migrationPreflight = await inspect();
+      report(migrationPreflight, options.database);
+      assertSafeToApply(migrationPreflight);
+    }
+
+    if (auditLog) {
+      await auditLog.appendFile(`${JSON.stringify({
+        at: new Date().toISOString(),
+        event: "offline-payment-index-preflight-passed",
+        database: options.database,
+        changeId,
+        runId,
+        artifactSha: release?.sha,
+        indexesToCreate: preflight.flatMap((audit) => audit.missing.map((plan) => `${audit.collection}.${plan.options.name}`))
+      })}\n`);
+      await auditLog.sync();
+    }
+
+    const result = await applyIndexes();
+    report(result.after, options.database);
+    if (auditLog) {
+      await auditLog.appendFile(`${JSON.stringify({
+        at: new Date().toISOString(),
+        event: "offline-payment-indexes-applied",
+        database: options.database,
+        changeId,
+        runId,
+        artifactSha: release?.sha,
+        indexesReplaced: result.dropped
+      })}\n`);
+      await auditLog.sync();
+    }
+    console.log("Offline payment and Branch QR indexes are ready. No records were modified.");
   } finally {
-    await mongoose.disconnect();
+    await mongoose.disconnect().catch(() => undefined);
+    await auditLog?.close();
   }
 }
 
-if (process.argv[1]?.endsWith("migrateOfflinePaymentIndexes.ts")) {
-  void migrateOfflinePaymentIndexes().catch((error) => {
-    console.error(error instanceof Error ? error.message : error);
+if (isMainModule(import.meta.url)) {
+  migrateOfflinePaymentIndexes().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : "Offline payment index migration failed.");
     process.exitCode = 1;
   });
 }
