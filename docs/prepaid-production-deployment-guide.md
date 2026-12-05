@@ -136,6 +136,41 @@ Index changes are not transactional. If any step fails, keep maintenance active,
 
 Rerun `audit:prepaid-release` with `--zero-opening-balances`. Expect `zeroOpening.alreadyApplied: true`, zero ownership changes, zero missing metadata, zero missing/replacement indexes, and zero blockers. Before accepting new payments, verify every Swiftline wallet has zero cash/held balance and old credit summaries are zero/CLOSED. Keep the migration log and snapshots. Existing modeled record counts remain unchanged except for the explicitly reported wallet debit adjustments; audit snapshots/marker are additional records. Do not remove the completion marker or change its key to rerun the reset. Do not run `tenant:migrate:production`/`runProductionSwiftlineTenantMigration`, `credit:migration:prepaid-wallet-cutover`, `syncIndexes`, demo creation scripts, database cleanup scripts, or test suites against production.
 
+## 4a. Run standalone payment and Activity index migrations
+
+The QR payment/refund and Activity features have separate, additive index migrations. They do not rerun ownership or wallet cutover work. Use the same production-target safeguards and dedicated migration authorization as above. First run all three audits; each is read-only:
+
+```bash
+npm run audit:cash-receipt-active-indexes -- \
+  --database swiftline --cluster-host "$TENANT_MIGRATION_ALLOWED_CLUSTER_HOST"
+npm run audit:offline-payment-indexes -- \
+  --database swiftline --cluster-host "$TENANT_MIGRATION_ALLOWED_CLUSTER_HOST"
+npm run audit:activity-log-indexes -- \
+  --database swiftline --cluster-host "$TENANT_MIGRATION_ALLOWED_CLUSTER_HOST"
+```
+
+Review duplicate-key preflights and index conflicts. Do not apply while a preflight reports a conflict. With the reviewed release checkout clean and writers/jobs paused, apply each migration separately using the exact confirmation, approved change ID, backup reference, unique run ID, full release SHA, and a new external log path for each run:
+
+```bash
+COMMON_ARGS=(
+  --database swiftline
+  --cluster-host "$TENANT_MIGRATION_ALLOWED_CLUSTER_HOST"
+  --change-id "$CHANGE_ID"
+  --backup-ref "$BACKUP_REFERENCE"
+  --artifact-sha "$RELEASE_SHA"
+  --confirm 'APPLY SWIFTLINE TENANT MIGRATION swiftline'
+)
+
+npm run migrate:cash-receipt-active-indexes -- --apply "${COMMON_ARGS[@]}" \
+  --run-id "${MIGRATION_RUN_ID}-cash" --log-file "$CASH_MIGRATION_LOG"
+npm run migrate:offline-payment-indexes -- --apply "${COMMON_ARGS[@]}" \
+  --run-id "${MIGRATION_RUN_ID}-offline" --log-file "$OFFLINE_MIGRATION_LOG"
+npm run migrate:activity-log-indexes -- --apply "${COMMON_ARGS[@]}" \
+  --run-id "${MIGRATION_RUN_ID}-activity" --log-file "$ACTIVITY_MIGRATION_LOG"
+```
+
+The cash-receipt migration may replace only its recognized obsolete active-receipt indexes. The offline-payment migration creates the QR payment, refund payout, and Branch QR collections/indexes as needed, and rejects duplicate or conflicting unique keys before applying. The Activity migration adds the declared compound feed indexes without dropping existing indexes or changing audit rows. Rerun the three audit commands after applying and require no missing/conflicting planned indexes before starting the new application. These migrations do not backfill historical audit business-account IDs; that optional backfill must be separately reviewed and audited.
+
 ## 5. Start the release and run controlled acceptance
 
 1. Start the existing backend process with the production environment; verify its log reports a connected database.
