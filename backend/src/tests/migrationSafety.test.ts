@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 import {
   assertExpectedDatabaseName,
@@ -6,6 +7,7 @@ import {
   assertProductionTenantAuditTarget,
   assertTenantMigrationExecutionAllowed,
   createProductionTenantMigrationAuthorization,
+  isPathWithinDirectory,
   parseTenantMigrationNodeEnvironment,
   parseMongoSrvCredentialUser,
   parseMongoSrvTarget,
@@ -23,6 +25,14 @@ test("migration safety refuses production", () => {
     () => assertNonProductionEnvironment("production", "Tenant migration"),
     /restricted to a non-production environment/
   );
+});
+
+test("migration audit log path guard accepts external paths and rejects checkout paths", () => {
+  const release = path.resolve("migration-safety-release");
+  assert.equal(isPathWithinDirectory(release, release), true);
+  assert.equal(isPathWithinDirectory(release, path.join(release, "logs", "migration.jsonl")), true);
+  assert.equal(isPathWithinDirectory(release, path.resolve(release, "..", "migration.jsonl")), false);
+  assert.equal(isPathWithinDirectory(release, path.join(`${release}-neighbor`, "migration.jsonl")), false);
 });
 
 test("tenant migration environment accepts only the supported modes", () => {

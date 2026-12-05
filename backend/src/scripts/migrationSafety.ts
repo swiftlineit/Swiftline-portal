@@ -68,6 +68,15 @@ export function isMainModule(moduleUrl: string): boolean {
   return Boolean(entryPath) && pathToFileURL(path.resolve(entryPath!)).href === moduleUrl;
 }
 
+export function isPathWithinDirectory(parent: string, candidate: string): boolean {
+  const relative = path.relative(parent, candidate);
+  return relative === "" || (
+    relative !== ".."
+    && !relative.startsWith(`..${path.sep}`)
+    && !path.isAbsolute(relative)
+  );
+}
+
 export type MongoSrvTarget = { clusterHost: string; database: string };
 
 /** Restrict production tooling to explicit Atlas SRV URIs with a named database. */

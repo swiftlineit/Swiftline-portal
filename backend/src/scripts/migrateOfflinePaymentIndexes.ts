@@ -10,6 +10,7 @@ import {
   createProductionTenantMigrationAuthorization,
   isEnvironmentFlagEnabled,
   isMainModule,
+  isPathWithinDirectory,
   parseMongoSrvCredentialUser,
   parseMongoSrvTarget,
   type ProductionTenantMigrationAuthorization
@@ -67,11 +68,6 @@ function parseArguments(args: string[]): Options {
   return { apply, database, values };
 }
 
-function insideDirectory(parent: string, candidate: string) {
-  const relative = path.relative(parent, candidate);
-  return relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
-}
-
 function verifyRelease(expectedSha: string) {
   const repository = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repository, encoding: "utf8" }).trim();
@@ -85,7 +81,7 @@ function verifyRelease(expectedSha: string) {
 async function openAuditLog(filePath: string, repository: string) {
   if (!path.isAbsolute(filePath)) throw new Error("--log-file must be an absolute path outside the repository.");
   const absolutePath = path.resolve(filePath);
-  if (insideDirectory(repository, absolutePath)) throw new Error("Production migration logs must be outside the release checkout.");
+  if (isPathWithinDirectory(repository, absolutePath)) throw new Error("Production migration logs must be outside the release checkout.");
   return fs.open(absolutePath, "wx", 0o600);
 }
 
