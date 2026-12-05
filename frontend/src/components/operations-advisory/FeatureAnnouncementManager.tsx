@@ -15,11 +15,12 @@ const targetOptionLabel = (href: string) => href === "/dashboard/dpd-labels"
   ? "DPD label booking"
   : href;
 const defaultForm = (): FeatureAnnouncementInput => ({
-  title: "", summary: "", body: "", contentBlocks: [{ type: "text", text: "" }], targetHref: "/client/dashboard", clientTargetHref: null, roles: ["client"], videoUrl: null,
+  title: "", summary: "", body: "", contentBlocks: [{ type: "text", text: "" }], targetHrefs: ["/client/dashboard"], roles: ["client"], videoUrl: null,
   status: "DRAFT", startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 14 * 86400_000).toISOString()
 });
 const fromItem = (item: FeatureAnnouncement): FeatureAnnouncementInput => ({
-  title: item.title, summary: item.summary, body: item.body, contentBlocks: item.contentBlocks.map((block) => ({ ...block })), targetHref: item.targetHref, clientTargetHref: item.clientTargetHref,
+  title: item.title, summary: item.summary, body: item.body, contentBlocks: item.contentBlocks.map((block) => ({ ...block })),
+  targetHrefs: item.targetHrefs?.length ? [...item.targetHrefs] : [item.targetHref].filter(Boolean),
   roles: item.roles, videoUrl: item.videoUrl, status: item.status, startsAt: item.startsAt, endsAt: item.endsAt
 });
 const statusLabel = (item: FeatureAnnouncement) => {
@@ -46,6 +47,12 @@ export default function FeatureAnnouncementManager() {
   const hasClient = form.roles.includes("client");
   const staffAudience = form.roles.some((role) => role !== "client");
   const audienceMode = hasClient && staffAudience ? "both" : hasClient ? "client" : "staff";
+  const staffSelected = form.roles.filter((role) => role !== "client");
+  const visibleTargets = targets.filter((target) => {
+    if (target.href.startsWith("/client/")) return audienceMode !== "staff" && hasClient;
+    if (audienceMode === "client" || !staffSelected.length) return false;
+    return staffSelected.every((role) => target.roles.includes(role));
+  });
 
   useEffect(() => {
     let active = true;
@@ -71,14 +78,34 @@ export default function FeatureAnnouncementManager() {
     setForm((currentForm) => ({ ...currentForm, contentBlocks, body }));
   }
   function changeAudience(mode: "client" | "staff" | "both") {
-    setForm((currentForm) => ({ ...currentForm, roles: mode === "client" ? ["client"] : mode === "both" ? ["operations", "client"] : ["operations"], targetHref: mode === "client" ? "/client/dashboard" : "/dashboard", clientTargetHref: mode === "both" ? "/client/dashboard" : null }));
+    setForm((currentForm) => ({
+      ...currentForm,
+      roles: mode === "client" ? ["client"] : mode === "both" ? ["operations", "client"] : ["operations"],
+      targetHrefs: mode === "client" ? ["/client/dashboard"] : mode === "both" ? ["/dashboard", "/client/dashboard"] : ["/dashboard"]
+    }));
+  }
+  function toggleTarget(href: string, checked: boolean) {
+    setForm((currentForm) => ({
+      ...currentForm,
+      targetHrefs: checked
+        ? [...new Set([...currentForm.targetHrefs, href])]
+        : currentForm.targetHrefs.filter((value) => value !== href)
+    }));
   }
   function changeStaffRole(role: AnnouncementRole, checked: boolean) {
-    const roles = checked ? [...form.roles, role] : form.roles.filter((value) => value !== role);
+    const roles = checked ? [...new Set([...form.roles, role])] : form.roles.filter((value) => value !== role);
     if (!roles.some((value) => value !== "client")) return;
-    const destination = targets.find((target) => target.href === form.targetHref);
-    const canKeepTarget = destination && roles.filter((value) => value !== "client").every((value) => destination.roles.includes(value));
-    setForm((currentForm) => ({ ...currentForm, roles, targetHref: canKeepTarget ? currentForm.targetHref : "/dashboard" }));
+    const nextStaff = roles.filter((value) => value !== "client");
+    const isAllowed = (href: string) => {
+      if (href.startsWith("/client/")) return roles.includes("client");
+      if (!nextStaff.length) return false;
+      const destination = targets.find((target) => target.href === href);
+      return Boolean(destination) && nextStaff.every((value) => destination!.roles.includes(value));
+    };
+    setForm((currentForm) => {
+      const kept = currentForm.targetHrefs.filter(isAllowed);
+      return { ...currentForm, roles, targetHrefs: kept.length ? kept : [nextStaff.length ? "/dashboard" : "/client/dashboard"] };
+    });
   }
   async function loadOlder() {
     if (!nextCursor || loadingMore) return;
@@ -91,7 +118,9 @@ export default function FeatureAnnouncementManager() {
     finally { setLoadingMore(false); }
   }
   async function persist(input: FeatureAnnouncementInput, id = selected) {
-    if (input.body.trim().length < 10) { toast.error("Details must include at least 10 characters of guide text."); return; }
+    if (!input.targetHrefs.length) { toast.error("Select at least one menu destination for the badge."); return; }
+    if (input.title.trim() && input.title.trim().length < 3) { toast.error("Title must be at least 3 characters."); return; }
+    if (input.summary.trim() && input.summary.trim().length < 10) { toast.error("Summary must be at least 10 characters."); return; }
     if (input.body.length > 2000) { toast.error("Details must be 2,000 characters or fewer."); return; }
     if (id && !items.some((item) => item.id === id)) {
       setUnavailableSelection(true);
@@ -124,6 +153,8 @@ export default function FeatureAnnouncementManager() {
   }
   const previewItem: FeatureAnnouncement = {
     id: current?.id ?? "preview", ...form,
+    targetHref: form.targetHrefs[0] ?? "",
+    seenHrefs: [],
     contentBlocks: form.contentBlocks.map((block, blockIndex) => block.type === "image" ? {
       type: "image" as const, imageId: block.imageId ?? `preview-${blockIndex}`, alt: block.alt, previewUrl: block.previewUrl
     } : block),
@@ -137,7 +168,7 @@ export default function FeatureAnnouncementManager() {
         <div>
           <h2 className="text-xl font-semibold text-slate-950">What&apos;s New</h2>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">
-            Introduce portal changes with a short guide, an optional video, and a temporary New badge on the related menu item. Each person sees an update until they open it.
+            Introduce portal changes with an optional guide, an optional video, and a temporary New badge on one or more menu items. Leave the title empty to show only a sidebar highlight. Each person sees a guide until they open it.
           </p>
         </div>
         <button type="button" onClick={() => choose(null)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-[#0D1282] hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#0D1282]">
@@ -156,12 +187,12 @@ export default function FeatureAnnouncementManager() {
                 <button key={item.id} type="button" onClick={() => choose(item)} aria-current={selected === item.id ? "true" : undefined}
                   className={`w-full px-4 py-3 text-left hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#0D1282] ${selected === item.id ? "bg-indigo-50" : ""}`}>
                   <span className="flex items-start justify-between gap-2">
-                    <span className="text-sm font-semibold text-slate-900">{item.title}</span>
+                    <span className="text-sm font-semibold text-slate-900">{item.title || "Sidebar highlight only"}</span>
                     <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${statusLabel(item) === "live" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>
                       {statusLabel(item)}
                     </span>
                   </span>
-                  <span className="mt-1 block truncate text-xs text-slate-500">{item.roles.join(", ")} · {item.targetHref}</span>
+                  <span className="mt-1 block truncate text-xs text-slate-500">{item.roles.join(", ")} · {(item.targetHrefs?.length ? item.targetHrefs : [item.targetHref]).join(", ")}</span>
                 </button>
               ))}
             </div>
@@ -178,46 +209,32 @@ export default function FeatureAnnouncementManager() {
           </div>
           {current?.status === "ARCHIVED" ? <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">Archived announcements are read-only.</p> : null}
           {unavailableSelection ? <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">This announcement is no longer available in the current workspace. Your guide is still in the form. Choose another listed announcement or start a new one before saving again.</p> : null}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block text-sm font-medium text-slate-700">
-              Audience
-              <span className="relative mt-1 block">
-                <select value={audienceMode} onChange={(event) => changeAudience(event.target.value as "client" | "staff" | "both")}
-                  disabled={current?.status === "ARCHIVED"} className={`${fieldClass} appearance-none pr-10`}>
-                  <option value="client">Clients</option>
-                  <option value="staff">Staff</option>
-                  <option value="both">Staff and clients</option>
-                </select>
-                <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-              </span>
-            </label>
-            <label className="block text-sm font-medium text-slate-700">
-              {audienceMode === "both" ? "Staff menu destination" : "Menu destination"}
-              <span className="relative mt-1 block">
-                <select value={form.targetHref} onChange={(event) => update("targetHref", event.target.value)}
-                  disabled={current?.status === "ARCHIVED"} className={`${fieldClass} appearance-none pr-10`}>
-                  {targets.filter((target) => form.roles
-                    .filter((role) => audienceMode === "both" ? role !== "client" : true)
-                    .every((role) => target.roles.includes(role)))
-                    .map((target) => <option key={target.href} value={target.href}>{targetOptionLabel(target.href)}</option>)}
-                </select>
-                <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-              </span>
-            </label>
-          </div>
-          {audienceMode === "both" ? (
-            <label className="block text-sm font-medium text-slate-700">
-              Client menu destination
-              <span className="relative mt-1 block">
-                <select value={form.clientTargetHref ?? "/client/dashboard"} onChange={(event) => update("clientTargetHref", event.target.value)}
-                  disabled={current?.status === "ARCHIVED"} className={`${fieldClass} appearance-none pr-10`}>
-                  {targets.filter((target) => target.roles.includes("client"))
-                    .map((target) => <option key={target.href} value={target.href}>{target.href}</option>)}
-                </select>
-                <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-              </span>
-            </label>
-          ) : null}
+          <label className="block text-sm font-medium text-slate-700">
+            Audience
+            <span className="relative mt-1 block">
+              <select value={audienceMode} onChange={(event) => changeAudience(event.target.value as "client" | "staff" | "both")}
+                disabled={current?.status === "ARCHIVED"} className={`${fieldClass} appearance-none pr-10`}>
+                <option value="client">Clients</option>
+                <option value="staff">Staff</option>
+                <option value="both">Staff and clients</option>
+              </select>
+              <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            </span>
+          </label>
+          <fieldset disabled={current?.status === "ARCHIVED"} className="space-y-2">
+            <legend className="text-sm font-medium text-slate-700">Menu destinations <span className="font-normal text-slate-500">(select one or more)</span></legend>
+            <p className="text-xs leading-5 text-slate-500">Each selected page gets a temporary New badge in the sidebar.</p>
+            <div className="grid max-h-64 gap-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-2">
+              {visibleTargets.map((target) => (
+                <label key={target.href} className="inline-flex min-w-0 items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" checked={form.targetHrefs.includes(target.href)}
+                    onChange={(event) => toggleTarget(target.href, event.target.checked)} className="accent-[#0D1282]" />
+                  <span className="min-w-0 truncate">{targetOptionLabel(target.href)}</span>
+                </label>
+              ))}
+              {!visibleTargets.length ? <p className="text-xs text-slate-500">No destinations are available for this audience.</p> : null}
+            </div>
+          </fieldset>
           {staffAudience ? (
             <fieldset>
               <legend className="text-sm font-medium text-slate-700">Staff roles</legend>
@@ -233,17 +250,18 @@ export default function FeatureAnnouncementManager() {
             </fieldset>
           ) : null}
           <label className="block text-sm font-medium text-slate-700">
-            Title
-            <input required minLength={3} maxLength={100} value={form.title} onChange={(event) => update("title", event.target.value)}
+            Title <span className="font-normal text-slate-500">(optional)</span>
+            <input maxLength={100} value={form.title} onChange={(event) => update("title", event.target.value)}
               disabled={current?.status === "ARCHIVED"} placeholder="A faster way to book shipments" className={`mt-1 ${fieldClass}`} />
+            <span className="mt-1 block text-xs text-slate-500">Leave the title empty to show only the sidebar badge, without a What&apos;s New pop-up.</span>
           </label>
           <label className="block text-sm font-medium text-slate-700">
-            Short summary
-            <input required minLength={10} maxLength={180} value={form.summary} onChange={(event) => update("summary", event.target.value)}
+            Short summary <span className="font-normal text-slate-500">(optional)</span>
+            <input maxLength={180} value={form.summary} onChange={(event) => update("summary", event.target.value)}
               disabled={current?.status === "ARCHIVED"} placeholder="A quick overview of what changed and why it helps." className={`mt-1 ${fieldClass}`} />
           </label>
           <fieldset disabled={current?.status === "ARCHIVED"} className="space-y-3">
-            <legend className="text-sm font-medium text-slate-700">Details</legend>
+            <legend className="text-sm font-medium text-slate-700">Details <span className="font-normal text-slate-500">(optional)</span></legend>
             <p className="text-xs leading-5 text-slate-500">Write the full guide in one field. Place up to four images at the cursor; include essential instructions even when you add a video.</p>
             <FeatureAnnouncementEditor
               key={`${selected ?? "new"}:${editorVersion}`}
@@ -277,15 +295,16 @@ export default function FeatureAnnouncementManager() {
                 disabled={current?.status === "ARCHIVED"} className={`mt-1 ${fieldClass}`} />
             </label>
           </div>
-          <p className="text-xs leading-5 text-slate-500">The default window is 14 days. Badges disappear when the window ends or after each person views the update. Editing published content or audience starts a new revision.</p>
+          <p className="text-xs leading-5 text-slate-500">The default window is 14 days. Guide badges disappear after each person views the update; highlight-only badges stay until the window ends. Editing published content, audience, or destinations starts a new revision.</p>
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
             <button type="submit" disabled={saving || current?.status === "ARCHIVED" || unavailableSelection}
               className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#0D1282] px-4 text-sm font-semibold text-white hover:bg-[#252B83] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282]">
               <FiSave aria-hidden="true" />
               {saving ? "Saving…" : form.status === "PUBLISHED" ? "Save and publish" : form.status === "ARCHIVED" ? "Archive announcement" : "Save announcement"}
             </button>
-            <button type="button" onClick={() => setPreview(true)}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-[#0D1282]">
+            <button type="button" onClick={() => setPreview(true)} disabled={!form.title.trim()}
+              title={form.title.trim() ? undefined : "Add a title to preview the What's New guide."}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[#0D1282]">
               <FiEye aria-hidden="true" /> Preview
             </button>
             {current?.status !== "ARCHIVED" ? (

@@ -13,12 +13,14 @@ export type FeatureAnnouncementDraftBlock = FeatureAnnouncementTextBlock | {
   type: "image"; imageId?: string; alt: string; file?: File; previewUrl?: string;
 };
 export type FeatureAnnouncement = {
-  id: string; title: string; summary: string; body: string; targetHref: string; clientTargetHref: string | null;
+  id: string; title: string; summary: string; body: string; targetHref: string; targetHrefs: string[]; seenHrefs: string[];
   contentBlocks: FeatureAnnouncementContentBlock[]; roles: AnnouncementRole[]; videoUrl: string | null; status: AnnouncementStatus;
   startsAt: string | null; endsAt: string | null; revision: number; seen: boolean;
   createdAt: string; updatedAt: string;
 };
-export type FeatureAnnouncementInput = Pick<FeatureAnnouncement, "title" | "summary" | "body" | "targetHref" | "clientTargetHref" | "roles" | "videoUrl" | "status" | "startsAt" | "endsAt"> & {
+export type FeatureAnnouncementInput = {
+  title: string; summary: string; body: string; targetHrefs: string[]; roles: AnnouncementRole[];
+  videoUrl: string | null; status: AnnouncementStatus; startsAt: string | null; endsAt: string | null;
   contentBlocks: FeatureAnnouncementDraftBlock[];
 };
 const base = "/api/v1/feature-announcements";
@@ -48,8 +50,11 @@ export async function listMyAnnouncements() {
   const result = await requestJson<{ data: { announcements: FeatureAnnouncement[] } }>(`${base}/mine`);
   return result.data.announcements;
 }
-export async function markAnnouncementSeen(id: string) {
-  await requestJson(`${base}/${encodeURIComponent(id)}/seen`, { method: "POST" });
+export async function markAnnouncementSeen(id: string, targetHref?: string) {
+  await requestJson(`${base}/${encodeURIComponent(id)}/seen`, {
+    method: "POST",
+    ...(targetHref ? { body: JSON.stringify({ targetHref }) } : {})
+  });
 }
 export async function listManagedAnnouncements(before?: string) {
   const result = await requestJson<{ data: { announcements: FeatureAnnouncement[]; nextCursor: string | null } }>(`${base}/manage${before ? `?before=${encodeURIComponent(before)}` : ""}`);

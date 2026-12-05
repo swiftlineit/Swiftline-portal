@@ -99,7 +99,7 @@ export default function WhatsNewModal({ items, onSeen, onClose, preview = false 
         </div>
         <div className="overflow-y-auto px-5 py-6 [scrollbar-color:#94a3b8_transparent] [scrollbar-thin [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400 sm:px-9 sm:py-8">
           <h2 id="whats-new-title" className="text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">{item.title}</h2>
-          <p id="whats-new-summary" className="mt-3 text-base font-medium leading-relaxed text-slate-700">{item.summary}</p>
+          {item.summary?.trim() ? <p id="whats-new-summary" className="mt-3 text-base font-medium leading-relaxed text-slate-700">{item.summary}</p> : null}
           <div className="mt-6 space-y-5">
             {item.contentBlocks?.length ? item.contentBlocks.map((block, blockIndex) => block.type === "image" ? (
               <AnnouncementImage key={`${block.imageId}-${blockIndex}`} announcementId={item.id} imageId={block.imageId} alt={block.alt} previewUrl={block.previewUrl} />

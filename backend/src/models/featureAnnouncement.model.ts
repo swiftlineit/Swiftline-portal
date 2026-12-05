@@ -30,6 +30,7 @@ export interface IFeatureAnnouncement extends mongoose.Document, TenantOwnedFiel
   body: string;
   contentBlocks: FeatureAnnouncementContentBlock[];
   images: IFeatureAnnouncementImage[];
+  targetHrefs: string[];
   targetHref: string;
   clientTargetHref: string | null;
   roles: AnnouncementRole[];
@@ -45,9 +46,9 @@ export interface IFeatureAnnouncement extends mongoose.Document, TenantOwnedFiel
 }
 
 const announcementSchema = new mongoose.Schema<IFeatureAnnouncement>({
-  title: { type: String, required: true, trim: true, maxlength: 100 },
-  summary: { type: String, required: true, trim: true, maxlength: 180 },
-  body: { type: String, required: true, trim: true, maxlength: 2000 },
+  title: { type: String, trim: true, maxlength: 100, default: "" },
+  summary: { type: String, trim: true, maxlength: 180, default: "" },
+  body: { type: String, trim: true, maxlength: 2000, default: "" },
   contentBlocks: {
     type: [new mongoose.Schema({
       type: { type: String, required: true, enum: ["text", "image"] },
@@ -77,7 +78,8 @@ const announcementSchema = new mongoose.Schema<IFeatureAnnouncement>({
     })],
     default: []
   },
-  targetHref: { type: String, required: true, maxlength: 180 },
+  targetHrefs: { type: [String], default: [] },
+  targetHref: { type: String, maxlength: 180, default: "" },
   clientTargetHref: { type: String, default: null, maxlength: 180 },
   roles: { type: [String], required: true, enum: announcementRoles },
   videoUrl: { type: String, default: null, maxlength: 300 },
@@ -96,12 +98,14 @@ export interface IFeatureAnnouncementView extends mongoose.Document, TenantOwned
   announcementId: mongoose.Types.ObjectId;
   userId: mongoose.Types.ObjectId;
   seenRevision: number;
+  seenHrefs: string[];
   seenAt: Date;
 }
 const viewSchema = new mongoose.Schema<IFeatureAnnouncementView>({
   announcementId: { type: mongoose.Schema.Types.ObjectId, ref: "FeatureAnnouncement", required: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
-  seenRevision: { type: Number, required: true, min: 1 },
+  seenRevision: { type: Number, required: true, min: 0, default: 0 },
+  seenHrefs: { type: [String], default: [] },
   seenAt: { type: Date, required: true }
 });
 viewSchema.index({ tenantId: 1, userId: 1, announcementId: 1 }, { unique: true, name: "uniq_announcement_view" });

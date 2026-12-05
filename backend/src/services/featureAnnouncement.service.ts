@@ -4,33 +4,33 @@ import { env } from "../config/env.js";
 
 // Keep this list aligned with staff and client destinations exposed to announcement authors.
 export const announcementTargets = [
-  "/dashboard", "/dashboard/shipments?view=all", "/dashboard/tracking", "/dashboard/dpd-labels",
-  "/dashboard/amendments",
+  "/dashboard", "/dashboard/shipments?view=all", "/dashboard/shipments?status=ON_HOLD", "/dashboard/tracking", "/dashboard/dpd-labels",
+  "/dashboard/amendments", "/dashboard/payments/qr-verification",
   "/dashboard/cancellations", "/dashboard/shipment-manifests", "/dashboard/operations-manifests",
-  "/dashboard/flight-linehauls", "/dashboard/operations-scans", "/dashboard/pickups", "/dashboard/drivers",
+  "/dashboard/flight-linehauls", "/dashboard/operations-scans", "/dashboard/cash-receipts", "/dashboard/pickups", "/dashboard/drivers",
   "/dashboard/pod", "/dashboard/operations-advisory", "/dashboard/flight-cost-drafts",
   "/dashboard/swiftline-routes", "/dashboard/quote-requests", "/dashboard/counter-sales",
   "/dashboard/country-rate-card", "/dashboard/finance/profitability", "/dashboard/business-accounts",
-  "/dashboard/credit-accounts", "/dashboard/branches", "/dashboard/users",
+  "/dashboard/branches", "/dashboard/users", "/dashboard/activity",
   ...(env.OPERATOR_PORTAL_ENABLED ? ["/dashboard/operators"] as const : []),
   "/dashboard/tickets", "/dashboard/claims",
   "/client/dashboard", "/client/dpd-labels", "/client/dpd-labels#drafts", "/client/shipments",
-  "/client/address-book", "/client/tracking", "/client/pickups", "/client/manifests", "/client/pods",
-  "/client/exceptions", "/client/actions", "/client/documents", "/client/customs", "/client/get-quote",
-  "/client/quotes", "/client/rate-card", "/client/serviceability", "/client/credit",
-  "/client/credit/statements", "/client/payments", "/client/claims", "/client/tickets",
+  "/client/address-book", "/client/tracking", "/client/holds", "/client/pickups", "/client/manifests", "/client/pods",
+  "/client/documents", "/client/customs", "/client/get-quote",
+  "/client/quotes", "/client/rate-card", "/client/rate-calculator", "/client/serviceability",
+  "/client/payments", "/client/claims", "/client/tickets",
   "/client/profile", "/client/team", "/client/activity", "/client/operations-calendar"
 ] as const;
 
 const operationsOnly = new Set<string>([
   "/dashboard/amendments", "/dashboard/cancellations", "/dashboard/shipment-manifests",
   "/dashboard/operations-manifests", "/dashboard/flight-linehauls", "/dashboard/operations-scans",
-  "/dashboard/pickups", "/dashboard/drivers", "/dashboard/pod", "/dashboard/operations-advisory",
+  "/dashboard/cash-receipts", "/dashboard/payments/qr-verification", "/dashboard/pickups", "/dashboard/drivers", "/dashboard/pod", "/dashboard/operations-advisory",
   "/dashboard/flight-cost-drafts", "/dashboard/swiftline-routes", "/dashboard/quote-requests",
   "/dashboard/business-accounts", "/dashboard/tickets", "/dashboard/dpd-labels"
 ]);
-const shipmentView = new Set<string>(["/dashboard/shipments?view=all", "/dashboard/tracking"]);
-const operationsFinance = new Set<string>(["/dashboard/counter-sales", "/dashboard/country-rate-card", "/dashboard/credit-accounts"]);
+const shipmentView = new Set<string>(["/dashboard/shipments?view=all", "/dashboard/shipments?status=ON_HOLD", "/dashboard/tracking"]);
+const operationsFinance = new Set<string>(["/dashboard/counter-sales", "/dashboard/country-rate-card"]);
 
 export function allowedRolesForTarget(target: string): readonly (typeof announcementRoles)[number][] {
   if (target.startsWith("/client/")) return ["client"];
@@ -97,11 +97,12 @@ export function announcementTextFromBlock(block: { text: string; runs?: FeatureA
 }
 
 export const announcementInputSchema = z.object({
-  title: z.string().trim().min(3).max(100),
-  summary: z.string().trim().min(10).max(180),
-  body: z.string().trim().min(10).max(2000),
+  title: z.string().trim().max(100).optional(),
+  summary: z.string().trim().max(180).optional(),
+  body: z.string().trim().max(2000).optional(),
   contentBlocks: z.array(announcementContentBlockSchema).max(9).optional(),
-  targetHref: z.enum(announcementTargets),
+  targetHrefs: z.array(z.enum(announcementTargets)).optional(),
+  targetHref: z.enum(announcementTargets).optional(),
   clientTargetHref: z.enum(announcementTargets).nullable().optional(),
   roles: z.array(z.enum(announcementRoles)).min(1).max(announcementRoles.length),
   videoUrl: z.string().trim().max(300).nullable().optional(),
@@ -109,14 +110,22 @@ export const announcementInputSchema = z.object({
   startsAt: z.string().datetime({ offset: true }).nullable(),
   endsAt: z.string().datetime({ offset: true }).nullable()
 }).superRefine((value, context) => {
+  const title = value.title?.trim() ?? "";
+  if (title && title.length < 3) {
+    context.addIssue({ code: "custom", path: ["title"], message: "Title must be at least 3 characters." });
+  }
+  const summary = value.summary?.trim() ?? "";
+  if (summary && summary.length < 10) {
+    context.addIssue({ code: "custom", path: ["summary"], message: "Summary must be at least 10 characters." });
+  }
   if (value.contentBlocks) {
     const imageBlocks = value.contentBlocks.filter((block) => block.type === "image");
     const text = value.contentBlocks.filter((block) => block.type === "text").map((block) => announcementTextFromBlock(block).trim()).filter(Boolean).join("\n\n");
     if (imageBlocks.length > 4) {
       context.addIssue({ code: "custom", path: ["contentBlocks"], message: "An announcement can include up to four images." });
     }
-    if (text.length < 10 || text.length > 2000) {
-      context.addIssue({ code: "custom", path: ["contentBlocks"], message: "Details must include 10 to 2,000 characters of text." });
+    if (text.length > 2000) {
+      context.addIssue({ code: "custom", path: ["contentBlocks"], message: "Details must be 2,000 characters or fewer." });
     }
     const fileIndexes = imageBlocks.filter((block) => block.fileIndex !== undefined).map((block) => block.fileIndex);
     const imageIds = imageBlocks.filter((block) => block.imageId).map((block) => block.imageId);
@@ -124,16 +133,19 @@ export const announcementInputSchema = z.object({
       context.addIssue({ code: "custom", path: ["contentBlocks"], message: "Each guide image can only be placed once." });
     }
   }
-  const staff = value.roles.filter((role) => role !== "client");
-  const client = value.roles.includes("client");
-  if (staff.some((role) => !allowedRolesForTarget(value.targetHref).includes(role)) || (client && !staff.length && !allowedRolesForTarget(value.targetHref).includes("client"))) {
-    context.addIssue({ code: "custom", path: ["roles"], message: "Every selected role must have access to the menu destination." });
+  const hrefs = [...new Set([
+    ...(value.targetHrefs ?? []),
+    ...(value.targetHref ? [value.targetHref] : []),
+    ...(value.clientTargetHref ? [value.clientTargetHref] : [])
+  ])];
+  if (!hrefs.length) {
+    context.addIssue({ code: "custom", path: ["targetHrefs"], message: "Select at least one menu destination." });
   }
-  if (client && staff.length && (!value.clientTargetHref || !allowedRolesForTarget(value.clientTargetHref).includes("client"))) {
-    context.addIssue({ code: "custom", path: ["clientTargetHref"], message: "Choose a client menu destination for this shared announcement." });
+  if (hrefs.some((href) => !value.roles.some((role) => allowedRolesForTarget(href).includes(role)))) {
+    context.addIssue({ code: "custom", path: ["targetHrefs"], message: "Every selected menu destination must be available to at least one selected role." });
   }
-  if ((!client || !staff.length) && value.clientTargetHref) {
-    context.addIssue({ code: "custom", path: ["clientTargetHref"], message: "A second destination is only used for shared staff and client announcements." });
+  if (value.roles.some((role) => !hrefs.some((href) => allowedRolesForTarget(href).includes(role)))) {
+    context.addIssue({ code: "custom", path: ["targetHrefs"], message: "Every selected role must have access to at least one selected menu destination." });
   }
   if (value.status === "PUBLISHED" && !value.startsAt) {
     context.addIssue({ code: "custom", path: ["startsAt"], message: "A publication time is required." });

@@ -25,16 +25,28 @@ function serializeTextBlock(block: Extract<IFeatureAnnouncement["contentBlocks"]
   return { type: "text" as const, text: block.text ?? "", ...(runs?.length ? { runs } : {}) };
 }
 
-function dto(item: IFeatureAnnouncement, seen = false, role?: AnnouncementRole) {
+function announcementTargetHrefs(item: IFeatureAnnouncement): string[] {
+  if (item.targetHrefs?.length) return [...item.targetHrefs];
+  return [...new Set([
+    ...(item.targetHref ? [item.targetHref] : []),
+    ...(item.clientTargetHref ? [item.clientTargetHref] : [])
+  ])];
+}
+
+function dto(item: IFeatureAnnouncement, seen = false, role?: AnnouncementRole, seenHrefs: string[] = []) {
+  const targetHrefs = announcementTargetHrefs(item);
   const contentBlocks = item.contentBlocks?.length
     ? item.contentBlocks.map((block) => block.type === "image"
       ? { type: "image" as const, imageId: String(block.imageId), alt: block.alt ?? "" }
       : serializeTextBlock(block))
     : [{ type: "text" as const, text: item.body }];
+  const targetHref = role === "client"
+    ? targetHrefs.find((href) => href.startsWith("/client/")) ?? targetHrefs[0] ?? ""
+    : targetHrefs.find((href) => !href.startsWith("/client/")) ?? targetHrefs[0] ?? "";
   return {
     id: String(item._id), title: item.title, summary: item.summary, body: item.body, contentBlocks,
-    targetHref: role === "client" && item.clientTargetHref ? item.clientTargetHref : item.targetHref,
-    clientTargetHref: item.clientTargetHref, roles: item.roles, videoUrl: item.videoUrl,
+    targetHref, targetHrefs, seenHrefs: seenHrefs.filter((href) => targetHrefs.includes(href)),
+    clientTargetHref: targetHrefs.find((href) => href.startsWith("/client/")) ?? null, roles: item.roles, videoUrl: item.videoUrl,
     status: item.status, startsAt: item.startsAt, endsAt: item.endsAt,
     revision: item.revision, seen, createdAt: item.createdAt, updatedAt: item.updatedAt
   };
@@ -50,7 +62,7 @@ async function writeAudit(action: "FEATURE_ANNOUNCEMENT_CREATED" | "FEATURE_ANNO
   await AuditLog.create({
     action, entityType: "FEATURE_ANNOUNCEMENT", entityId: item._id,
     performedBy: by, performedAt: new Date(),
-    metadata: { status: item.status, previousStatus, revision: item.revision, roles: item.roles, targetHref: item.targetHref, clientTargetHref: item.clientTargetHref, startsAt: item.startsAt, endsAt: item.endsAt }
+    metadata: { status: item.status, previousStatus, revision: item.revision, roles: item.roles, targetHrefs: announcementTargetHrefs(item), startsAt: item.startsAt, endsAt: item.endsAt }
   });
 }
 
@@ -80,9 +92,12 @@ featureAnnouncementRouter.get("/mine", safe(async (request, response) => {
   const now = new Date();
   const items = await FeatureAnnouncement.find({ status: "PUBLISHED", roles: user.role, startsAt: { $lte: now }, endsAt: { $gt: now } })
     .sort({ startsAt: -1, _id: -1 }).limit(50).exec();
-  const views = await FeatureAnnouncementView.find({ userId: user._id, announcementId: { $in: items.map((item) => item._id) } }).select("announcementId seenRevision").lean().exec();
-  const seen = new Map(views.map((view) => [String(view.announcementId), view.seenRevision]));
-  response.json({ success: true, data: { announcements: items.map((item) => dto(item, (seen.get(String(item._id)) ?? 0) >= item.revision, user.role)) } });
+  const views = await FeatureAnnouncementView.find({ userId: user._id, announcementId: { $in: items.map((item) => item._id) } }).select("announcementId seenRevision seenHrefs").lean().exec();
+  const seen = new Map(views.map((view) => [String(view.announcementId), view]));
+  response.json({ success: true, data: { announcements: items.map((item) => {
+    const view = seen.get(String(item._id));
+    return dto(item, (view?.seenRevision ?? 0) >= item.revision, user.role, [...(view?.seenHrefs ?? [])]);
+  }) } });
 }));
 
 featureAnnouncementRouter.post("/:id/seen", safe(async (request, response) => {
@@ -91,6 +106,24 @@ featureAnnouncementRouter.post("/:id/seen", safe(async (request, response) => {
   const now = new Date();
   const item = await FeatureAnnouncement.findOne({ _id: request.params.id, status: "PUBLISHED", roles: user.role, startsAt: { $lte: now }, endsAt: { $gt: now } }).exec();
   if (!item) { response.status(404).json({ success: false, message: "Announcement is unavailable." }); return; }
+  const requestedHref = typeof request.body?.targetHref === "string" ? request.body.targetHref : null;
+  if (requestedHref !== null && !announcementTargetHrefs(item).includes(requestedHref)) {
+    response.status(400).json({ success: false, message: "That menu destination is not part of this announcement." }); return;
+  }
+  if (requestedHref !== null) {
+    try {
+      await FeatureAnnouncementView.updateOne(
+        { userId: user._id, announcementId: item._id },
+        { $addToSet: { seenHrefs: requestedHref }, $set: { seenAt: now }, $setOnInsert: { userId: user._id, announcementId: item._id, seenRevision: 0 } },
+        { upsert: true }
+      );
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 11000)) throw error;
+      await FeatureAnnouncementView.updateOne({ userId: user._id, announcementId: item._id }, { $addToSet: { seenHrefs: requestedHref }, $set: { seenAt: now } });
+    }
+    response.json({ success: true, data: { id: String(item._id), revision: item.revision, targetHref: requestedHref } });
+    return;
+  }
   try {
     await FeatureAnnouncementView.updateOne(
       { userId: user._id, announcementId: item._id },
@@ -154,11 +187,27 @@ function parseInput(request: Request, response: Response) {
     return null;
   }
   try {
-    const contentBlocks = (result.data.contentBlocks ?? [{ type: "text" as const, text: result.data.body }]).map((block) => block.type === "text"
-      ? { ...block, text: announcementTextFromBlock(block) }
-      : block);
+    const targetHrefs = [...new Set([
+      ...(result.data.targetHrefs ?? []),
+      ...(result.data.targetHref ? [result.data.targetHref] : []),
+      ...(result.data.clientTargetHref ? [result.data.clientTargetHref] : [])
+    ])];
+    const providedBlocks = result.data.contentBlocks ?? [];
+    const contentBlocks = providedBlocks.length
+      ? providedBlocks.map((block) => block.type === "text"
+        ? { ...block, text: announcementTextFromBlock(block) }
+        : block)
+      : (result.data.body?.trim() ? [{ type: "text" as const, text: result.data.body ?? "" }] : []);
     const body = contentBlocks.filter((block) => block.type === "text").map((block) => block.text.trim()).filter(Boolean).join("\n\n");
-    return { ...result.data, body, contentBlocks, videoUrl: canonicalVideoUrl(result.data.videoUrl ?? null) };
+    return {
+      ...result.data,
+      title: result.data.title ?? "",
+      summary: result.data.summary ?? "",
+      targetHrefs,
+      body,
+      contentBlocks,
+      videoUrl: canonicalVideoUrl(result.data.videoUrl ?? null)
+    };
   }
   catch (error) { response.status(400).json({ success: false, message: error instanceof Error ? error.message : "Invalid video URL." }); return null; }
 }
@@ -244,7 +293,13 @@ featureAnnouncementRouter.post("/manage", featureAnnouncementUpload, safe(async 
   if (input.status === "ARCHIVED" || input.status === "PAUSED") { response.status(400).json({ success: false, message: "Create a draft before pausing or archiving." }); return; }
   const by = actor(request)._id;
   const tenantId = await getTenantIdForWrite();
-  const item = new FeatureAnnouncement({ ...input, tenantId, startsAt: input.startsAt ? new Date(input.startsAt) : null, endsAt: input.endsAt ? new Date(input.endsAt) : null, createdBy: by, updatedBy: by });
+  const item = new FeatureAnnouncement({
+    ...input,
+    targetHrefs: input.targetHrefs,
+    targetHref: input.targetHrefs.find((href) => !href.startsWith("/client/")) ?? input.targetHrefs[0] ?? "",
+    clientTargetHref: input.targetHrefs.find((href) => href.startsWith("/client/")) ?? null,
+    tenantId, startsAt: input.startsAt ? new Date(input.startsAt) : null, endsAt: input.endsAt ? new Date(input.endsAt) : null, createdBy: by, updatedBy: by
+  });
   const media = await buildMedia(item._id, input, uploadedImages(request), [], response);
   if (!media) return;
   item.set({ body: media.body, contentBlocks: media.contentBlocks, images: media.images });
@@ -265,11 +320,17 @@ featureAnnouncementRouter.patch("/manage/:id", featureAnnouncementUpload, safe(a
   const media = await buildMedia(item._id, input, uploadedImages(request), item.images ?? [], response);
   if (!media) return;
   const previousStatus = item.status;
-  const contentChanged = item.title !== input.title || item.summary !== input.summary || item.body !== media.body || item.videoUrl !== input.videoUrl || item.targetHref !== input.targetHref || item.clientTargetHref !== (input.clientTargetHref ?? null) || JSON.stringify([...item.roles].sort()) !== JSON.stringify([...input.roles].sort()) || contentBlockSnapshot(item.contentBlocks ?? []) !== JSON.stringify(media.contentBlocks.map((block) => block.type === "image"
+  const contentChanged = item.title !== input.title || item.summary !== input.summary || item.body !== media.body || item.videoUrl !== input.videoUrl || JSON.stringify(announcementTargetHrefs(item)) !== JSON.stringify(input.targetHrefs) || JSON.stringify([...item.roles].sort()) !== JSON.stringify([...input.roles].sort()) || contentBlockSnapshot(item.contentBlocks ?? []) !== JSON.stringify(media.contentBlocks.map((block) => block.type === "image"
     ? { type: "image", imageId: String(block.imageId), alt: block.alt ?? "" }
     : serializeTextBlock(block)));
   if (contentChanged && (item.status === "PUBLISHED" || input.status === "PUBLISHED")) item.revision += 1;
-  item.set({ ...input, body: media.body, contentBlocks: media.contentBlocks, images: media.images, startsAt: input.startsAt ? new Date(input.startsAt) : null, endsAt: input.endsAt ? new Date(input.endsAt) : null, updatedBy: actor(request)._id });
+  item.set({
+    ...input,
+    targetHrefs: input.targetHrefs,
+    targetHref: input.targetHrefs.find((href) => !href.startsWith("/client/")) ?? input.targetHrefs[0] ?? "",
+    clientTargetHref: input.targetHrefs.find((href) => href.startsWith("/client/")) ?? null,
+    body: media.body, contentBlocks: media.contentBlocks, images: media.images, startsAt: input.startsAt ? new Date(input.startsAt) : null, endsAt: input.endsAt ? new Date(input.endsAt) : null, updatedBy: actor(request)._id
+  });
   try { await item.save(); }
   catch (error) { await Promise.all(media.uploadedKeys.map((key) => deleteObject(key).catch(() => undefined))); throw error; }
   await Promise.all(media.removedStorageKeys.map((key) => deleteObject(key).catch(() => undefined)));
