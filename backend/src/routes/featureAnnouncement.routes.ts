@@ -40,9 +40,8 @@ function dto(item: IFeatureAnnouncement, seen = false, role?: AnnouncementRole, 
       ? { type: "image" as const, imageId: String(block.imageId), alt: block.alt ?? "" }
       : serializeTextBlock(block))
     : [{ type: "text" as const, text: item.body }];
-  const targetHref = role === "client"
-    ? targetHrefs.find((href) => href.startsWith("/client/")) ?? targetHrefs[0] ?? ""
-    : targetHrefs.find((href) => !href.startsWith("/client/")) ?? targetHrefs[0] ?? "";
+  const roleTargets = role ? targetHrefs.filter((href) => allowedRolesForTarget(href).includes(role)) : [];
+  const targetHref = roleTargets[0] ?? targetHrefs[0] ?? "";
   return {
     id: String(item._id), title: item.title, summary: item.summary, body: item.body, contentBlocks,
     targetHref, targetHrefs, seenHrefs: seenHrefs.filter((href) => targetHrefs.includes(href)),

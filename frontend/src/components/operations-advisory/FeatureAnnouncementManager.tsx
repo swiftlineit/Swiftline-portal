@@ -51,7 +51,7 @@ export default function FeatureAnnouncementManager() {
   const visibleTargets = targets.filter((target) => {
     if (target.href.startsWith("/client/")) return audienceMode !== "staff" && hasClient;
     if (audienceMode === "client" || !staffSelected.length) return false;
-    return staffSelected.every((role) => target.roles.includes(role));
+    return staffSelected.some((role) => target.roles.includes(role));
   });
 
   useEffect(() => {
@@ -100,7 +100,7 @@ export default function FeatureAnnouncementManager() {
       if (href.startsWith("/client/")) return roles.includes("client");
       if (!nextStaff.length) return false;
       const destination = targets.find((target) => target.href === href);
-      return Boolean(destination) && nextStaff.every((value) => destination!.roles.includes(value));
+      return Boolean(destination) && nextStaff.some((value) => destination!.roles.includes(value));
     };
     setForm((currentForm) => {
       const kept = currentForm.targetHrefs.filter(isAllowed);
@@ -119,6 +119,11 @@ export default function FeatureAnnouncementManager() {
   }
   async function persist(input: FeatureAnnouncementInput, id = selected) {
     if (!input.targetHrefs.length) { toast.error("Select at least one menu destination for the badge."); return; }
+    const roleWithoutDestination = input.roles.find((role) => !input.targetHrefs.some((href) => {
+      const destination = targets.find((target) => target.href === href);
+      return destination?.roles.includes(role);
+    }));
+    if (roleWithoutDestination) { toast.error(`Select a menu destination that "${roleWithoutDestination}" can access.`); return; }
     if (input.title.trim() && input.title.trim().length < 3) { toast.error("Title must be at least 3 characters."); return; }
     if (input.summary.trim() && input.summary.trim().length < 10) { toast.error("Summary must be at least 10 characters."); return; }
     if (input.body.length > 2000) { toast.error("Details must be 2,000 characters or fewer."); return; }
