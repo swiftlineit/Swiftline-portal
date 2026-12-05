@@ -2,11 +2,11 @@ import mongoose from "mongoose";
 import { CashReceipt } from "../models/cashReceipt.model.js";
 import { indexKeyEquals, indexSatisfiesPlan, type ExistingIndexShape, type PlannedIndexShape } from "./tenantMigrationIndexHelpers.js";
 
-const managedIndexNames = ["tenant_active_cash_receipt", "tenant_one_active_shipment_cash_receipt"] as const;
+const managedIndexName = "tenant_one_active_target_cash_receipt";
 
 export const cashReceiptActiveIndexPlans: PlannedIndexShape[] =
   (CashReceipt.schema.indexes() as Array<[Record<string, number>, mongoose.IndexOptions]>)
-    .filter(([, options]) => managedIndexNames.includes(options.name as typeof managedIndexNames[number]))
+    .filter(([, options]) => options.name === managedIndexName)
     .map(([key, options]) => ({
       key,
       options: {
@@ -20,8 +20,20 @@ export function duplicateActiveShipmentCashReceiptsPipeline(): mongoose.Pipeline
   return [
     { $match: { shipmentDraftId: { $type: "objectId" }, status: { $in: ["DRAFT", "FINALIZED"] } } },
     {
+      $project: {
+        tenantId: 1,
+        targetKey: {
+          $cond: [
+            { $eq: [{ $type: "$amendmentId" }, "objectId"] },
+            { $concat: ["AMENDMENT:", { $toString: "$amendmentId" }] },
+            { $concat: ["BOOKING:", { $toString: "$shipmentDraftId" }] }
+          ]
+        }
+      }
+    },
+    {
       $group: {
-        _id: { tenantId: "$tenantId", shipmentDraftId: "$shipmentDraftId", status: "$status" },
+        _id: { tenantId: "$tenantId", targetKey: "$targetKey" },
         records: { $sum: 1 }
       }
     },

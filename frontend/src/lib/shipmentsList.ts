@@ -7,6 +7,7 @@ import type { ShipmentDestinationRegionCode } from "@/lib/shipmentDestinationReg
 
 export type ShipmentAudience = "admin" | "client";
 export type DpdLabelStatus = "AVAILABLE" | "NOT_AVAILABLE" | "NOT_APPLICABLE";
+export type ShipmentPaymentStatus = "UNPAID" | "PARTIALLY_PAID" | "PENDING_VERIFICATION" | "PAID" | "VOID";
 
 export type ShipmentListItem = {
   id: string;
@@ -38,6 +39,7 @@ export type ShipmentListItem = {
     chargeableAmountMinor: number;
     status: "DRAFT" | "ISSUED";
     revision: number;
+    paymentStatus?: ShipmentPaymentStatus;
   } | null;
   pieces: number;
   weightKg: number;

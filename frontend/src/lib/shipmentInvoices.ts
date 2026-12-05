@@ -74,7 +74,7 @@ export type ShipmentInvoiceVersion = {
   issuedAt: string;
   totalAmountMinor: number;
   status: "DRAFT" | "ISSUED";
-  paymentStatus: "UNPAID" | "PARTIALLY_PAID" | "PAID" | "VOID";
+  paymentStatus: "UNPAID" | "PARTIALLY_PAID" | "PENDING_VERIFICATION" | "PAID" | "VOID";
   isLatest: boolean;
 };
 
@@ -119,7 +119,7 @@ export type ShipmentInvoice = {
   reverseCharge: boolean;
   status: "DRAFT" | "ISSUED";
   validationWarnings: string[];
-  paymentStatus: "UNPAID" | "PARTIALLY_PAID" | "PAID" | "VOID";
+  paymentStatus: "UNPAID" | "PARTIALLY_PAID" | "PENDING_VERIFICATION" | "PAID" | "VOID";
   revision: number;
   issuedAt: string;
   revisedAt?: string | null;

@@ -13,6 +13,13 @@ export const publicShipmentBookingStateValues = [
 ] as const;
 export type PublicShipmentBookingState = (typeof publicShipmentBookingStateValues)[number];
 
+export function isPublicQrPaymentPending(
+  booking: Pick<IPublicShipmentBooking, "paymentSource" | "paymentVerificationStatus">
+) {
+  return booking.paymentSource === "STATIC_QR"
+    && (booking.paymentVerificationStatus ?? "PENDING") === "PENDING";
+}
+
 export interface IPublicShipmentBooking extends mongoose.Document {
   publicReference: string;
   sessionTokenHash: string;
@@ -38,6 +45,11 @@ export interface IPublicShipmentBooking extends mongoose.Document {
   };
   dpdShipmentId?: mongoose.Types.ObjectId | null;
   shipmentInvoiceId?: mongoose.Types.ObjectId | null;
+  /** Static QR submission attached to the booking, if the customer chose QR. */
+  qrPaymentId?: mongoose.Types.ObjectId | null;
+  paymentSource?: "PUBLIC_RAZORPAY" | "STATIC_QR" | null;
+  paymentVerificationStatus?: "PENDING" | "APPROVED" | "REJECTED" | null;
+  paymentRejectionReason?: string;
   swiftlineTrackingNumber: string;
   expiresAt?: Date | null;
   createdAt: Date;
@@ -72,6 +84,10 @@ const publicShipmentBookingSchema = new mongoose.Schema<IPublicShipmentBooking>(
   },
   dpdShipmentId: { type: mongoose.Schema.Types.ObjectId, ref: "DpdShipment", default: null },
   shipmentInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: "ShipmentInvoice", default: null },
+  qrPaymentId: { type: mongoose.Schema.Types.ObjectId, ref: "ShipmentQrPayment", default: null, index: true },
+  paymentSource: { type: String, enum: ["PUBLIC_RAZORPAY", "STATIC_QR"], default: null },
+  paymentVerificationStatus: { type: String, enum: ["PENDING", "APPROVED", "REJECTED"], default: null },
+  paymentRejectionReason: { type: String, trim: true, maxlength: 500, default: "" },
   swiftlineTrackingNumber: { type: String, trim: true, maxlength: 40, default: "" },
   // Removed after a successful booking so paid shipment records are permanent.
   expiresAt: { type: Date, default: null },

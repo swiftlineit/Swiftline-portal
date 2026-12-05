@@ -228,11 +228,7 @@ function getDraftId(request: Request) {
 }
 
 async function writeShipmentDraftAuditLog(
-  action:
-    | "SHIPMENT_DRAFT_UPDATED"
-    | "SHIPMENT_VALIDATION_COMPLETED"
-    | "SHIPMENT_DRAFT_DELETED"
-    | "SHIPMENT_DRAFT_RESTORED",
+  action: "SHIPMENT_DRAFT_UPDATED",
   shipmentDraftId: mongoose.Types.ObjectId,
   userId: mongoose.Types.ObjectId,
   metadata: Record<string, unknown>
@@ -930,13 +926,6 @@ export async function validateShipmentDraft(request: Request, response: Response
   shipmentDraft.validationIssues = issues;
   shipmentDraft.status = issues.length ? "VALIDATION_FAILED" : "READY_FOR_DPD";
   await shipmentDraft.save();
-
-  await writeShipmentDraftAuditLog(
-    "SHIPMENT_VALIDATION_COMPLETED",
-    shipmentDraft._id as mongoose.Types.ObjectId,
-    userId,
-    { issueCount: issues.length }
-  );
 
   return response.status(200).json({
     success: true,

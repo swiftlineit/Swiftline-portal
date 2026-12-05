@@ -16,6 +16,7 @@ import { BiSolidEdit } from "react-icons/bi";
 import { DashboardLoading } from "@/components/DashboardShell";
 import BranchFinanceSection from "@/components/branches/BranchFinanceSection";
 import { BranchFileModal, BranchImage } from "@/components/branches/BranchFileView";
+import BranchPaymentQrSection from "@/components/branches/BranchPaymentQrSection";
 import BranchUsersSection from "@/components/branches/BranchUsersSection";
 import { AssignBranchModal } from "@/components/business-accounts/AssignBranchModal";
 import BusinessAccountSuspensionDialog from "@/components/business-accounts/BusinessAccountSuspensionDialog";
@@ -65,6 +66,7 @@ type BranchTab =
   | "shipments"
   | "finance"
   | "users"
+  | "paymentQr"
   | "tickets";
 
 const branchTabs: Array<{ id: BranchTab; label: string; roles: string[] }> = [
@@ -74,6 +76,7 @@ const branchTabs: Array<{ id: BranchTab; label: string; roles: string[] }> = [
   { id: "users", label: "Users", roles: ["admin", "operations", "hr"] },
   { id: "tickets", label: "Tickets", roles: ["admin", "operations"] },
   { id: "finance", label: "Finance", roles: ["admin", "operations", "finance"] },
+  { id: "paymentQr", label: "Payment QR", roles: ["admin"] },
 ];
 
 // Human labels for the branch lifecycle actions offered per status.
@@ -510,6 +513,9 @@ export default function BranchDetailPage() {
               ) : null}
               {displayedTab === "finance" && branch ? (
                 <BranchFinanceSection branchId={branch._id} />
+              ) : null}
+              {displayedTab === "paymentQr" && branch ? (
+                <BranchPaymentQrSection branchId={branch._id} />
               ) : null}
             </>
           ) : (

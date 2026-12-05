@@ -130,6 +130,10 @@ export function branchKycKey(branchId: string, originalName: string) {
   return joinKey(storageModules.branchKyc, branchId, "kyc", generatedFilename(originalName));
 }
 
+export function branchPaymentQrKey(branchId: string, originalName: string) {
+  return joinKey(storageModules.branchKyc, branchId, "payment-qr", generatedFilename(originalName));
+}
+
 export function shipmentKycKey(shipmentDraftId: string, originalName: string) {
   return joinKey(storageModules.shipment, shipmentDraftId, "kyc", generatedFilename(originalName));
 }

@@ -12,7 +12,12 @@ export type CancellationGatewayRefundPlan = {
   }>;
 };
 
-export const shipmentCancellationStatusValues = ["REQUESTED", "COMPLETED", "REJECTED"] as const;
+export const shipmentCancellationStatusValues = [
+  "REQUESTED",
+  "AWAITING_REFUND_VERIFICATION",
+  "COMPLETED",
+  "REJECTED"
+] as const;
 export type ShipmentCancellationStatus = (typeof shipmentCancellationStatusValues)[number];
 export const cancellationFinancialTreatmentValues = ["STANDARD", "LEGACY_CREDIT_NO_SETTLEMENT"] as const;
 export type CancellationFinancialTreatment = (typeof cancellationFinancialTreatmentValues)[number];
@@ -41,9 +46,17 @@ export interface IShipmentCancellation extends mongoose.Document, TenantOwnedFie
   carrierConfirmed: boolean;
   carrierConfirmationRequired: boolean;
   settlementConfirmed: boolean;
-  paymentRefundStatus: "NOT_REQUIRED" | "CREDITED_TO_WALLET" | "RAZORPAY_REFUNDED" | "CASH_REFUNDED" | "MANUAL_REFUNDED";
+  paymentRefundStatus:
+    | "NOT_REQUIRED"
+    | "PENDING_VERIFICATION"
+    | "REJECTED"
+    | "CREDITED_TO_WALLET"
+    | "RAZORPAY_REFUNDED"
+    | "CASH_REFUNDED"
+    | "MANUAL_REFUNDED";
   paymentRefundAmountMinor: number;
   paymentRefundReference: string;
+  refundPayoutId?: mongoose.Types.ObjectId | null;
   paymentRefundedAt?: Date | null;
   gatewayRefundPlan?: CancellationGatewayRefundPlan | null;
   carrierReference: string;
@@ -96,9 +109,22 @@ const shipmentCancellationSchema = new mongoose.Schema<IShipmentCancellation>({
   carrierConfirmed: { type: Boolean, default: false },
   carrierConfirmationRequired: { type: Boolean, default: true },
   settlementConfirmed: { type: Boolean, default: false },
-  paymentRefundStatus: { type: String, enum: ["NOT_REQUIRED", "CREDITED_TO_WALLET", "RAZORPAY_REFUNDED", "CASH_REFUNDED", "MANUAL_REFUNDED"], default: "NOT_REQUIRED" },
+  paymentRefundStatus: {
+    type: String,
+    enum: [
+      "NOT_REQUIRED",
+      "PENDING_VERIFICATION",
+      "REJECTED",
+      "CREDITED_TO_WALLET",
+      "RAZORPAY_REFUNDED",
+      "CASH_REFUNDED",
+      "MANUAL_REFUNDED"
+    ],
+    default: "NOT_REQUIRED"
+  },
   paymentRefundAmountMinor: { type: Number, default: 0, min: 0, validate: { validator: isMinorUnitInteger } },
   paymentRefundReference: { type: String, trim: true, maxlength: 120, default: "" },
+  refundPayoutId: { type: mongoose.Schema.Types.ObjectId, ref: "ShipmentRefundPayout", default: null, index: true },
   paymentRefundedAt: { type: Date, default: null },
   gatewayRefundPlan: { type: mongoose.Schema.Types.Mixed, default: null },
   carrierReference: { type: String, trim: true, maxlength: 120, default: "" },
@@ -115,7 +141,7 @@ const shipmentCancellationSchema = new mongoose.Schema<IShipmentCancellation>({
 shipmentCancellationSchema.index({ businessAccountId: 1, requestedAt: -1 });
 shipmentCancellationSchema.index(
   { shipmentDraftId: 1, status: 1 },
-  { unique: true, partialFilterExpression: { status: "REQUESTED" } }
+  { unique: true, partialFilterExpression: { status: { $in: ["REQUESTED", "AWAITING_REFUND_VERIFICATION"] } } }
 );
 
 addTenantOwnership(shipmentCancellationSchema);

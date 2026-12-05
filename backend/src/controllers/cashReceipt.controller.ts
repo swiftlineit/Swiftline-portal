@@ -44,6 +44,8 @@ export function serializeCashReceipt(receipt: InstanceType<typeof CashReceipt>) 
     businessAccountId: receipt.businessAccountId ? String(receipt.businessAccountId) : null,
     branchId: String(receipt.branchId),
     shipmentDraftId: receipt.shipmentDraftId ? String(receipt.shipmentDraftId) : null,
+    receiptPurpose: receipt.receiptPurpose ?? "SHIPMENT_BOOKING",
+    amendmentId: receipt.amendmentId ? String(receipt.amendmentId) : null,
     pricingHash: receipt.pricingHash,
     totalReceivedMinor: receipt.totalReceivedMinor,
     currency: receipt.currency,
@@ -121,7 +123,7 @@ export async function getStaffCashReceipt(request: Request, response: Response):
   const draft = await loadAuthorizedDraft(request);
   if (!draft) return response.status(404).json({ success: false, message: "Shipment draft not found" });
   const [receipt, account, staff] = await Promise.all([
-    CashReceipt.findOne({ shipmentDraftId: draft._id, status: { $in: ["DRAFT", "FINALIZED"] } }).sort({ issuedAt: -1, updatedAt: -1 }).exec(),
+    CashReceipt.findOne({ shipmentDraftId: draft._id, receiptPurpose: "SHIPMENT_BOOKING", status: { $in: ["DRAFT", "FINALIZED"] } }).sort({ issuedAt: -1, updatedAt: -1 }).exec(),
     BusinessAccount.findById(draft.businessAccountId).select("accountId company.companyName contact.firstName contact.lastName").lean().exec(),
     User.findById(authenticatedUserId(request)).select("name firstName lastName email").lean().exec()
   ]);
@@ -171,7 +173,7 @@ async function sendReceiptPdf(response: Response, receipt: InstanceType<typeof C
 export async function downloadStaffCashReceiptPdf(request: Request, response: Response): Promise<Response> {
   const draft = await loadAuthorizedDraft(request);
   if (!draft) return response.status(404).json({ success: false, message: "Shipment draft not found" });
-  const receipt = await CashReceipt.findOne({ shipmentDraftId: draft._id, status: { $in: ["DRAFT", "FINALIZED"] } }).exec();
+  const receipt = await CashReceipt.findOne({ shipmentDraftId: draft._id, receiptPurpose: "SHIPMENT_BOOKING", status: { $in: ["DRAFT", "FINALIZED"] } }).exec();
   if (!receipt) return response.status(404).json({ success: false, message: "Cash receipt not found" });
   return sendReceiptPdf(response, receipt);
 }

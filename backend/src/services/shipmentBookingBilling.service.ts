@@ -26,7 +26,7 @@ import {
 const RESERVATION_TTL_MS = 15 * 60 * 1000;
 // BUSINESS_WALLET is retained only so in-flight legacy rows can still complete
 // their existing lifecycle transitions. No new booking can create one.
-const PREPAID_PAYMENT_SOURCES = ["BUSINESS_WALLET", "DIRECT_RAZORPAY", "CASH_RECEIPT", "PUBLIC_RAZORPAY"];
+const PREPAID_PAYMENT_SOURCES = ["BUSINESS_WALLET", "DIRECT_RAZORPAY", "CASH_RECEIPT", "STATIC_QR", "PUBLIC_RAZORPAY"];
 type ShipmentDraftDocument = InstanceType<typeof ShipmentDraft>;
 
 function bookingReservationKey(shipmentDraftId: mongoose.Types.ObjectId, bookingAttemptId: string) {
@@ -84,7 +84,7 @@ export async function securePaidShipmentBookingCharge(input: {
   bookingAttemptId: string;
   pricing: ShipmentPricingEstimate;
   pricingHash: string;
-  source: Extract<ShipmentFundingSource, "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "PUBLIC_RAZORPAY">;
+  source: Extract<ShipmentFundingSource, "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR" | "PUBLIC_RAZORPAY">;
   sourceReferenceId: mongoose.Types.ObjectId;
 }) {
   return securePaidShipmentFunding(input);

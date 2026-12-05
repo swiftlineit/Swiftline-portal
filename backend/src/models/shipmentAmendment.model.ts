@@ -13,6 +13,7 @@ export type ShipmentAmendmentStatus = (typeof shipmentAmendmentStatusValues)[num
 export const shipmentAmendmentPaymentStatusValues = [
   "NOT_REQUIRED",
   "AWAITING_PAYMENT",
+  "PENDING_VERIFICATION",
   "SECURED",
   "COMPLETED",
   "RELEASED"
@@ -30,9 +31,10 @@ export interface IShipmentAmendment extends mongoose.Document, TenantOwnedFields
   actorRole: "admin" | "client";
   status: ShipmentAmendmentStatus;
   paymentStatus: ShipmentAmendmentPaymentStatus;
-  paymentSource: "" | "BUSINESS_WALLET" | "CASH_RECEIPT" | "DIRECT_RAZORPAY";
+  paymentSource: "" | "BUSINESS_WALLET" | "CASH_RECEIPT" | "DIRECT_RAZORPAY" | "STATIC_QR";
   paymentAmountMinor: number;
   paymentReferenceId?: mongoose.Types.ObjectId | null;
+  refundPayoutId?: mongoose.Types.ObjectId | null;
   paymentSecuredAt?: Date | null;
   paymentCompletedAt?: Date | null;
   paymentMetadata?: Record<string, unknown> | null;
@@ -40,7 +42,14 @@ export interface IShipmentAmendment extends mongoose.Document, TenantOwnedFields
   refundRequestedAt?: Date | null;
   refundCompletedAt?: Date | null;
   refundMetadata?: Record<string, unknown> | null;
-  refundStatus: "NOT_REQUIRED" | "REFUND_PENDING" | "REFUNDED" | "CREDITED_TO_WALLET" | "CASH_REFUND_RECORDED";
+  refundStatus:
+    | "NOT_REQUIRED"
+    | "REFUND_PENDING"
+    | "PENDING_VERIFICATION"
+    | "REFUNDED"
+    | "REFUND_VERIFIED"
+    | "CREDITED_TO_WALLET"
+    | "CASH_REFUND_RECORDED";
   reason: string;
   reviewNote?: string;
   requestedChanges: Record<string, unknown>;
@@ -118,13 +127,26 @@ const shipmentAmendmentSchema = new mongoose.Schema<IShipmentAmendment>(
     actorRole: { type: String, enum: ["admin", "client"], required: true, index: true },
     status: { type: String, enum: shipmentAmendmentStatusValues, default: "REQUESTED", index: true },
     paymentStatus: { type: String, enum: shipmentAmendmentPaymentStatusValues, default: "NOT_REQUIRED", index: true },
-    paymentSource: { type: String, enum: ["", "BUSINESS_WALLET", "CASH_RECEIPT", "DIRECT_RAZORPAY"], default: "" },
+    paymentSource: { type: String, enum: ["", "BUSINESS_WALLET", "CASH_RECEIPT", "DIRECT_RAZORPAY", "STATIC_QR"], default: "" },
     paymentAmountMinor: { type: Number, min: 0, default: 0 },
     paymentReferenceId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+    refundPayoutId: { type: mongoose.Schema.Types.ObjectId, ref: "ShipmentRefundPayout", default: null, index: true },
     paymentSecuredAt: { type: Date, default: null },
     paymentCompletedAt: { type: Date, default: null },
     paymentMetadata: { type: mongoose.Schema.Types.Mixed, default: null },
-    refundStatus: { type: String, enum: ["NOT_REQUIRED", "REFUND_PENDING", "REFUNDED", "CREDITED_TO_WALLET", "CASH_REFUND_RECORDED"], default: "NOT_REQUIRED" },
+    refundStatus: {
+      type: String,
+      enum: [
+        "NOT_REQUIRED",
+        "REFUND_PENDING",
+        "PENDING_VERIFICATION",
+        "REFUNDED",
+        "REFUND_VERIFIED",
+        "CREDITED_TO_WALLET",
+        "CASH_REFUND_RECORDED"
+      ],
+      default: "NOT_REQUIRED"
+    },
     refundReferenceId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
     refundRequestedAt: { type: Date, default: null },
     refundCompletedAt: { type: Date, default: null },

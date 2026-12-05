@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import { ShipmentDirectPayment } from "../../models/shipmentDirectPayment.model.js";
 import { ShipmentAmendment } from "../../models/shipmentAmendment.model.js";
+import { ShipmentQrPayment } from "../../models/shipmentQrPayment.model.js";
+import { CashReceipt } from "../../models/cashReceipt.model.js";
 import type { AmendmentBillingAdjustment } from "../amendmentBilling.service.js";
 import { refundCapturedShipmentDirectPayment } from "./shipmentDirectPayments.service.js";
 import { fetchRazorpayRefund } from "../razorpay/client.js";
@@ -311,46 +313,89 @@ export async function applyAmendmentPaymentMovement(input: {
 
   if (delta > 0) {
     if (
-      amendment.paymentSource !== "DIRECT_RAZORPAY"
-      || amendment.status !== "PAYMENT_SECURED"
+      amendment.status !== "PAYMENT_SECURED"
       || amendment.paymentStatus !== "SECURED"
       || amendment.paymentAmountMinor !== delta
       || !amendment.paymentReferenceId
-    ) throw new AmendmentPaymentError(402, "Complete the online amendment payment before approval.");
+    ) throw new AmendmentPaymentError(402, "A verified amendment payment is required before approval.");
 
-    const payment = await ShipmentDirectPayment.findOne({
-      _id: amendment.paymentReferenceId,
-      amendmentId: amendment._id,
-      paymentPurpose: "SHIPMENT_AMENDMENT",
-      status: "ALLOCATED",
-      amountMinor: delta
-    }).session(input.session).exec();
-    if (!payment) throw new AmendmentPaymentError(402, "The secured online payment could not be found.");
-    const settledPayment = await ShipmentDirectPayment.findOneAndUpdate(
-      {
-        _id: payment._id,
+    if (amendment.paymentSource === "DIRECT_RAZORPAY") {
+      const payment = await ShipmentDirectPayment.findOne({
+        _id: amendment.paymentReferenceId,
+        shipmentDraftId: amendment.shipmentDraftId,
+        businessAccountId: amendment.businessAccountId,
+        branchId: amendment.branchId,
         amendmentId: amendment._id,
         paymentPurpose: "SHIPMENT_AMENDMENT",
         status: "ALLOCATED",
-        amountMinor: delta
-      },
-      { $set: { status: "SETTLED" } },
-      { returnDocument: "after", runValidators: true, session: input.session }
-    ).exec();
-    if (!settledPayment) throw new AmendmentPaymentError(409, "The amendment payment changed while approval was being applied.");
-    await ShipmentAmendment.updateOne(
-      { _id: amendment._id, paymentStatus: "SECURED", paymentSource: "DIRECT_RAZORPAY" },
-      { $set: { paymentStatus: "COMPLETED", paymentCompletedAt: new Date() } },
-      { runValidators: true, session: input.session }
-    ).exec();
+        amountMinor: delta,
+        currency: "INR"
+      }).session(input.session).exec();
+      if (!payment || String(payment._id) !== String(amendment.paymentReferenceId)) {
+        throw new AmendmentPaymentError(402, "The secured amendment payment could not be verified.");
+      }
+      const settledPayment = await ShipmentDirectPayment.findOneAndUpdate(
+        {
+          _id: payment._id,
+          amendmentId: amendment._id,
+          paymentPurpose: "SHIPMENT_AMENDMENT",
+          status: "ALLOCATED",
+          amountMinor: delta
+        },
+        { $set: { status: "SETTLED" } },
+        { returnDocument: "after", runValidators: true, session: input.session }
+      ).exec();
+      if (!settledPayment) throw new AmendmentPaymentError(409, "The amendment payment changed while approval was being applied.");
+      await ShipmentAmendment.updateOne(
+        { _id: amendment._id, paymentStatus: "SECURED", paymentSource: "DIRECT_RAZORPAY" },
+        { $set: { paymentStatus: "COMPLETED", paymentCompletedAt: new Date() } },
+        { runValidators: true, session: input.session }
+      ).exec();
+    } else if (amendment.paymentSource === "STATIC_QR") {
+      const payment = await ShipmentQrPayment.findOne({
+        _id: amendment.paymentReferenceId,
+        shipmentDraftId: amendment.shipmentDraftId,
+        businessAccountId: amendment.businessAccountId,
+        branchId: amendment.branchId,
+        amendmentId: amendment._id,
+        paymentPurpose: "SHIPMENT_AMENDMENT",
+        status: "APPROVED",
+        amountMinor: delta,
+        amountPaidMinor: delta,
+        currency: "INR"
+      }).session(input.session).exec();
+      if (!payment) throw new AmendmentPaymentError(402, "The verified QR amendment payment could not be found.");
+    } else if (amendment.paymentSource === "CASH_RECEIPT") {
+      const receipt = await CashReceipt.findOne({
+        _id: amendment.paymentReferenceId,
+        shipmentDraftId: amendment.shipmentDraftId,
+        businessAccountId: amendment.businessAccountId,
+        branchId: amendment.branchId,
+        amendmentId: amendment._id,
+        receiptPurpose: "SHIPMENT_AMENDMENT",
+        status: "FINALIZED",
+        totalReceivedMinor: delta,
+        currency: "INR"
+      }).session(input.session).exec();
+      const allocation = receipt?.allocations.length === 1 ? receipt.allocations[0] : null;
+      if (
+        !allocation
+        || allocation.allocationType !== "AMENDMENT"
+        || String(allocation.targetId) !== String(amendment._id)
+        || allocation.amountMinor !== delta
+      ) throw new AmendmentPaymentError(402, "The finalized amendment cash receipt could not be verified.");
+    } else {
+      throw new AmendmentPaymentError(402, "A verified amendment payment is required before approval.");
+    }
+
     return { paymentStatus: "COMPLETED" as const, refundStatus: amendment.refundStatus };
   }
 
   if (delta < 0) {
-    if (amendment.refundStatus === "REFUND_PENDING") {
+    if (amendment.refundStatus === "REFUND_PENDING" || amendment.refundStatus === "PENDING_VERIFICATION") {
       throw new AmendmentPaymentError(409, "The amendment refund is still processing. Approval will reopen after it completes.");
     }
-    if (!["REFUNDED", "CASH_REFUND_RECORDED"].includes(amendment.refundStatus)) {
+    if (!["REFUNDED", "REFUND_VERIFIED", "CASH_REFUND_RECORDED"].includes(amendment.refundStatus)) {
       throw new AmendmentPaymentError(402, "Record the amendment refund before approval.");
     }
   }

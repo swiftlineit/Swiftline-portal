@@ -641,7 +641,7 @@ export async function listBookedShipments(filter: ShipmentListingFilter) {
       .lean()
       .exec(),
     ShipmentInvoice.find({ shipmentDraftId: { $in: draftIds } })
-      .select("shipmentDraftId invoiceNumber currency totalAmountMinor status revision")
+      .select("shipmentDraftId invoiceNumber currency totalAmountMinor status revision paymentStatus")
       .lean()
       .exec()
   ]);
@@ -836,7 +836,8 @@ export async function listBookedShipments(filter: ShipmentListingFilter) {
           currency: invoice.currency,
           chargeableAmountMinor: invoice.totalAmountMinor,
           status: invoice.status,
-          revision: invoice.revision
+          revision: invoice.revision,
+          paymentStatus: invoice.paymentStatus
         } : null;
       })(),
       pieces: parcels.length || draft.parcelList.length,

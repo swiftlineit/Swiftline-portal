@@ -49,6 +49,10 @@ export type PublicBooking = {
   reference: string;
   state: PublicBookingState;
   revision: number;
+  paymentSource?: "PUBLIC_RAZORPAY" | "STATIC_QR" | null;
+  paymentPendingVerification?: boolean;
+  paymentVerificationStatus?: "PENDING" | "APPROVED" | "REJECTED" | null;
+  paymentRejectionReason?: string;
   quote: { amountMinor: number; currency: "INR"; pricingHash: string; expiresAt: string } | null;
   shipment: { trackingNumber: string; invoiceUrl: string; labelsUrl: string } | null;
 };
@@ -86,8 +90,31 @@ export const startPublicBooking = () => publicRequest<{ success: true; booking: 
 export const loadPublicBooking = (token = "") => publicRequest<{ success: true; booking: PublicBooking }>(`/api/v1/public/shipment-bookings/status${token ? `?token=${encodeURIComponent(token)}` : ""}`);
 export const savePublicBookingDraft = (data: PublicShipmentFormData) => publicRequest<{ success: true; booking: PublicBooking; validationIssues: string[] }>("/api/v1/public/shipment-bookings/draft", { method: "PUT", body: JSON.stringify(data) });
 export const requestPublicQuote = (recaptchaToken?: string) => publicRequest<{ success: true; booking: PublicBooking; quote: PublicQuote }>("/api/v1/public/shipment-bookings/quote", { method: "POST", body: JSON.stringify({ acceptedTerms: true, acceptedCancellationPolicy: true, acceptedProhibitedGoods: true, recaptchaToken }) });
-export const createPublicPaymentOrder = () => publicRequest<{ success: true; order: { id: string; amountMinor: number; currency: "INR"; keyId: string; bookingReference: string } }>("/api/v1/public/shipment-bookings/payments/order", { method: "POST", body: JSON.stringify({}) });
-export const confirmPublicPayment = (data: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string }) => publicRequest<{ success: true; booking: PublicBooking }>("/api/v1/public/shipment-bookings/payments/confirm", { method: "POST", body: JSON.stringify(data) });
+export type PublicPaymentQrAccount = {
+  id: string;
+  slot: "PRIMARY" | "BACKUP";
+  payeeName: string;
+  upiId: string;
+  instructions: string;
+  image: { fileName: string; mimeType: string; uploadedAt: string; dataUrl: string } | null;
+};
+export const loadPublicPaymentQr = () => publicRequest<{
+  success: true;
+  qrAccounts: PublicPaymentQrAccount[];
+  amountMinor: number;
+  currency: string;
+  bookingReference: string;
+}>("/api/v1/public/shipment-bookings/payments/qr");
+export const submitPublicPaymentQr = (data: { utr: string; amountPaidMinor: number }) => {
+  const idempotencyKey = window.sessionStorage.getItem("swiftline-public-qr-key")
+    ?? crypto.randomUUID();
+  window.sessionStorage.setItem("swiftline-public-qr-key", idempotencyKey);
+  return publicRequest<{ success: true; booking: PublicBooking }>("/api/v1/public/shipment-bookings/payments/qr", {
+    method: "POST",
+    headers: { "Idempotency-Key": `public-${idempotencyKey}` },
+    body: JSON.stringify(data)
+  });
+};
 export const loadPublicBookingPolicies = () => publicRequest<{ success: true; prohibitedGoods: string[] }>("/api/v1/public/shipment-bookings/policies");
 export const uploadPublicKycDocument = (type: string, file: File, sequence?: number, documentLabel?: string) => {
   const body = new FormData();

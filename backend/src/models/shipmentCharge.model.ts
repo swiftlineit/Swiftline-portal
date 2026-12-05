@@ -8,7 +8,7 @@ import {
   type PrepaidCurrency
 } from "./financialTypes.js";
 
-export const customerChargeStatusValues = ["RESERVED", "COMPLETED", "REVERSED", "REVIEW_REQUIRED", "TEST"] as const;
+export const customerChargeStatusValues = ["RESERVED", "PENDING_VERIFICATION", "COMPLETED", "REVERSED", "REVIEW_REQUIRED", "TEST"] as const;
 export type CustomerChargeStatus = (typeof customerChargeStatusValues)[number];
 
 export interface IShipmentCharge extends mongoose.Document, TenantOwnedFields {

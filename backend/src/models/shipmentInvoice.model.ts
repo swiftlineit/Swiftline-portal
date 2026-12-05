@@ -29,7 +29,7 @@ export interface IShipmentInvoiceRevision {
   reverseCharge?: boolean;
   status?: "DRAFT" | "ISSUED";
   validationWarnings?: string[];
-  paymentStatus?: "UNPAID" | "PARTIALLY_PAID" | "PAID" | "VOID";
+  paymentStatus?: "UNPAID" | "PARTIALLY_PAID" | "PENDING_VERIFICATION" | "PAID" | "VOID";
 }
 
 export interface IShipmentInvoice extends mongoose.Document, TenantOwnedFields {
@@ -57,7 +57,7 @@ export interface IShipmentInvoice extends mongoose.Document, TenantOwnedFields {
   reverseCharge: boolean;
   status: "DRAFT" | "ISSUED";
   validationWarnings: string[];
-  paymentStatus: "UNPAID" | "PARTIALLY_PAID" | "PAID" | "VOID";
+  paymentStatus: "UNPAID" | "PARTIALLY_PAID" | "PENDING_VERIFICATION" | "PAID" | "VOID";
   advanceAppliedMinor: number;
   creditOutstandingMinor: number;
   pricingSnapshot: Record<string, unknown>;
@@ -107,7 +107,7 @@ const shipmentInvoiceRevisionSchema = new mongoose.Schema<IShipmentInvoiceRevisi
     reverseCharge: { type: Boolean },
     status: { type: String, enum: ["DRAFT", "ISSUED"] },
     validationWarnings: [{ type: String, trim: true, maxlength: 240 }],
-    paymentStatus: { type: String, enum: ["UNPAID", "PARTIALLY_PAID", "PAID", "VOID"] }
+    paymentStatus: { type: String, enum: ["UNPAID", "PARTIALLY_PAID", "PENDING_VERIFICATION", "PAID", "VOID"] }
   },
   { _id: false }
 );
@@ -138,7 +138,7 @@ const shipmentInvoiceSchema = new mongoose.Schema<IShipmentInvoice>(
     reverseCharge: { type: Boolean, default: false },
     status: { type: String, enum: ["DRAFT", "ISSUED"], default: "DRAFT", index: true },
     validationWarnings: [{ type: String, trim: true, maxlength: 240 }],
-    paymentStatus: { type: String, enum: ["UNPAID", "PARTIALLY_PAID", "PAID", "VOID"], default: "UNPAID", index: true },
+    paymentStatus: { type: String, enum: ["UNPAID", "PARTIALLY_PAID", "PENDING_VERIFICATION", "PAID", "VOID"], default: "UNPAID", index: true },
     advanceAppliedMinor: { type: Number, required: true, min: 0, default: 0 },
     creditOutstandingMinor: { type: Number, required: true, min: 0, default: 0 },
     pricingSnapshot: { type: mongoose.Schema.Types.Mixed, required: true },

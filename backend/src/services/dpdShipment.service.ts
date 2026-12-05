@@ -208,11 +208,11 @@ type LabelPaymentContext =
       // Staff booking requires a captured gateway payment or receipted cash.
       // TEST is an internal fixture source and cannot run in production.
       actor: "admin";
-      paymentSource?: Extract<PaymentSource, "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "TEST">;
+      paymentSource?: Extract<PaymentSource, "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR" | "TEST">;
     } & AcceptedPricing & DpdLabelChoice & FundingReference)
   | ({
       actor: "client";
-      paymentSource: Extract<PaymentSource, "DIRECT_RAZORPAY">;
+      paymentSource: Extract<PaymentSource, "DIRECT_RAZORPAY" | "STATIC_QR">;
     } & AcceptedPricing & DpdLabelChoice & FundingReference)
   | ({
       actor: "operator";
@@ -222,7 +222,7 @@ type LabelPaymentContext =
     } & AcceptedPricing & DpdLabelChoice & FundingReference)
   | ({
       actor: "public";
-      paymentSource: Extract<PaymentSource, "PUBLIC_RAZORPAY">;
+      paymentSource: Extract<PaymentSource, "PUBLIC_RAZORPAY" | "STATIC_QR">;
       acceptedPricingHash: string;
       skipDpdLabel: true;
     } & AcceptedPricing & DpdLabelChoice & FundingReference);
@@ -835,7 +835,7 @@ async function createLabelForShipmentDraftInternal(
     timings,
     "preparationMs",
     () => calculateShipmentPricingEstimate(
-      paymentContext.paymentSource === "PUBLIC_RAZORPAY"
+      paymentContext.actor === "public"
         ? {
             ...buildPricingInputFromDraft(lockedDraft),
             businessAccountId: undefined,
@@ -946,11 +946,11 @@ async function createLabelForShipmentDraftInternal(
         advanceAmountMinor = reservationResult.reservation?.advanceAmountMinor ?? 0;
         creditAmountMinor = reservationResult.reservation?.creditAmountMinor ?? creditAmountMinor;
       }
-    } else if (["DIRECT_RAZORPAY", "CASH_RECEIPT", "PUBLIC_RAZORPAY"].includes(paymentContext.paymentSource ?? "")) {
+    } else if (["DIRECT_RAZORPAY", "CASH_RECEIPT", "STATIC_QR", "PUBLIC_RAZORPAY"].includes(paymentContext.paymentSource ?? "")) {
       if (!paymentContext.fundingReferenceId || !mongoose.Types.ObjectId.isValid(paymentContext.fundingReferenceId)) {
-        throw new DpdShipmentServiceError("A verified payment reference is required before booking this shipment.", 402);
+        throw new DpdShipmentServiceError("A payment reference is required before booking this shipment.", 402);
       }
-      const source = paymentContext.paymentSource as "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "PUBLIC_RAZORPAY";
+      const source = paymentContext.paymentSource as "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR" | "PUBLIC_RAZORPAY";
       if (source === "CASH_RECEIPT") {
         await finalizeCashReceiptForBooking({
           cashReceiptId: new mongoose.Types.ObjectId(paymentContext.fundingReferenceId),
@@ -1081,7 +1081,12 @@ async function createLabelForShipmentDraftInternal(
         lockedDraft._id as mongoose.Types.ObjectId,
         "SHIPMENT_DRAFT",
         userId,
-        { idempotencyKey, shipmentDraftId: lockedDraft._id, swiftlineTrackingNumber: trackingNumber }
+        {
+          idempotencyKey,
+          shipmentDraftId: lockedDraft._id,
+          swiftlineTrackingNumber: trackingNumber,
+          bookingType: wantsDpdLabel ? "DPD" : "SWIFTLINE"
+        }
       );
     }
 
@@ -1127,7 +1132,8 @@ async function createLabelForShipmentDraftInternal(
               stage: "DPD_LABEL",
               message: error.message,
               carrierErrors: error.carrierErrors,
-              swiftlineTrackingNumber: trackingNumber
+              swiftlineTrackingNumber: trackingNumber,
+              bookingType: "DPD"
             }
           );
 
@@ -1261,6 +1267,7 @@ async function createLabelForShipmentDraftInternal(
     await measureShipmentBookingStage(timings, "bookingWriteMs", () => booking.save());
 
     const bookingAuditMetadata = {
+      bookingType: wantsDpdLabel ? "DPD" : "SWIFTLINE",
       swiftlineTrackingNumber: trackingNumber,
       parcelNumbers: bookingSnapshot.parcels.map((parcel) => parcel.swiftlineParcelNumber),
       labelCount: labels.length,
@@ -1368,7 +1375,12 @@ async function createLabelForShipmentDraftInternal(
         booking._id as mongoose.Types.ObjectId,
         "DPD_SHIPMENT",
         userId,
-        { status: "DPD_STATUS_UNKNOWN", stage: "DPD_LABEL", message: error.message }
+        {
+          status: "DPD_STATUS_UNKNOWN",
+          stage: "DPD_LABEL",
+          message: error.message,
+          bookingType: wantsDpdLabel ? "DPD" : "SWIFTLINE"
+        }
       );
 
       if (usesLegacyBusinessBilling || usesManagedFunding) {
@@ -1416,7 +1428,11 @@ async function createLabelForShipmentDraftInternal(
           booking._id as mongoose.Types.ObjectId,
           "DPD_SHIPMENT",
           userId,
-          { status: booking.status, message }
+          {
+            status: booking.status,
+            message,
+            bookingType: wantsDpdLabel ? "DPD" : "SWIFTLINE"
+          }
         );
       }
 
@@ -1446,7 +1462,8 @@ async function createLabelForShipmentDraftInternal(
       status: "DPD_REJECTED",
       message,
       reason: error instanceof Error ? error.message : String(error),
-      swiftlineTrackingNumber: trackingNumber
+      swiftlineTrackingNumber: trackingNumber,
+      bookingType: wantsDpdLabel ? "DPD" : "SWIFTLINE"
     };
     if (operatorBooking) {
       await writeOperatorShipmentAuditLog(
@@ -1622,7 +1639,7 @@ export async function reconcileShipmentDocuments(
     dpdShipment._id as mongoose.Types.ObjectId,
     "DPD_SHIPMENT",
     userId,
-    { reconciled: true, labelCount: labels.length }
+    { bookingType: "DPD", reconciled: true, labelCount: labels.length }
   );
 
   return { dpdShipment, labels, shipmentInvoice, reused: false };
@@ -1947,6 +1964,7 @@ export async function reconcileAlsCarrierBooking(input: {
       "DPD_SHIPMENT",
       input.userId,
       {
+        bookingType: "DPD",
         stage: "MANUAL_RECONCILIATION",
         carrierAwbNumber,
         carrierForwardingNumber,
@@ -2106,7 +2124,7 @@ export async function generateDpdLabelForExistingShipment(
       shipmentId,
       "DPD_SHIPMENT",
       userId,
-      { stage: "DPD_LABEL_ONLY", shipmentDraftId: draft._id, swiftlineTrackingNumber: trackingNumber }
+      { bookingType: "DPD", stage: "DPD_LABEL_ONLY", shipmentDraftId: draft._id, swiftlineTrackingNumber: trackingNumber }
     );
 
     const docket = await createAlsDocket({ draft, trackingNumber, bookedAt: new Date() });
@@ -2147,6 +2165,7 @@ export async function generateDpdLabelForExistingShipment(
         "DPD_SHIPMENT",
         userId,
         {
+          bookingType: "DPD",
           stage: "DPD_LABEL_ONLY",
           status: "DPD_CREATED",
           dpdAwbNumber: docket.awbNumber,
@@ -2168,6 +2187,7 @@ export async function generateDpdLabelForExistingShipment(
       "DPD_SHIPMENT",
       userId,
       {
+        bookingType: "DPD",
         stage: "DPD_LABEL_ONLY",
         shipmentDraftId: draft._id,
         swiftlineTrackingNumber: trackingNumber,
@@ -2190,7 +2210,7 @@ export async function generateDpdLabelForExistingShipment(
         shipmentId,
         "DPD_SHIPMENT",
         userId,
-        { stage: "DPD_LABEL_ONLY", status: "DPD_STATUS_UNKNOWN", message: error.message }
+        { bookingType: "DPD", stage: "DPD_LABEL_ONLY", status: "DPD_STATUS_UNKNOWN", message: error.message }
       );
       throw new DpdShipmentServiceError(error.message, 409);
     }
@@ -2213,6 +2233,7 @@ export async function generateDpdLabelForExistingShipment(
         "DPD_SHIPMENT",
         userId,
         {
+          bookingType: "DPD",
           stage: "DPD_LABEL_ONLY",
           status: "DPD_CREATED",
           message: "DPD accepted the booking, but the carrier label could not be stored locally."
@@ -2234,7 +2255,7 @@ export async function generateDpdLabelForExistingShipment(
       shipmentId,
       "DPD_SHIPMENT",
       userId,
-      { stage: "DPD_LABEL_ONLY", status: previousStatus, reason: error instanceof Error ? error.message : String(error) }
+      { bookingType: "DPD", stage: "DPD_LABEL_ONLY", status: previousStatus, reason: error instanceof Error ? error.message : String(error) }
     );
     if (error instanceof AlsRequestError) {
       throw new DpdLabelUnavailableError(error.message, error.statusCode, error.carrierErrors);
@@ -2308,6 +2329,7 @@ export async function regenerateShipmentLabels(
     );
   } else {
     await writeDpdAuditLog("DPD_REQUEST_SUCCEEDED", dpdShipmentId, "DPD_SHIPMENT", userId, {
+      bookingType: "DPD",
       labelsRegenerated: true,
       snapshotRevision: dpdShipment.snapshotRevision,
       parcelCount: snapshot.parcels.length
@@ -2371,7 +2393,7 @@ export async function resetBookingForDevelopment(
     dpdShipment._id as mongoose.Types.ObjectId,
     "DPD_SHIPMENT",
     userId,
-    { developmentReset: true, shipmentDraftId: dpdShipment.shipmentDraftId }
+    { bookingType: "DPD", developmentReset: true, shipmentDraftId: dpdShipment.shipmentDraftId }
   );
 
   return dpdShipment;

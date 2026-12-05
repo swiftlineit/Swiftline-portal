@@ -6,6 +6,7 @@ export const shipmentFundingSourceValues = [
   "BUSINESS_WALLET",
   "DIRECT_RAZORPAY",
   "CASH_RECEIPT",
+  "STATIC_QR",
   "PUBLIC_RAZORPAY",
   "OPERATOR_LEGACY",
   "TEST"
@@ -14,6 +15,7 @@ export type ShipmentFundingSource = (typeof shipmentFundingSourceValues)[number]
 
 export const shipmentFundingStatusValues = [
   "SECURED",
+  "PENDING_VERIFICATION",
   "CONSUMING",
   "COMPLETED",
   "REVIEW_REQUIRED",

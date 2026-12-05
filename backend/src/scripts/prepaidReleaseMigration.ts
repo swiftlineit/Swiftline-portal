@@ -71,6 +71,14 @@ export async function inspectPrepaidRelease(db: Db, options: ReleaseOptions = {}
     const target = db.collection(collection);
     report.records[collection] = await target.countDocuments({}, queryOptions);
     const indexes = collections.has(collection) ? await target.listIndexes().toArray() as ExistingIndexShape[] : [];
+    if (collection === "cashreceipts") {
+      for (const index of indexes) {
+        if (index.name && replaceableCashIndexes.has(index.name)
+          && !report.replaceIndexes.some((item) => item.collection === collection && item.name === index.name)) {
+          report.replaceIndexes.push({ collection, name: index.name });
+        }
+      }
+    }
     const unowned = await target.countDocuments({ tenantId: null }, queryOptions);
     const tenantOwned = models.find((model) => model.collection.collectionName === collection)?.schema.paths.tenantId;
     if (tenantOwned && unowned) {
@@ -99,10 +107,19 @@ export async function inspectPrepaidRelease(db: Db, options: ReleaseOptions = {}
       for (const conflict of conflicts) {
         const oldTopupOrder = collection === "paymenttopups" && conflict.name === "razorpayOrderId_1"
           && conflict.unique === true && !conflict.partialFilterExpression;
-        const oldCashIndex = collection === "cashreceipts" && conflict.name && replaceableCashIndexes.has(conflict.name);
-        if ((oldTopupOrder || oldCashIndex) && conflict.name
-          && conflict.key && indexKeyEquals(conflict.key, plan.key)) {
-          report.replaceIndexes.push({ collection, name: conflict.name });
+        const oldCashIndex = collection === "cashreceipts"
+          && conflict.name === "tenant_active_cash_receipt"
+          && conflict.key
+          && indexKeyEquals(conflict.key, { tenantId: 1, shipmentDraftId: 1, status: 1 })
+          || collection === "cashreceipts"
+            && conflict.name === "tenant_one_active_shipment_cash_receipt"
+            && conflict.key
+            && indexKeyEquals(conflict.key, { tenantId: 1, activeShipmentKey: 1 });
+        if (conflict.name && ((oldTopupOrder && conflict.key && indexKeyEquals(conflict.key, plan.key)) || oldCashIndex)) {
+          const indexName = conflict.name;
+          if (!report.replaceIndexes.some((item) => item.collection === collection && item.name === indexName)) {
+            report.replaceIndexes.push({ collection, name: indexName });
+          }
         } else report.blockers.push(`${collection}.${conflict.name}: incompatible existing index requires review.`);
       }
       if (plan.options.unique && (await target.aggregate(duplicatePipeline(plan, rootTenantId), queryOptions).toArray()).length) {

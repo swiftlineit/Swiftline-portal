@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { ShipmentDirectPayment } from "../../models/shipmentDirectPayment.model.js";
+import { ShipmentQrPayment } from "../../models/shipmentQrPayment.model.js";
 import { CashReceipt } from "../../models/cashReceipt.model.js";
 import { CashAllocationEvent } from "../../models/cashAllocationEvent.model.js";
 import { attachLedgerShipments, type LedgerDocument } from "./ledgerReferences.service.js";
@@ -35,6 +36,10 @@ export async function listAccountLedger(input: {
     { $unionWith: { coll: ShipmentDirectPayment.collection.name, pipeline: [
       { $match: { ...scope, status: "REFUNDED", razorpayRefundedAt: { $type: "date" }, razorpayRefundAmountMinor: { $gt: 0 } } },
       { $project: { _id: { $concat: ["refund:", { $toString: "$_id" }] }, createdAt: "$razorpayRefundedAt", transactionType: { $literal: "RAZORPAY_REFUND" }, direction: { $literal: "DEBIT" }, amountMinor: "$razorpayRefundAmountMinor", currency: 1, shipmentDraftId: 1, reference: "$razorpayRefundId", paymentSource: { $literal: "RAZORPAY" }, status: 1, description: { $literal: "Refund returned to the original payment method." } } }
+    ] } },
+    { $unionWith: { coll: ShipmentQrPayment.collection.name, pipeline: [
+      { $match: { ...scope, status: { $in: ["SUBMITTED", "APPROVED"] } } },
+      { $project: { _id: { $concat: ["qr:", { $toString: "$_id" }] }, createdAt: "$submittedAt", transactionType: { $literal: "STATIC_QR_PAYMENT" }, direction: { $literal: "CREDIT" }, amountMinor: "$amountMinor", currency: 1, shipmentDraftId: 1, reference: "$utr", paymentSource: { $literal: "STATIC_QR" }, status: { $cond: [{ $eq: ["$status", "SUBMITTED"] }, "PENDING_VERIFICATION", { $literal: "COMPLETED" }] }, description: { $cond: [{ $eq: ["$status", "SUBMITTED"] }, "Static QR payment submitted and awaiting bank verification.", { $literal: "Static QR payment verified by operations." }] } } }
     ] } },
     { $unionWith: { coll: CashReceipt.collection.name, pipeline: [
       { $match: { ...scope, status: "FINALIZED", receiptType: { $ne: "STANDALONE" } } },

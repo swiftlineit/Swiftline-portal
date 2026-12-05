@@ -3,8 +3,11 @@ import { describe, test } from "node:test";
 import type { AuditAction } from "../models/auditLog.model.js";
 import {
   activityModuleFilter,
+  auditActionDisplayKeyForMetadata,
   auditActionLabel,
+  auditActionLabelForMetadata,
   auditActionModule,
+  auditEntityTypeLabel,
   EXCLUDED_AUDIT_ACTIONS,
   HIDDEN_ACTIVITY_ACTIONS,
   hiddenActivityActions,
@@ -97,6 +100,50 @@ describe("activity catalogue", () => {
     assert.equal(HIDDEN_ACTIVITY_ACTIONS.has("SHIPMENT_DRAFT_UPDATED"), true);
     assert.equal(isActivityActionVisible("SHIPMENT_DRAFT_UPDATED"), false);
     assert.ok(hiddenActivityActions().includes("SHIPMENT_DRAFT_UPDATED"));
+  });
+
+  test("labels shared booking actions by stored booking type", () => {
+    assert.equal(
+      auditActionLabelForMetadata("DPD_REQUEST_SUCCEEDED", { bookingType: "SWIFTLINE" }),
+      "Swiftline label booking succeeded"
+    );
+    assert.equal(
+      auditActionLabelForMetadata("DPD_REQUEST_SUCCEEDED", { bookingType: "DPD" }),
+      "DPD label request succeeded"
+    );
+    assert.equal(auditActionLabelForMetadata("DPD_REQUEST_SUCCEEDED", {}), "Booking succeeded");
+    assert.equal(auditActionLabel("DPD_REQUEST_SUCCEEDED"), "Booking succeeded");
+  });
+
+  test("shows Swiftline booking keys and entity labels without implying DPD", () => {
+    assert.equal(
+      auditActionDisplayKeyForMetadata("DPD_REQUEST_SUCCEEDED", { bookingType: "SWIFTLINE" }),
+      "SWIFTLINE_BOOKING_SUCCEEDED"
+    );
+    assert.equal(
+      auditActionDisplayKeyForMetadata("DPD_REQUEST_SUCCEEDED", { bookingType: "DPD" }),
+      "DPD_REQUEST_SUCCEEDED"
+    );
+    assert.equal(auditActionDisplayKeyForMetadata("DPD_REQUEST_SUCCEEDED", null), "DPD_REQUEST_SUCCEEDED");
+    assert.equal(auditEntityTypeLabel("DPD_SHIPMENT", { bookingType: "SWIFTLINE" }), "Swiftline Shipment");
+    assert.equal(auditEntityTypeLabel("DPD_SHIPMENT", { bookingType: "DPD" }), "DPD Shipment");
+    assert.equal(auditEntityTypeLabel("DPD_SHIPMENT", {}), "Shipment");
+    assert.equal(auditEntityTypeLabel("SHIPMENT_DRAFT", {}), "Shipment Draft");
+  });
+
+  test("keeps validation and address-selection noise out of the activity surface", () => {
+    for (const action of [
+      "SHIPMENT_VALIDATION_COMPLETED",
+      "ADDRESS_SELECTED",
+      "ADDRESS_VALIDATED",
+      "SUGGESTED_ADDRESS_ACCEPTED",
+      "SUGGESTED_ADDRESS_REJECTED"
+    ] as AuditAction[]) {
+      assert.equal(HIDDEN_ACTIVITY_ACTIONS.has(action), true, action);
+      assert.equal(isActivityActionVisible(action), false, action);
+      assert.ok(hiddenActivityActions().includes(action), action);
+    }
+    assert.equal(isActivityActionVisible("ADDRESS_MANUALLY_MODIFIED"), true);
   });
 
   test("the operations query does not pull prepaid shipment events back in", () => {

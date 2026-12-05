@@ -124,6 +124,12 @@ const staffNavigation: Array<
         roles: withAdmin(SHIPMENT_VIEW_AREA),
       },
       {
+        label: "Payment Verifications",
+        href: "/dashboard/payments/qr-verification",
+        icon: FiClipboard,
+        roles: withAdmin(OPERATIONS_AREA),
+      },
+      {
         label: "Tracking",
         href: "/dashboard/tracking",
         icon: FiTruck,

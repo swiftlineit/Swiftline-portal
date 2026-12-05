@@ -79,9 +79,7 @@ function sendDraftPolicyError(response: Response, error: unknown) {
 
 async function writeAddressAuditLog(
   action:
-    | "ADDRESS_SELECTED"
     | "ADDRESS_MANUALLY_MODIFIED"
-    | "ADDRESS_VALIDATED"
     | "SUGGESTED_ADDRESS_ACCEPTED"
     | "SUGGESTED_ADDRESS_REJECTED",
   shipmentDraftId: mongoose.Types.ObjectId,
@@ -351,13 +349,6 @@ export async function getPlaceAddress(request: Request, response: Response): Pro
             countryName: "United Kingdom"
           }
         };
-
-        await writeAddressAuditLog("ADDRESS_SELECTED", draft._id as mongoose.Types.ObjectId, userId, {
-          provider: "ideal_postcodes",
-          idealUdprn: place.udprn,
-          addressId: place.placeId,
-          formattedAddress: place.formattedAddress
-        });
       }
     }
 
@@ -433,13 +424,6 @@ export async function getConsignorPlaceAddress(request: Request, response: Respo
         draft.consignorPlaceId = place.placeId;
         draft.validationIssues = validateShipmentDraftFields(draft);
         await draft.save();
-
-        await writeAddressAuditLog("ADDRESS_SELECTED", draft._id as mongoose.Types.ObjectId, userId, {
-          provider: "google_places",
-          party: "CONSIGNOR",
-          addressId: place.placeId,
-          formattedAddress: place.formattedAddress
-        });
 
         return response.status(200).json({
           success: true,
@@ -595,12 +579,6 @@ export async function validateAddress(request: Request, response: Response): Pro
             changeCount: changedFields.length
           });
         }
-
-        await writeAddressAuditLog("ADDRESS_VALIDATED", draft._id as mongoose.Types.ObjectId, userId, {
-          outcome: result.outcome,
-          missingComponents: result.missingComponents,
-          unconfirmedComponents: result.unconfirmedComponents
-        });
       }
     }
 
@@ -697,19 +675,17 @@ export async function confirmValidatedAddress(request: Request, response: Respon
   };
   await draft.save();
 
-  await writeAddressAuditLog(
-    usingSuggested
-      ? "SUGGESTED_ADDRESS_ACCEPTED"
-      : suggestedAddress
-        ? "SUGGESTED_ADDRESS_REJECTED"
-        : "ADDRESS_VALIDATED",
-    draft._id as mongoose.Types.ObjectId,
-    userId,
-    {
-      decision: parsed.data.decision,
-      validationMethod: usingSuggested ? "provider_suggestion" : "manual_confirmation"
-    }
-  );
+  if (usingSuggested || suggestedAddress) {
+    await writeAddressAuditLog(
+      usingSuggested ? "SUGGESTED_ADDRESS_ACCEPTED" : "SUGGESTED_ADDRESS_REJECTED",
+      draft._id as mongoose.Types.ObjectId,
+      userId,
+      {
+        decision: parsed.data.decision,
+        validationMethod: usingSuggested ? "provider_suggestion" : "manual_confirmation"
+      }
+    );
+  }
 
   return response.status(200).json({
     success: true,

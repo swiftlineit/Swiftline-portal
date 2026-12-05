@@ -255,11 +255,11 @@ export default function ReviewPaymentStep({
             >
               <FiCreditCard aria-hidden="true" className="h-4 w-4" />
               {busy
-                ? "Securing payment…"
-                : `Pay ${formatRupees(quote.amountMinor)}`}
+                ? "Preparing payment..."
+                : `Pay ${formatRupees(quote.amountMinor)} by UPI QR`}
             </button>
             <p className="mt-3 text-center text-xs leading-5 text-slate-500">
-              Secure online payment. Do not refresh after completing payment.
+              Scan the branch QR, enter the UTR, and book immediately. Payment verification stays pending until operations confirms it.
             </p>
           </>
         ) : (

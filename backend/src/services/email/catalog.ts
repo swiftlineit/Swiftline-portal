@@ -66,6 +66,9 @@ const catalog: Record<string, CatalogEntry> = {
 
   // Payments
   PAYMENT_CONFIRMED: { category: "TRANSACTIONAL", priority: 80 },
+  STATIC_QR_PAYMENT_SUBMITTED: { category: "TRANSACTIONAL", priority: 85 },
+  STATIC_QR_PAYMENT_APPROVED: { category: "TRANSACTIONAL", priority: 85 },
+  STATIC_QR_PAYMENT_REJECTED: { category: "TRANSACTIONAL", priority: 85 },
   OFFLINE_PAYMENT_SUBMITTED: { category: "TRANSACTIONAL", priority: 70 },
   CUSTOMER_ADVANCE_CREDITED: { category: "TRANSACTIONAL", priority: 70 },
   CASH_RECEIPT_AVAILABLE: { category: "TRANSACTIONAL", priority: 90 },

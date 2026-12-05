@@ -117,7 +117,11 @@ async function applyIndexes() {
   if (!before.collectionExists) return { before, after: before, dropped: [] as string[] };
 
   const collection = mongoose.connection.db!.collection("cashreceipts");
-  const dropped = [...new Set(before.conflicts.map(({ index }) => index.name).filter((name): name is string => Boolean(name)))];
+  const legacyIndexNames = ["tenant_active_cash_receipt", "tenant_one_active_shipment_cash_receipt"];
+  const dropped = [...new Set([
+    ...before.conflicts.map(({ index }) => index.name),
+    ...before.indexes.filter((index) => legacyIndexNames.includes(String(index.name))).map((index) => index.name)
+  ].filter((name): name is string => Boolean(name)))];
   for (const name of dropped) await collection.dropIndex(name);
 
   const currentIndexes = await collection.listIndexes().toArray() as ExistingIndexShape[];

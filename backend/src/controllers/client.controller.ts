@@ -1198,6 +1198,7 @@ function serializeClientShipmentDetails(params: {
   }>;
   currentInvoiceRevision?: number;
   currentInvoiceNumber?: string;
+  currentInvoicePaymentStatus?: string | null;
   journey?: TrackingJourney | null;
   includeParcelCollected?: boolean;
   includeOperatorDetails?: boolean;
@@ -1209,6 +1210,7 @@ function serializeClientShipmentDetails(params: {
     events,
     currentInvoiceRevision,
     currentInvoiceNumber,
+    currentInvoicePaymentStatus,
     journey,
     includeParcelCollected = false,
     includeOperatorDetails = false
@@ -1279,6 +1281,7 @@ function serializeClientShipmentDetails(params: {
       ? serializeShipmentBookingConfirmation(originalBookingSnapshot)
       : null,
     taxInvoiceNumber: currentInvoiceNumber ?? "",
+    paymentStatus: currentInvoicePaymentStatus ?? null,
     labels: labels.map(serializeClientLabel),
     currentEvent: currentEvent ? serializeClientShipmentEvent(currentEvent, journey ?? undefined) : null,
     events: normalizeVisibleTrackingHistory(events, journey ?? undefined)
@@ -1322,7 +1325,7 @@ export async function getClientShipmentDetails(request: Request, response: Respo
       .lean()
       .exec()
     ,
-    ShipmentInvoice.findOne({ shipmentDraftId: draft._id }).select("invoiceNumber revision").lean().exec(),
+    ShipmentInvoice.findOne({ shipmentDraftId: draft._id }).select("invoiceNumber revision paymentStatus").lean().exec(),
     draft.branchId
       ? Branch.findById(draft.branchId).select("address.city").lean().exec()
       : Promise.resolve(null),
@@ -1388,6 +1391,7 @@ export async function getClientShipmentDetails(request: Request, response: Respo
         events,
         currentInvoiceRevision: currentInvoice?.revision ?? 1,
         currentInvoiceNumber: currentInvoice?.invoiceNumber ?? "",
+        currentInvoicePaymentStatus: currentInvoice?.paymentStatus ?? null,
         journey,
         includeParcelCollected: operatorTenant,
         includeOperatorDetails: operatorTenant
@@ -1564,7 +1568,7 @@ export async function downloadClientCustomsInvoiceWorkbook(request: Request, res
 // The price the customer accepted, as returned by the cost estimate endpoint.
 const clientAcceptedPricingSchema = z.object({
   acceptedPricingHash: z.string().trim().min(1).max(128).optional(),
-  paymentSource: z.literal("DIRECT_RAZORPAY").default("DIRECT_RAZORPAY"),
+  paymentSource: z.enum(["DIRECT_RAZORPAY", "STATIC_QR"]).default("DIRECT_RAZORPAY"),
   fundingReferenceId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value), "Select a valid payment.").optional(),
   // Set only after the booker has been shown a DPD failure and chosen to go
   // ahead without the carrier label. Never defaulted true.
@@ -1591,11 +1595,8 @@ export async function createClientShipment(
   }
   const draftForPayment = await ShipmentDraft.findById(draftId).select("customerType").lean().exec();
   if (!draftForPayment) return response.status(404).json({ success: false, message: "Shipment draft not found" });
-  if (draftForPayment.customerType === "INDIVIDUAL" && acceptedPricing.data.paymentSource !== "DIRECT_RAZORPAY") {
-    return response.status(402).json({ success: false, message: "Individual shipments must be paid securely before booking." });
-  }
-  if (acceptedPricing.data.paymentSource === "DIRECT_RAZORPAY" && !acceptedPricing.data.fundingReferenceId) {
-    return response.status(402).json({ success: false, message: "Online payment verification is pending. Booking can continue after confirmation." });
+  if (!acceptedPricing.data.fundingReferenceId) {
+    return response.status(402).json({ success: false, message: "A payment reference is required before this shipment can be booked." });
   }
 
   const bookingDraft = await ShipmentDraft.findById(draftId)

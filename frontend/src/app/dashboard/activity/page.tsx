@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import {
   FiActivity,
   FiChevronDown,
@@ -438,8 +439,16 @@ function RecordRows({
           )}
         </td>
         <td className="hidden px-4 py-3 lg:table-cell">
-          <p className="font-medium text-slate-700">{humanize(row.entityType)}</p>
+          <p className="font-medium text-slate-700">{row.entityTypeLabel || humanize(row.entityType)}</p>
           <p className="text-xs text-slate-400" title={row.entityId}>{shortId(row.entityId)}</p>
+          {row.entityReference ? (
+            <Link
+              href={row.entityHref || "#"}
+              className="mt-0.5 block font-mono text-[11px] font-semibold text-blue-900 hover:underline"
+            >
+              AWB {row.entityReference}
+            </Link>
+          ) : null}
         </td>
         <td className="px-4 py-3 text-right">
           <button
@@ -458,12 +467,18 @@ function RecordRows({
           <td colSpan={6} className="px-4 py-4">
             <div className="grid gap-4 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
-                <dt className="font-semibold text-slate-500">Action key</dt>
-                <dd className="break-all font-mono text-slate-800">{row.action}</dd>
                 <dt className="font-semibold text-slate-500">Entity</dt>
                 <dd className="break-all text-slate-800">
-                  {humanize(row.entityType)}
+                  {row.entityTypeLabel || humanize(row.entityType)}
                   <span className="mt-0.5 block font-mono text-[11px] text-slate-500">{row.entityId}</span>
+                  {row.entityReference ? (
+                    <Link
+                      href={row.entityHref || "#"}
+                      className="mt-0.5 block font-mono text-[11px] font-semibold text-blue-900 hover:underline"
+                    >
+                      AWB {row.entityReference}
+                    </Link>
+                  ) : null}
                 </dd>
                 <dt className="font-semibold text-slate-500">Email</dt>
                 <dd className="break-all text-slate-800">{row.actor.email || "-"}</dd>

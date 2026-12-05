@@ -12,7 +12,7 @@ export type ShipmentCancellation = {
   requesterRole: string;
   reason: string;
   shipmentStatusAtRequest: string;
-  status: "REQUESTED" | "COMPLETED" | "REJECTED";
+  status: "REQUESTED" | "AWAITING_REFUND_VERIFICATION" | "COMPLETED" | "REJECTED";
   financialTreatment: "STANDARD" | "LEGACY_CREDIT_NO_SETTLEMENT";
   originalAmountMinor: number;
   taxTreatment: "GST_APPLICABLE" | "NO_GST";
@@ -24,9 +24,10 @@ export type ShipmentCancellation = {
   feeReason: string;
   carrierConfirmed: boolean;
   settlementConfirmed: boolean;
-  paymentRefundStatus: "NOT_REQUIRED" | "CREDITED_TO_WALLET" | "RAZORPAY_REFUNDED" | "CASH_REFUNDED" | "MANUAL_REFUNDED";
+  paymentRefundStatus: "NOT_REQUIRED" | "PENDING_VERIFICATION" | "REJECTED" | "CREDITED_TO_WALLET" | "RAZORPAY_REFUNDED" | "CASH_REFUNDED" | "MANUAL_REFUNDED";
   paymentRefundAmountMinor: number;
   paymentRefundReference: string;
+  refundPayoutId?: string | null;
   paymentRefundedAt: string | null;
   gatewayRefundStarted?: boolean;
   carrierReference: string;
@@ -46,14 +47,18 @@ export type ShipmentCancellation = {
   shipmentReference?: string;
   consignee?: string;
   customerType?: "BUSINESS" | "INDIVIDUAL";
-  paymentSource?: "BUSINESS_ACCOUNT" | "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "CLIENT_PREPAID" | "ADMIN_DIRECT" | "PUBLIC_RAZORPAY" | "TEST" | "";
+  paymentSource?: "BUSINESS_ACCOUNT" | "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "CLIENT_PREPAID" | "ADMIN_DIRECT" | "PUBLIC_RAZORPAY" | "STATIC_QR" | "TEST" | "";
   branch?: { id: string; name: string; code: string } | null;
   businessAccount?: { id: string; accountId: string; companyName: string } | null;
 };
 
 export function cancellationRefundLabel(status: ShipmentCancellation["paymentRefundStatus"]): string | null {
   switch (status) {
-    case "CREDITED_TO_WALLET":
+      case "PENDING_VERIFICATION":
+        return "Refund awaiting verification";
+      case "REJECTED":
+        return "Refund record rejected - correction needed";
+      case "CREDITED_TO_WALLET":
       return "Historical wallet credit recorded";
     case "RAZORPAY_REFUNDED":
       return "Refunded to original payment method";

@@ -8,6 +8,11 @@ import { attachUser, requireRole } from "../middleware/auth.middleware.js";
 import { requireBranchAccess } from "../middleware/branchAccess.middleware.js";
 import { getBranchFinanceSummary, getBranchUsers } from "../controllers/branchReporting.controller.js";
 import { branchUpload } from "../middleware/branchUpload.middleware.js";
+import {
+  listBranchPaymentQrConfiguration,
+  saveBranchPaymentQrConfiguration,
+  uploadBranchPaymentQrImage
+} from "../controllers/branchPaymentQr.controller.js";
 
 export const branchRouter = Router();
 
@@ -41,6 +46,11 @@ branchRouter.patch("/:branchId/status", requireAdmin, updateBranchStatus);
 // endpoint above so its history survives.
 branchRouter.delete("/:branchId", requireAdmin, deleteBranchDraft);
 branchRouter.post("/:branchId/images", requireAdmin, branchUpload, uploadBranchImages);
+// Static-QR accounts are collection settings: all finance-facing roles may read
+// them, but only an admin can change what customers pay into.
+branchRouter.get("/:branchId/payment-qr", requireRole("admin", "operations", "finance"), requireBranchAccess, listBranchPaymentQrConfiguration);
+branchRouter.put("/:branchId/payment-qr/:slot", requireAdmin, saveBranchPaymentQrConfiguration);
+branchRouter.post("/:branchId/payment-qr/:slot/image", requireAdmin, branchUpload, uploadBranchPaymentQrImage);
 // Reads follow the same branch scoping as the rest of the branch record. These
 // replace the blanket static mount over `private_uploads`, under which any
 // authenticated user could fetch any document by guessing its path.

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { toast } from "react-toastify";
 import { DashboardLoading } from "@/components/DashboardShell";
 import DateRangeFilter from "@/components/ui/DateRangeFilter";
 import { emptyDateRange } from "@/lib/dateRange";
@@ -132,17 +133,23 @@ function AmendmentReviewModal({
   const pricingImpact = amendment.pricingImpact;
   const currentPricing = pricingImpact?.current;
   const requestedPricing = pricingImpact?.requested;
-  const isRequested = ["REQUESTED", "AWAITING_PAYMENT", "PAYMENT_SECURED"].includes(amendment.status);
+  const isRequested = ["REQUESTED", "PAYMENT_SECURED"].includes(amendment.status);
+  const awaitingPayment = amendment.status === "AWAITING_PAYMENT";
+  const paymentVerificationPending = awaitingPayment && amendment.paymentStatus === "PENDING_VERIFICATION";
   const requestReducesCharge = (amendment.fundingPreview?.deltaAmountMinor ?? 0) < 0;
   const requestIncreasesCharge = (amendment.fundingPreview?.deltaAmountMinor ?? 0) > 0;
+  const refundPending = amendment.refundStatus === "PENDING_VERIFICATION";
+  const refundVerified = amendment.refundStatus === "REFUND_VERIFIED";
+  const refundAmountMinor = requestReducesCharge
+    ? Math.abs(amendment.fundingPreview?.deltaAmountMinor ?? 0)
+    : 0;
+  const refundEntryRequired = requestReducesCharge && !refundPending && !refundVerified;
   const paymentNotSecured = (amendment.paymentAmountMinor ?? 0) > 0
     && !["SECURED", "COMPLETED"].includes(amendment.paymentStatus ?? "NOT_REQUIRED");
 
-  const counterDeltaMinor = amendment.customerType === "INDIVIDUAL" && requestReducesCharge
-    ? amendment.fundingPreview?.deltaAmountMinor ?? 0
-    : 0;
   const [counterMethod, setCounterMethod] = useState<CounterPaymentInput["method"]>("UPI");
   const [counterReference, setCounterReference] = useState("");
+  const [counterNote, setCounterNote] = useState("");
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4" role="dialog" aria-modal="true" aria-labelledby="amendment-review-title">
@@ -163,6 +170,13 @@ function AmendmentReviewModal({
         </div>
 
         <div className="space-y-6 p-5">
+          {awaitingPayment ? (
+            <p className="border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900" role="status">
+              {paymentVerificationPending
+                ? "The customer submitted a payment reference. Verify it in Static QR verification before this amendment enters the approval stage."
+                : "This amendment is not ready for approval. The customer must pay and submit a UTR before it can enter the staff review queue."}
+            </p>
+          ) : null}
           <div className="grid gap-4 border-b border-slate-200 pb-5 sm:grid-cols-2 lg:grid-cols-4">
             <div><p className="text-xs font-semibold uppercase text-slate-500">Consignee</p><p className="mt-1 font-semibold text-slate-900">{amendment.consignee}</p></div>
             <div><p className="text-xs font-semibold uppercase text-slate-500">Branch</p><p className="mt-1 font-semibold text-slate-900">{amendment.branch?.name || "Not set"}</p><p className="text-xs text-slate-500">{amendment.branch?.code || ""}</p></div>
@@ -262,7 +276,7 @@ function AmendmentReviewModal({
                   />
                 </div>
               )}
-              {requestIncreasesCharge && paymentNotSecured ? (
+              {requestIncreasesCharge && paymentNotSecured && !awaitingPayment ? (
                 <p className="mt-3 border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
                   For a price increase, confirm the online payment is verified before approval. Rejecting starts a refund to the original payment method. For a price decrease, record the customer refund before approving.
                 </p>
@@ -298,61 +312,98 @@ function AmendmentReviewModal({
             <div className="border-t border-slate-200 pt-5">
               <label className="block"><span className="text-xs font-semibold uppercase text-slate-500">Review Note</span><textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} maxLength={500} placeholder="Optional note for the amendment record" className="mt-2 w-full border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-900" /></label>
 
-              {counterDeltaMinor !== 0 ? (
+              {requestReducesCharge ? (
                 <div className="mt-4 border border-amber-200 bg-amber-50 p-4">
                   <p className="text-sm font-semibold text-amber-900">
-                    {counterDeltaMinor > 0 ? "Additional Amount Collected" : "Amount Refunded"}
-                    {"- "}
-                    {formatMinorAmount(Math.abs(counterDeltaMinor))}
+                    Refund due: {formatMinorAmount(refundAmountMinor)}
                   </p>
-                  <p className="mt-1 text-sm text-amber-800">
-                    Record the completed payout to the individual customer before approving this reduction.
-                  </p>
-                  <div className="mt-3 grid gap-3 md:grid-cols-2">
-                    <label className="block">
-                      <span className="text-xs font-semibold uppercase text-amber-900">Method</span>
-                      <select
-                        value={counterMethod}
-                        onChange={(event) => setCounterMethod(event.target.value as CounterPaymentInput["method"])}
-                        className="mt-2 h-10 w-full border border-amber-300 bg-white px-3 text-sm outline-none focus:border-amber-500"
-                      >
-                        <option value="UPI">UPI</option>
-                        <option value="BANK_TRANSFER">Bank transfer</option>
-                        <option value="CASH">Cash</option>
-                        <option value="CARD">Card</option>
-                        <option value="CHEQUE">Cheque</option>
-                      </select>
-                    </label>
-                    <label className="block">
-                      <span className="text-xs font-semibold uppercase text-amber-900">Reference</span>
-                      <input
-                        value={counterReference}
-                        onChange={(event) => setCounterReference(event.target.value)}
-                        maxLength={80}
-                        placeholder={counterMethod === "CASH" ? "Receipt number (optional)" : "UTR or transaction reference"}
-                        className="mt-2 h-10 w-full border border-amber-300 bg-white px-3 text-sm outline-none focus:border-amber-500"
-                      />
-                    </label>
-                  </div>
+              {amendment.refundStatus === "REFUND_PENDING" ? (
+                <p className="mt-2 text-sm font-semibold text-amber-900">
+                  The previous payout was rejected. Record the corrected payout before continuing.
+                </p>
+              ) : null}
+                  {refundPending ? (
+                    <p className="mt-2 text-sm font-semibold text-amber-900" role="status">
+                      Refund payout is awaiting verification. Verify it under <Link href="/dashboard/payments/qr-verification?queue=refunds" className="underline">Payments → QR Payment Verification → Refunds</Link> before approving or rejecting this amendment.
+                    </p>
+                  ) : refundVerified ? (
+                    <p className="mt-2 text-sm font-semibold text-emerald-800" role="status">
+                      Refund verified. You can now approve or reject this amendment.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="mt-1 text-sm text-amber-800">
+                        Record only a refund that has actually been paid. It must be verified before this reduction can be approved or rejected.
+                      </p>
+                      <div className="mt-3 grid gap-3 md:grid-cols-2">
+                        <label className="block">
+                          <span className="text-xs font-semibold uppercase text-amber-900">Refund method</span>
+                          <select
+                            value={counterMethod}
+                            onChange={(event) => setCounterMethod(event.target.value as CounterPaymentInput["method"])}
+                            className="mt-2 h-10 w-full border border-amber-300 bg-white px-3 text-sm outline-none focus:border-amber-500"
+                          >
+                            <option value="UPI">UPI</option>
+                            <option value="BANK_TRANSFER">Bank transfer</option>
+                            <option value="CASH">Cash</option>
+                            <option value="CARD">Card</option>
+                            <option value="CHEQUE">Cheque</option>
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="text-xs font-semibold uppercase text-amber-900">Reference{counterMethod === "CASH" ? " (optional)" : ""}</span>
+                          <input
+                            value={counterReference}
+                            onChange={(event) => setCounterReference(event.target.value)}
+                            maxLength={80}
+                            placeholder={counterMethod === "CASH" ? "Receipt number (optional)" : "UTR or transaction reference"}
+                            className="mt-2 h-10 w-full border border-amber-300 bg-white px-3 text-sm outline-none focus:border-amber-500"
+                          />
+                        </label>
+                        <label className="block md:col-span-2">
+                          <span className="text-xs font-semibold uppercase text-amber-900">Note (optional)</span>
+                          <input
+                            value={counterNote}
+                            onChange={(event) => setCounterNote(event.target.value)}
+                            maxLength={300}
+                            className="mt-2 h-10 w-full border border-amber-300 bg-white px-3 text-sm outline-none focus:border-amber-500"
+                          />
+                        </label>
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : null}
 
               {error ? <p className="mt-3 border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</p> : null}
               <div className="mt-4 flex flex-wrap justify-end gap-3">
-                <button type="button" onClick={() => void onReview("reject", note)} disabled={busy} className="h-10 border border-red-300 px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:text-slate-400">Reject</button>
+                <button
+                  type="button"
+                  onClick={() => void onReview(
+                    "reject",
+                    note,
+                    refundEntryRequired ? { method: counterMethod, reference: counterReference.trim(), note: counterNote.trim() } : undefined
+                  )}
+                  disabled={busy || awaitingPayment || refundPending || (refundEntryRequired && counterMethod !== "CASH" && !counterReference.trim())}
+                  className="h-10 border border-red-300 px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:text-slate-400"
+                >
+                  {busy ? "Processing..." : refundPending ? "Refund Verification Pending" : refundEntryRequired ? "Record Refund Before Rejection" : "Reject"}
+                </button>
                 <button
                   type="button"
                   onClick={() => void onReview(
                     "approve",
                     note,
-                    counterDeltaMinor !== 0
-                      ? { method: counterMethod, reference: counterReference.trim() }
+                    refundEntryRequired
+                      ? { method: counterMethod, reference: counterReference.trim(), note: counterNote.trim() }
                       : undefined
                   )}
-                  disabled={busy || requestedPricing?.missingRate || amendment.fundingPreview?.canFund === false || paymentNotSecured}
+                  disabled={busy || awaitingPayment || refundPending || requestedPricing?.missingRate || amendment.fundingPreview?.canFund === false || paymentNotSecured || (refundEntryRequired && counterMethod !== "CASH" && !counterReference.trim())}
                   className="h-10 bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
-                  {busy ? "Processing..." : "Approve Amendment"}
+                  {busy ? "Processing..." : refundPending
+                    ? "Refund Verification Pending"
+                    : refundEntryRequired ? "Record Refund Before Approval" : "Approve Amendment"}
                 </button>
               </div>
             </div>
@@ -466,12 +517,18 @@ export default function AmendmentsPage() {
     setReviewError("");
 
     try {
+      let result: Awaited<ReturnType<typeof approveShipmentAmendment>> | Awaited<ReturnType<typeof rejectShipmentAmendment>>;
       if (action === "approve") {
-        await approveShipmentAmendment(amendmentId, note, counterPayment);
+        result = await approveShipmentAmendment(amendmentId, note, counterPayment);
       } else {
-        await rejectShipmentAmendment(amendmentId, note);
+        result = await rejectShipmentAmendment(amendmentId, note, counterPayment);
       }
 
+      if (result.refundStatus === "PENDING_VERIFICATION") {
+        toast.info(result.message ?? "Refund recorded and awaiting verification. Review the amendment again after verification.");
+      } else {
+        toast.success(action === "approve" ? "Amendment approved." : "Amendment rejected.");
+      }
       await loadAmendments();
       setSelectedAmendment(null);
     } catch (caughtError) {
@@ -600,6 +657,13 @@ export default function AmendmentsPage() {
                     <span className={`border px-2 py-1 rounded-xl text-xs font-semibold uppercase tracking-wide ${statusTone(amendment.status)}`}>
                       {formatStatus(amendment.status)}
                     </span>
+                    {amendment.refundStatus === "PENDING_VERIFICATION" ? (
+                      <p className="mt-2 text-xs font-semibold text-amber-700">Refund verification pending</p>
+                    ) : amendment.refundStatus === "REFUND_VERIFIED" ? (
+                      <p className="mt-2 text-xs font-semibold text-emerald-700">Refund verified</p>
+                    ) : amendment.refundStatus === "REFUND_PENDING" ? (
+                      <p className="mt-2 text-xs font-semibold text-rose-700">Refund rejected; correction needed</p>
+                    ) : null}
                     {amendment.reason ? <p className="mt-2 max-w-xs text-xs text-slate-500">{amendment.reason}</p> : null}
                   </td>
                   <td className="px-4 py-3">
@@ -611,7 +675,9 @@ export default function AmendmentsPage() {
                       }}
                       className="font-semibold text-blue-900 hover:text-blue-700"
                     >
-                      {["REQUESTED", "AWAITING_PAYMENT", "PAYMENT_SECURED"].includes(amendment.status) ? "Review" : "View"}
+                      {amendment.status === "AWAITING_PAYMENT"
+                        ? "Payment status"
+                        : ["REQUESTED", "PAYMENT_SECURED"].includes(amendment.status) ? "Review" : "View"}
                     </button>
                   </td>
                 </tr>

@@ -12,6 +12,7 @@ export interface ICashAllocationEvent extends mongoose.Document, TenantOwnedFiel
   eventType: CashAllocationEventType;
   amountMinor: number;
   shipmentDraftId?: mongoose.Types.ObjectId | null;
+  amendmentId?: mongoose.Types.ObjectId | null;
   creditStatementId?: mongoose.Types.ObjectId | null;
   idempotencyKey: string;
   reason: string;
@@ -26,6 +27,7 @@ const cashAllocationEventSchema = new mongoose.Schema<ICashAllocationEvent>({
   eventType: { type: String, enum: cashAllocationEventTypeValues, required: true, index: true },
   amountMinor: { type: Number, required: true, min: 1, validate: { validator: isMinorUnitInteger, message: "amountMinor must be an integer minor-unit amount" } },
   shipmentDraftId: { type: mongoose.Schema.Types.ObjectId, ref: "ShipmentDraft", default: null, index: true },
+  amendmentId: { type: mongoose.Schema.Types.ObjectId, ref: "ShipmentAmendment", default: null, index: true },
   creditStatementId: { type: mongoose.Schema.Types.ObjectId, ref: "CreditBillingStatement", default: null, index: true },
   idempotencyKey: { type: String, required: true, trim: true, maxlength: 256 },
   reason: { type: String, trim: true, maxlength: 500, default: "" },

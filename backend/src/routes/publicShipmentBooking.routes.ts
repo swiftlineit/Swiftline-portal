@@ -1,13 +1,13 @@
 import { Router } from "express";
 import {
-  confirmPublicShipmentPayment,
-  createPublicShipmentPaymentOrder,
   createPublicShipmentQuote,
   deletePublicShipmentKycDocument,
   downloadPublicShipmentInvoice,
   downloadPublicShipmentLabel,
   getPublicShipmentBookingStatus,
+  getPublicShipmentPaymentQr,
   getPublicShipmentPolicies,
+  submitPublicShipmentQrPayment,
   listPublicShipmentLabels,
   savePublicShipmentBookingDraft,
   startPublicShipmentBooking,
@@ -41,5 +41,5 @@ publicShipmentBookingRouter.post("/parcels/:sequence/documents/:type", shipmentK
 publicShipmentBookingRouter.delete("/documents/:type", deletePublicShipmentKycDocument);
 publicShipmentBookingRouter.delete("/parcels/:sequence/documents/:type", deletePublicShipmentKycDocument);
 publicShipmentBookingRouter.post("/quote", createPublicShipmentQuote);
-publicShipmentBookingRouter.post("/payments/order", publicShipmentPaymentLimiter, createPublicShipmentPaymentOrder);
-publicShipmentBookingRouter.post("/payments/confirm", publicShipmentPaymentLimiter, confirmPublicShipmentPayment);
+publicShipmentBookingRouter.get("/payments/qr", getPublicShipmentPaymentQr);
+publicShipmentBookingRouter.post("/payments/qr", publicShipmentPaymentLimiter, submitPublicShipmentQrPayment);

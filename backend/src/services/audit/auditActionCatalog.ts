@@ -50,11 +50,18 @@ export const EXCLUDED_AUDIT_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAct
 ]);
 
 /**
- * Draft-edit rows stay in the audit collection as part of the permanent trail,
- * but they are hidden from the Activity feed, counts, filters, and exports.
+ * Draft-edit, address-validation, and shipment-validation rows stay in the
+ * audit collection as part of the permanent trail, but they are hidden from the
+ * Activity feed, counts, filters, and exports. The draft itself already stores
+ * the validation state, so these rows add noise without adding information.
  */
 export const HIDDEN_ACTIVITY_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAction>([
-  "SHIPMENT_DRAFT_UPDATED"
+  "SHIPMENT_DRAFT_UPDATED",
+  "SHIPMENT_VALIDATION_COMPLETED",
+  "ADDRESS_SELECTED",
+  "ADDRESS_VALIDATED",
+  "SUGGESTED_ADDRESS_ACCEPTED",
+  "SUGGESTED_ADDRESS_REJECTED"
 ]);
 
 export const EXCLUDED_AUDIT_ENTITY_TYPES: ReadonlySet<AuditEntityType> = new Set<AuditEntityType>([
@@ -74,6 +81,9 @@ const actionLabels: Partial<Record<AuditAction, string>> = {
   SHIPMENT_CASH_RECEIPT_RECORDED: "Recorded shipment cash receipt",
   SHIPMENT_AMENDMENT_REFUND_RECORDED: "Recorded amendment refund",
   SHIPMENT_CANCELLATION_REFUND_RECORDED: "Recorded cancellation refund",
+  DPD_REQUEST_INITIATED: "Booking initiated",
+  DPD_REQUEST_SUCCEEDED: "Booking succeeded",
+  DPD_REQUEST_FAILED: "Booking failed",
   USER_CREATED: "Created user",
   USER_ACCESS_UPDATED: "Updated user access",
   USER_STATUS_CHANGED: "Changed user status",
@@ -97,8 +107,78 @@ function humanizeAction(action: string) {
   return words ? `${words[0]?.toUpperCase() ?? ""}${words.slice(1)}` : action;
 }
 
+/** Booking audit rows share the DPD action keys, so labels follow the stored booking type. */
+const swiftlineBookingActionLabels: Partial<Record<AuditAction, string>> = {
+  DPD_REQUEST_INITIATED: "Swiftline label booking initiated",
+  DPD_REQUEST_SUCCEEDED: "Swiftline label booking succeeded",
+  DPD_REQUEST_FAILED: "Swiftline label booking failed"
+};
+
+const dpdBookingActionLabels: Partial<Record<AuditAction, string>> = {
+  DPD_REQUEST_INITIATED: "DPD label request initiated",
+  DPD_REQUEST_SUCCEEDED: "DPD label request succeeded",
+  DPD_REQUEST_FAILED: "DPD label request failed"
+};
+
+const swiftlineBookingActionKeys: Partial<Record<AuditAction, string>> = {
+  DPD_REQUEST_INITIATED: "SWIFTLINE_BOOKING_INITIATED",
+  DPD_REQUEST_SUCCEEDED: "SWIFTLINE_BOOKING_SUCCEEDED",
+  DPD_REQUEST_FAILED: "SWIFTLINE_BOOKING_FAILED"
+};
+
+function bookingTypeOf(metadata: unknown) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return "";
+  const bookingType = (metadata as Record<string, unknown>).bookingType;
+  return typeof bookingType === "string" ? bookingType : "";
+}
+
+function humanizeEntityType(entityType: string) {
+  return entityType
+    .toLowerCase()
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
 export function auditActionLabel(action: AuditAction) {
   return actionLabels[action] ?? humanizeAction(action);
+}
+
+export function auditActionLabelForMetadata(action: AuditAction, metadata: unknown) {
+  const bookingType = bookingTypeOf(metadata);
+  if (bookingType === "SWIFTLINE") {
+    return swiftlineBookingActionLabels[action] ?? auditActionLabel(action);
+  }
+  if (bookingType === "DPD") {
+    return dpdBookingActionLabels[action] ?? auditActionLabel(action);
+  }
+  return auditActionLabel(action);
+}
+
+/**
+ * The stored booking actions are shared between DPD and Swiftline labels, so
+ * the key shown to readers follows the booking type rather than the legacy enum.
+ */
+export function auditActionDisplayKeyForMetadata(action: AuditAction, metadata: unknown) {
+  return bookingTypeOf(metadata) === "SWIFTLINE"
+    ? swiftlineBookingActionKeys[action] ?? action
+    : action;
+}
+
+/**
+ * The booking record is named after DPD even when no DPD label was requested.
+ * Read the label from the booking type so the entity does not imply a DPD
+ * shipment when it was a Swiftline booking.
+ */
+export function auditEntityTypeLabel(entityType: AuditEntityType, metadata: unknown) {
+  if (entityType === "DPD_SHIPMENT") {
+    const bookingType = bookingTypeOf(metadata);
+    if (bookingType === "SWIFTLINE") return "Swiftline Shipment";
+    if (bookingType === "DPD") return "DPD Shipment";
+    return "Shipment";
+  }
+  return humanizeEntityType(entityType);
 }
 
 export function auditActionModule(action: AuditAction): ActivityModuleKey {

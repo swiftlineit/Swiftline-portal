@@ -40,6 +40,8 @@ import {
 import { suspensionMessage } from "./businessAccountSuspension.service.js";
 import { ensureCancellationGatewayRefund } from "./prepaid/cancellationRefunds.service.js";
 import { recordAudit } from "./audit/recordAudit.js";
+import { recordShipmentRefundPayout } from "./prepaid/shipmentRefundPayouts.service.js";
+import type { IShipmentRefundPayout } from "../models/shipmentRefundPayout.model.js";
 
 // The default fee and threshold for requiring an additional-fee reason; lower
 // fees are valid and are not subject to a minimum.
@@ -276,6 +278,7 @@ export function serializeShipmentCancellation(
     paymentRefundStatus: cancellation.paymentRefundStatus ?? "NOT_REQUIRED",
     paymentRefundAmountMinor: cancellation.paymentRefundAmountMinor ?? 0,
     paymentRefundReference: cancellation.paymentRefundReference ?? "",
+    refundPayoutId: cancellation.refundPayoutId ? String(cancellation.refundPayoutId) : null,
     paymentRefundedAt: cancellation.paymentRefundedAt ?? null,
     gatewayRefundStarted: Boolean(cancellation.gatewayRefundPlan),
     carrierReference: cancellation.carrierReference,
@@ -463,6 +466,7 @@ export async function getShipmentCancellationPreview(
   const amounts = calculateCancellationAmounts(invoice.totalAmountMinor, requestedFeeBaseMinor, taxTreatment);
 
   const manualRefundSource = funding?.source === "CASH_RECEIPT"
+    || funding?.source === "STATIC_QR"
     || funding?.source === "BUSINESS_WALLET"
     || Boolean(counterCharge);
   return {
@@ -689,6 +693,8 @@ export async function approveShipmentCancellation(input: {
     reference?: string;
     note?: string;
   };
+  /** Internal continuation after the shared payout queue verifies the money. */
+  verifiedRefundPayoutId?: mongoose.Types.ObjectId;
 }) {
   if (!input.settlementConfirmed) {
     throw new ShipmentCancellationError(400, "Confirm the cancellation settlement before completing the refund.");
@@ -697,8 +703,11 @@ export async function approveShipmentCancellation(input: {
   const preflightCancellation = await ShipmentCancellation.findById(input.cancellationId).exec();
   if (!preflightCancellation) throw new ShipmentCancellationError(404, "Cancellation request not found.");
   if (preflightCancellation.status === "COMPLETED") return preflightCancellation;
-  if (preflightCancellation.status !== "REQUESTED") {
-    throw new ShipmentCancellationError(409, "Only pending cancellation requests can be approved.");
+  const verifiedContinuation = preflightCancellation.status === "AWAITING_REFUND_VERIFICATION"
+    && Boolean(input.verifiedRefundPayoutId)
+    && String(preflightCancellation.refundPayoutId) === String(input.verifiedRefundPayoutId);
+  if (preflightCancellation.status !== "REQUESTED" && !verifiedContinuation) {
+    throw new ShipmentCancellationError(409, "Only pending cancellation requests or verified refund continuations can be approved.");
   }
   if (preflightCancellation.carrierConfirmationRequired !== false && !input.carrierConfirmed) {
     throw new ShipmentCancellationError(400, "Confirm carrier cancellation before completing the refund.");
@@ -725,8 +734,10 @@ export async function approveShipmentCancellation(input: {
   } else if (input.feeBaseMinor > DEFAULT_CANCELLATION_FEE_BASE_MINOR && input.feeReason.trim().length < 5) {
     throw new ShipmentCancellationError(400, "Explain the additional carrier or handling fee.");
   }
-  const preflightGate = await cancellationGate(preflightCancellation.shipmentDraftId, "ADMIN");
-  if (!preflightGate.allowed) throw new ShipmentCancellationError(409, preflightGate.message);
+  if (!verifiedContinuation) {
+    const preflightGate = await cancellationGate(preflightCancellation.shipmentDraftId, "ADMIN");
+    if (!preflightGate.allowed) throw new ShipmentCancellationError(409, preflightGate.message);
+  }
   if (await ShipmentAmendment.exists({
     shipmentDraftId: preflightCancellation.shipmentDraftId,
     status: { $in: ["REQUESTED", "AWAITING_PAYMENT", "PAYMENT_SECURED"] }
@@ -744,6 +755,73 @@ export async function approveShipmentCancellation(input: {
   }
   const preflightTaxTreatment = preflightInvoice.taxTreatment ?? (preflightInvoice.gstRatePercent === 0 ? "NO_GST" : "GST_APPLICABLE");
   const preflightAmounts = calculateCancellationAmounts(preflightInvoice.totalAmountMinor, input.feeBaseMinor, preflightTaxTreatment);
+  const [initialFunding, initialBusinessCharge] = await Promise.all([
+    ShipmentFunding.findOne({ shipmentDraftId: preflightCancellation.shipmentDraftId, status: "COMPLETED" }).select("source").lean().exec(),
+    ShipmentCharge.exists({ shipmentDraftId: preflightCancellation.shipmentDraftId, paymentSource: "BUSINESS_ACCOUNT" })
+  ]);
+  const offlineRefundRequired = !verifiedContinuation
+    && preflightAmounts.refundableAmountMinor > 0
+    && !initialBusinessCharge
+    && initialFunding?.source !== "DIRECT_RAZORPAY"
+    && initialFunding?.source !== "PUBLIC_RAZORPAY";
+  if (offlineRefundRequired) {
+    if (!input.refundPayout) {
+      throw new ShipmentCancellationError(400, "Record how the refund was paid before moving this cancellation to refund verification.");
+    }
+    const offlineSession = await mongoose.startSession();
+    try {
+      let pending: IShipmentCancellation | null = null;
+      await offlineSession.withTransaction(async () => {
+        const now = new Date();
+        await ShipmentCancellation.updateOne(
+          { _id: preflightCancellation._id, status: "REQUESTED" },
+          {
+            $set: {
+              approvedFeeBaseMinor: preflightAmounts.feeBaseMinor,
+              feeGstMinor: preflightAmounts.feeGstMinor,
+              feeTotalMinor: preflightAmounts.feeTotalMinor,
+              refundableAmountMinor: preflightAmounts.refundableAmountMinor,
+              feeReason: preflightAmounts.feeTotalMinor > 0
+                ? input.feeReason.trim() || "Standard shipment cancellation fee."
+                : "",
+              carrierConfirmed: input.carrierConfirmed,
+              settlementConfirmed: true,
+              carrierReference: input.carrierReference,
+              reviewNote: input.reviewNote,
+              reviewedBy: input.reviewedBy,
+              reviewedAt: now
+            }
+          },
+          { session: offlineSession, runValidators: true }
+        ).exec();
+        await recordShipmentRefundPayout({
+          purpose: "CANCELLATION",
+          cancellationId: preflightCancellation._id as mongoose.Types.ObjectId,
+          amountMinor: preflightAmounts.refundableAmountMinor,
+          method: input.refundPayout!.method,
+          reference: input.refundPayout!.reference,
+          note: input.refundPayout!.note,
+          recordedBy: input.reviewedBy,
+          idempotencyKey: `CANCELLATION_REFUND:${String(preflightCancellation._id)}:${preflightAmounts.refundableAmountMinor}`,
+          session: offlineSession
+        });
+        await ShipmentEvent.create([{
+          shipmentDraftId: preflightCancellation.shipmentDraftId,
+          dpdShipmentId: preflightCancellation.dpdShipmentId,
+          status: "SHIPMENT_CANCELLED",
+          note: "Shipment cancelled operationally; financial closure is awaiting refund payout verification.",
+          customerVisible: true,
+          createdBy: input.reviewedBy,
+          eventAt: now
+        }], { session: offlineSession });
+        pending = await ShipmentCancellation.findById(preflightCancellation._id).session(offlineSession).exec();
+      });
+      if (!pending) throw new ShipmentCancellationError(500, "The cancellation could not be moved to refund verification.");
+      return pending;
+    } finally {
+      await offlineSession.endSession();
+    }
+  }
   if (
     preflightCancellation.gatewayRefundPlan
     && preflightCancellation.gatewayRefundPlan.amountMinor !== preflightAmounts.refundableAmountMinor
@@ -753,18 +831,20 @@ export async function approveShipmentCancellation(input: {
       "A Razorpay refund was already started for this cancellation. Retry with the original reviewed fee."
     );
   }
-  try {
-    const refundResult = await ensureCancellationGatewayRefund({
-      shipmentDraftId: preflightCancellation.shipmentDraftId,
-      cancellationId: preflightCancellation._id as mongoose.Types.ObjectId,
-      amountMinor: preflightAmounts.refundableAmountMinor
-    });
-    if (refundResult === "PENDING") {
-      throw new ShipmentCancellationError(202, "The Razorpay refund is still processing. Retry approval after the payment status updates.");
+  if (!verifiedContinuation) {
+    try {
+      const refundResult = await ensureCancellationGatewayRefund({
+        shipmentDraftId: preflightCancellation.shipmentDraftId,
+        cancellationId: preflightCancellation._id as mongoose.Types.ObjectId,
+        amountMinor: preflightAmounts.refundableAmountMinor
+      });
+      if (refundResult === "PENDING") {
+        throw new ShipmentCancellationError(202, "The Razorpay refund is still processing. Retry approval after the payment status updates.");
+      }
+    } catch (error) {
+      if (error instanceof ShipmentCancellationError) throw error;
+      throw new ShipmentCancellationError(502, error instanceof Error ? error.message : "The Razorpay refund could not be confirmed.");
     }
-  } catch (error) {
-    if (error instanceof ShipmentCancellationError) throw error;
-    throw new ShipmentCancellationError(502, error instanceof Error ? error.message : "The Razorpay refund could not be confirmed.");
   }
 
   const session = await mongoose.startSession();
@@ -773,8 +853,11 @@ export async function approveShipmentCancellation(input: {
       const cancellation = await ShipmentCancellation.findById(input.cancellationId).session(session).exec();
       if (!cancellation) throw new ShipmentCancellationError(404, "Cancellation request not found.");
       if (cancellation.status === "COMPLETED") return cancellation;
-      if (cancellation.status !== "REQUESTED") {
-        throw new ShipmentCancellationError(409, "Only pending cancellation requests can be approved.");
+      const transactionVerifiedContinuation = cancellation.status === "AWAITING_REFUND_VERIFICATION"
+        && Boolean(input.verifiedRefundPayoutId)
+        && String(cancellation.refundPayoutId) === String(input.verifiedRefundPayoutId);
+      if (cancellation.status !== "REQUESTED" && !transactionVerifiedContinuation) {
+        throw new ShipmentCancellationError(409, "Only pending cancellation requests or verified refund continuations can be approved.");
       }
       if (cancellation.carrierConfirmationRequired !== false && !input.carrierConfirmed) {
         throw new ShipmentCancellationError(400, "Confirm carrier cancellation before completing the refund.");
@@ -783,8 +866,10 @@ export async function approveShipmentCancellation(input: {
         throw new ShipmentCancellationError(404, "Cancellation request not found.");
       }
 
-      const gate = await cancellationGate(cancellation.shipmentDraftId, "ADMIN", session);
-      if (!gate.allowed) throw new ShipmentCancellationError(409, gate.message);
+      if (!transactionVerifiedContinuation) {
+        const gate = await cancellationGate(cancellation.shipmentDraftId, "ADMIN", session);
+        if (!gate.allowed) throw new ShipmentCancellationError(409, gate.message);
+      }
       const pendingAmendment = await ShipmentAmendment.exists({
         shipmentDraftId: cancellation.shipmentDraftId,
         status: { $in: ["REQUESTED", "AWAITING_PAYMENT", "PAYMENT_SECURED"] }
@@ -813,6 +898,7 @@ export async function approveShipmentCancellation(input: {
         status: "COMPLETED"
       }).session(session).exec();
       const legacyWalletFunding = prepaidFunding?.source === "BUSINESS_WALLET";
+      const staticQrFunding = prepaidFunding?.source === "STATIC_QR";
       const businessCharge = await ShipmentCharge.exists({
         shipmentDraftId: cancellation.shipmentDraftId,
         paymentSource: "BUSINESS_ACCOUNT"
@@ -838,7 +924,7 @@ export async function approveShipmentCancellation(input: {
         if (!cashReceipt) throw new ShipmentCancellationError(409, "The original cash receipt could not be found for refund reconciliation.");
       }
 
-      if ((counterCharge || cashReceipt || legacyWalletFunding) && amounts.refundableAmountMinor > 0) {
+      if ((counterCharge || cashReceipt || legacyWalletFunding || staticQrFunding) && amounts.refundableAmountMinor > 0) {
         if (!input.refundPayout) {
           throw new ShipmentCancellationError(
             400,
@@ -871,6 +957,18 @@ export async function approveShipmentCancellation(input: {
           } else {
             await CounterPayment.create([refundPayment], { session });
           }
+        } else if (staticQrFunding) {
+          await CounterPayment.create([{
+            shipmentDraftId: cancellation.shipmentDraftId,
+            branchId: cancellation.branchId,
+            direction: "REFUNDED",
+            amountMinor: amounts.refundableAmountMinor,
+            method: input.refundPayout.method,
+            reference: input.refundPayout.reference ?? "",
+            note: input.refundPayout.note ?? "",
+            recordedBy: input.reviewedBy,
+            recordedAt: new Date()
+          }], { session });
         } else if (cashReceipt) {
           await CashAllocationEvent.create([{
             cashReceiptId: cashReceipt!._id as mongoose.Types.ObjectId,
@@ -1133,17 +1231,19 @@ export async function approveShipmentCancellation(input: {
         { $set: { customerChargeStatus: "REVERSED" } },
         { runValidators: true, session }
       ).exec();
-      await ShipmentEvent.create([{
-        shipmentDraftId: cancellation.shipmentDraftId,
-        dpdShipmentId: cancellation.dpdShipmentId,
-        status: "SHIPMENT_CANCELLED",
-        note: operatorCancellation
-          ? "Shipment cancelled after operator review."
-          : "Shipment cancelled after Swiftline review and carrier confirmation.",
-        customerVisible: true,
-        createdBy: input.reviewedBy,
-        eventAt: issuedAt
-      }], { session });
+      if (!transactionVerifiedContinuation) {
+        await ShipmentEvent.create([{
+          shipmentDraftId: cancellation.shipmentDraftId,
+          dpdShipmentId: cancellation.dpdShipmentId,
+          status: "SHIPMENT_CANCELLED",
+          note: operatorCancellation
+            ? "Shipment cancelled after operator review."
+            : "Shipment cancelled after Swiftline review and carrier confirmation.",
+          customerVisible: true,
+          createdBy: input.reviewedBy,
+          eventAt: issuedAt
+        }], { session });
+      }
 
       cancellation.status = "COMPLETED";
       cancellation.approvedFeeBaseMinor = amounts.feeBaseMinor;
@@ -1233,6 +1333,41 @@ export async function approveShipmentCancellation(input: {
   } finally {
     await session.endSession();
   }
+}
+
+/**
+ * Continues a cancellation whose offline refund payout has been independently
+ * verified. It reuses the normal approval transaction so credit notes, invoice
+ * voiding, and profit snapshots are produced exactly once.
+ */
+export async function completeVerifiedCancellationRefund(payout: IShipmentRefundPayout) {
+  if (payout.purpose !== "CANCELLATION" || payout.status !== "VERIFIED" || !payout.cancellationId) {
+    throw new ShipmentCancellationError(409, "Only a verified cancellation refund payout can complete the cancellation.");
+  }
+  const cancellation = await ShipmentCancellation.findById(payout.cancellationId).exec();
+  if (!cancellation) throw new ShipmentCancellationError(404, "Cancellation request not found.");
+  if (cancellation.status === "COMPLETED") return cancellation;
+  if (cancellation.status !== "AWAITING_REFUND_VERIFICATION"
+    || String(cancellation.refundPayoutId) !== String(payout._id)) {
+    throw new ShipmentCancellationError(409, "This cancellation is not awaiting this verified refund payout.");
+  }
+  const reviewedBy = payout.verifiedBy ?? payout.recordedBy;
+  return approveShipmentCancellation({
+    cancellationId: cancellation._id as mongoose.Types.ObjectId,
+    reviewedBy,
+    feeBaseMinor: cancellation.approvedFeeBaseMinor ?? cancellation.requestedFeeBaseMinor,
+    feeReason: cancellation.feeReason,
+    carrierConfirmed: true,
+    settlementConfirmed: true,
+    carrierReference: cancellation.carrierReference,
+    reviewNote: cancellation.reviewNote,
+    refundPayout: {
+      method: payout.method,
+      reference: payout.reference,
+      note: payout.note
+    },
+    verifiedRefundPayoutId: payout._id as mongoose.Types.ObjectId
+  });
 }
 
 export async function cancelShipmentDirectly(input: {

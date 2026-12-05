@@ -12,18 +12,22 @@ A legacy wallet-funded shipment can still be cancelled, but its refund must be r
 
 | Booking type | Accepted funding | Shipment creation gate |
 | --- | --- | --- |
-| Client DPD booking | Direct Razorpay only | Server-verified capture before booking |
-| Staff DPD booking | Direct Razorpay or finalized shipment cash receipt | Server-verified capture/receipt before booking |
-| Individual/public booking | Public Razorpay capture | Provider capture confirmed before booking |
+| Client DPD booking | Static QR payment reference | Shipment is created with payment pending verification |
+| Staff DPD booking | Static QR payment reference or finalized physical-cash receipt | QR reference verified or cash receipt finalized before booking |
+| Individual/public booking | Static QR payment reference | Shipment is created with payment pending verification |
 | Operator workspace | Existing operator credit/counter flow | Unchanged and isolated from Swiftline wallet removal |
 
 Client and staff requests cannot supply a trusted amount, payment status, or wallet balance. The server recalculates the current charge and checks the payment intent or finalized receipt, account, branch, price, and shipment before creating the carrier booking.
 
 If a carrier response is uncertain after funds are secured, booking stays in review and funds are not silently released or charged again.
 
-## Razorpay payments
+## Historical Razorpay records
 
-Direct and public bookings use Razorpay Checkout. Signature verification is followed by server-side payment reconciliation; the webhook processes capture, failure, and refund events. Replayed provider events and client retries use stable idempotency keys. A captured intent is allocated to one shipment and cannot be reused.
+Legacy Razorpay models, enums, provider/webhook plumbing, and settled historical records are retained for audit/read access. New client, staff, and public shipment bookings/amendments/cancellations do not initiate Razorpay flows. Operator payment flows are unchanged.
+
+## Static QR payments
+
+Customers submit the exact amount and UTR/reference after paying to the configured static QR account. Submission creates an auditable payment attempt and a branch-scoped staff notification; it does not mark the shipment or amendment paid. Operations verifies the UTR and exact amount in **QR Payment Verification**. Rejected references remain in history and can be corrected with a new attempt.
 
 ## Staff shipment cash receipts
 
@@ -37,17 +41,21 @@ A saved draft does not authorize booking. Standalone receipts are separate staff
 
 ## Amendments
 
-- An increase must be secured by direct Razorpay before approval. Individual and public amendments use their own payment sources.
-- A reduction is refunded to the captured Razorpay payment where possible. Refunds are cumulative and idempotent; over-refunds are rejected.
-- If no captured online payment can cover a reduction, approval is blocked until staff record a manual refund.
+- An increase must be paid by static QR (or a staff-finalized physical-cash receipt) before staff approval. QR UTR submission enters the QR verification queue; the amendment remains unapplied until staff verifies the exact amount.
+- Amendment QR/cash approval secures only the amendment; it does not update booking funding, shipment charge, or the original invoice.
+- A reduction/rejection requiring a refund waits for a recorded offline payout to be verified in **Refund Verification** before the amendment is applied/rejected.
 - Pending amendments block cancellation settlement.
+
+## Offline payment migration
+
+The offline-payment index/backfill audit is read-only. Run `npm run audit:offline-payment-indexes -- --database <database-name>` from `backend/` to check for legacy QR attempt indexes. If one is reported, verify the connection targets the intended non-production database and take the normal backup before applying `npm run migrate:offline-payment-indexes -- --database <database-name>`. Apply mode is restricted to non-production environments until it is wired into the separately authorized production migration procedure. Do not apply it to production using application credentials.
 
 ## Cancellations
 
 Cancellation approval checks the active invoice, shipment status, carrier confirmation, pending amendments, and refund amount before financial changes.
 
-- Direct/public Razorpay shipments are refunded through captured payment sources using a stored allocation plan. Approval completes only after every planned provider refund is confirmed.
-- Cash-receipt and walk-in/counter shipments require staff to record the offline payout method and reference.
+- QR-paid and cash-receipt shipments require staff to record an offline refund payout and have it verified before financial closure.
+- Refund payout methods are cash, UPI, bank transfer, card, and cheque. Non-cash payouts require a reference; actor and timestamp audit fields are retained.
 - Legacy wallet-funded shipments require an offline payout record and are stored as `MANUAL_REFUNDED`, never as a wallet credit.
 - If the reviewed fee leaves no refundable amount, no payout is required.
 
@@ -69,4 +77,4 @@ Swiftline prepaid booking does not consult old credit balances or statements. Hi
 - Integration tests use an explicitly configured test database.
 - A successful local build or test suite does not prove provider configuration, email delivery, carrier behavior, or deployment readiness.
 
-See `WALLET_REMOVAL_FINAL_REPORT.md` for verification evidence and `WALLET_REMOVAL_MANUAL_TEST_GUIDE.md` for staging acceptance steps.
+See `WALLET_REMOVAL_FINAL_REPORT.md` for verification evidence, `WALLET_REMOVAL_MANUAL_TEST_GUIDE.md` for the prepaid release checks, and `docs/amendment-cancellation-manual-test-guide.md` for manual amendment/cancellation acceptance steps.

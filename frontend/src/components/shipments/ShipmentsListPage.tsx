@@ -56,7 +56,8 @@ import {
   type DpdLabelStatus,
   type ShipmentAudience,
   type ShipmentListItem,
-  type ShipmentListPagination
+  type ShipmentListPagination,
+  type ShipmentPaymentStatus
 } from "@/lib/shipmentsList";
 
 type ShipmentWeightRange = "lt10" | "gt10";
@@ -185,6 +186,21 @@ function formatMoney(shipment: ShipmentListItem) {
     currency: shipment.shipmentInvoice.currency,
     minimumFractionDigits: 2
   }).format(shipment.shipmentInvoice.chargeableAmountMinor / 100);
+}
+
+function formatShipmentPaymentStatus(status: ShipmentPaymentStatus) {
+  switch (status) {
+    case "PAID":
+      return "Payment Verified";
+    case "PENDING_VERIFICATION":
+      return "Payment Pending";
+    case "PARTIALLY_PAID":
+      return "Partially Paid";
+    case "VOID":
+      return "Payment Voided";
+    case "UNPAID":
+      return "Payment Unpaid";
+  }
 }
 
 function formatTotalWeight(value: number) {
@@ -2140,6 +2156,13 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
                       {audience === "admin" ? (
                         <p className="mt-0.5 text-xs font-medium text-slate-500">
                           {formatTotalWeight(shipment.weightKg)} total
+                        </p>
+                      ) : null}
+                      {shipment.shipmentInvoice?.paymentStatus ? (
+                        <p className={`mt-0.5 text-xs font-semibold ${
+                          shipment.shipmentInvoice.paymentStatus === "PAID" ? "text-emerald-700" : "text-red-700"
+                        }`}>
+                          {formatShipmentPaymentStatus(shipment.shipmentInvoice.paymentStatus)}
                         </p>
                       ) : null}
                     </td>

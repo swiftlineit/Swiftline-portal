@@ -31,11 +31,8 @@ import { attachUser, requireRole } from "../middleware/auth.middleware.js";
 import { aadhaarOcrUpload } from "../middleware/aadhaarOcrUpload.middleware.js";
 import { requireAadhaarOcrFeatureEnabled } from "../middleware/aadhaarOcrFeature.middleware.js";
 import { shipmentKycUpload } from "../middleware/shipmentKycUpload.middleware.js";
-import {
-  createStaffShipmentDirectPayment,
-  verifyStaffShipmentDirectPayment
-} from "../controllers/shipmentDirectPayment.controller.js";
 import { downloadStaffCashReceiptPdf, getStaffCashReceipt, saveStaffCashReceiptDraft } from "../controllers/cashReceipt.controller.js";
+import { getStaffShipmentQrPayment, submitStaffShipmentQrPayment } from "../controllers/shipmentQrPayment.controller.js";
 
 export const shipmentDraftRouter = Router();
 
@@ -64,8 +61,8 @@ shipmentDraftRouter.get("/:id/rate-card-context", requireOperations, getShipment
 // POST because the booking form prices the values it currently holds, which are
 // sent in the body. Nothing is written.
 shipmentDraftRouter.post("/:id/cost-estimate", requireOperations, getShipmentDraftCostEstimate);
-shipmentDraftRouter.post("/:id/direct-payment", requireOperations, createStaffShipmentDirectPayment);
-shipmentDraftRouter.post("/:id/direct-payment/verify", requireOperations, verifyStaffShipmentDirectPayment);
+shipmentDraftRouter.get("/:id/qr-payment", requireOperations, getStaffShipmentQrPayment);
+shipmentDraftRouter.post("/:id/qr-payment", requireOperations, submitStaffShipmentQrPayment);
 shipmentDraftRouter.get("/:id/cash-receipt", requireOperations, getStaffCashReceipt);
 shipmentDraftRouter.put("/:id/cash-receipt", requireOperations, saveStaffCashReceiptDraft);
 shipmentDraftRouter.get("/:id/cash-receipt/pdf", requireOperations, downloadStaffCashReceiptPdf);

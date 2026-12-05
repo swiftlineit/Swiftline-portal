@@ -32,7 +32,7 @@ type Props = {
   paymentRequired?: boolean;
   onPreview: (input: ShipmentAmendmentInput) => Promise<ShipmentAmendmentPreview>;
   onSubmit: (input: ShipmentAmendmentInput) => Promise<ShipmentAmendment | void>;
-  onSecurePayment?: (amendment: ShipmentAmendment, preview: ShipmentAmendmentPreview) => Promise<void>;
+  onSecurePayment?: (amendment: ShipmentAmendment, preview: ShipmentAmendmentPreview) => Promise<boolean>;
   onLoadPendingAmendment?: () => Promise<ShipmentAmendment | null>;
 };
 
@@ -255,14 +255,15 @@ export default function ShipmentAmendmentPanel({
       }
       setFormError("");
       try {
-        await onSecurePayment(pendingPaymentAmendment, pendingPaymentPreview);
-        setActiveAmendment({ ...pendingPaymentAmendment, status: "PAYMENT_SECURED", paymentStatus: "SECURED" });
-        setPendingPaymentAmendment(null);
-        setPendingPaymentPreview(null);
+        const submitted = await onSecurePayment(pendingPaymentAmendment, pendingPaymentPreview);
+        if (!submitted) {
+          toast.info("The amendment is saved, but payment was not submitted. Enter the UTR to send it for verification.");
+          return;
+        }
+        setActiveAmendment({ ...pendingPaymentAmendment, paymentStatus: "PENDING_VERIFICATION" });
+        setPendingPaymentAmendment({ ...pendingPaymentAmendment, paymentStatus: "PENDING_VERIFICATION" });
         setOpen(false);
-        setReason("");
-        setPreview(null);
-        toast.success("Amendment payment secured. The request is waiting for staff review.");
+        toast.info("Payment reference submitted. The amendment is waiting for staff verification.");
       } catch (error) {
         const message = error instanceof Error ? error.message : "Amendment payment is still pending.";
         setFormError(message);
@@ -292,17 +293,26 @@ export default function ShipmentAmendmentPanel({
         }
         setPendingPaymentAmendment(amendment);
         setPendingPaymentPreview(preview);
-        await onSecurePayment(amendment, preview);
-        setActiveAmendment({ ...amendment, status: "PAYMENT_SECURED", paymentStatus: "SECURED" });
-        setPendingPaymentAmendment(null);
-        setPendingPaymentPreview(null);
+        const submitted = await onSecurePayment(amendment, preview);
+        if (!submitted) {
+          setActiveAmendment(amendment);
+          toast.info("The amendment is saved, but payment was not submitted. Enter the UTR to send it for verification.");
+          return;
+        }
+        const awaitingVerification = { ...amendment, paymentStatus: "PENDING_VERIFICATION" as const };
+        setActiveAmendment(awaitingVerification);
+        setPendingPaymentAmendment(awaitingVerification);
+        toast.info("Payment reference submitted. The amendment is waiting for staff verification.");
+        return;
       }
       setOpen(false);
       setReason("");
       setPreview(null);
-      toast.success(paymentRequired && preview.fundingPreview.deltaAmountMinor > 0
-        ? "Amendment payment secured. The request is waiting for staff review."
-        : "Amendment request submitted successfully.");
+      if (paymentRequired && preview.fundingPreview.deltaAmountMinor < 0) {
+        toast.info("Amendment request submitted. Any refund must be recorded in Amendments review and verified before this reduction can be applied.");
+      } else {
+        toast.success("Amendment request submitted successfully.");
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to submit the amendment request.";
       setFormError(message);
@@ -324,18 +334,24 @@ export default function ShipmentAmendmentPanel({
         <button
           type="button"
           onClick={() => setOpen((current) => !current)}
-          disabled={!canAmend || busy || Boolean(activeAmendment && activeAmendment.status !== "AWAITING_PAYMENT")}
+          disabled={!canAmend || busy
+            || Boolean(activeAmendment && activeAmendment.status !== "AWAITING_PAYMENT")
+            || activeAmendment?.paymentStatus === "PENDING_VERIFICATION"}
           className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-blue-900 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400"
         >
           {pendingPaymentAmendment ? <FiCreditCard aria-hidden="true" className="h-4 w-4" /> : null}
-          {pendingPaymentAmendment ? "Secure payment" : activeAmendment ? "Request in progress" : open ? "Close" : "Request Amendment"}
+          {activeAmendment?.paymentStatus === "PENDING_VERIFICATION"
+            ? "Payment verification pending"
+            : pendingPaymentAmendment ? "Submit payment reference" : activeAmendment ? "Request in progress" : open ? "Close" : "Request Amendment"}
         </button>
       </div>
 
       {activeAmendment ? (
         <div className="border-b border-blue-100 bg-blue-50 px-5 py-3 text-sm text-blue-950" role="status">
-          {activeAmendment.status === "AWAITING_PAYMENT"
-            ? "This amendment is waiting for online payment. Complete payment to continue."
+          {activeAmendment.status === "AWAITING_PAYMENT" && activeAmendment.paymentStatus === "PENDING_VERIFICATION"
+            ? "Your payment reference was submitted. Staff must verify the UTR before this amendment can be approved."
+            : activeAmendment.status === "AWAITING_PAYMENT"
+              ? "This amendment is saved but has not been submitted for review. Submit payment and its UTR to continue."
             : activeAmendment.status === "PAYMENT_SECURED"
               ? "Payment is secured. This amendment is waiting for staff review."
               : "An amendment request is already waiting for staff review."}
@@ -350,7 +366,9 @@ export default function ShipmentAmendmentPanel({
         <div className="space-y-5 p-5">
           {pendingPaymentAmendment ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
-              {pendingPaymentAmountMinor > 0
+              {pendingPaymentAmendment.paymentStatus === "PENDING_VERIFICATION"
+                ? "The payment reference has been submitted and is waiting for staff verification."
+                : pendingPaymentAmountMinor > 0
                 ? `${formatMinorAmount(pendingPaymentAmountMinor)} is due for this saved amendment. This payment will not change if you edit the form.`
                 : "This amendment is saved and waiting for review."}
             </div>
@@ -512,18 +530,21 @@ export default function ShipmentAmendmentPanel({
             <button
               type="button"
               onClick={() => void submitAmendment()}
-              disabled={busy || previewBusy || (!pendingPaymentAmendment && (!preview || !preview.fundingPreview.canFund))}
+              disabled={busy || previewBusy
+                || pendingPaymentAmendment?.paymentStatus === "PENDING_VERIFICATION"
+                || (!pendingPaymentAmendment && (!preview || !preview.fundingPreview.canFund))}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-blue-900 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {pendingPaymentAmendment || (paymentRequired && (preview?.fundingPreview.deltaAmountMinor ?? 0) > 0) ? (
                 <FiCreditCard aria-hidden="true" className="h-4 w-4" />
               ) : null}
-              {busy ? "Saving..." : pendingPaymentAmendment ? "Retry Payment" : paymentRequired && (preview?.fundingPreview.deltaAmountMinor ?? 0) > 0 ? "Submit and Pay" : "Submit Request"}
+              {busy ? "Saving..." : pendingPaymentAmendment?.paymentStatus === "PENDING_VERIFICATION"
+                ? "Verification pending"
+                : pendingPaymentAmendment ? "Retry Payment" : paymentRequired && (preview?.fundingPreview.deltaAmountMinor ?? 0) > 0 ? "Submit and Pay" : "Submit Request"}
             </button>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              disabled={Boolean(pendingPaymentAmendment)}
               className="h-10 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:border-slate-500"
             >
               Cancel

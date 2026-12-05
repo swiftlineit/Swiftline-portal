@@ -20,15 +20,19 @@ export type ActivityBusinessAccount = {
 export type ActivityRow = {
   id: string;
   action: string;
+  actionDisplayKey: string;
   actionLabel: string;
   module: string;
   moduleLabel: string;
   entityType: string;
+  entityTypeLabel: string;
   entityId: string;
   performedAt: string;
   actor: ActivityActor;
   businessAccount: ActivityBusinessAccount | null;
   metadata: Record<string, unknown>;
+  entityReference?: string;
+  entityHref?: string;
 };
 
 export type ActivityActionMeta = {

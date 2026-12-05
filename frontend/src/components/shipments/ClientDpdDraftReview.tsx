@@ -137,12 +137,9 @@ import BookingPausedNotice from "@/components/booking/BookingPausedNotice";
 import { isCountryPaused, listClientBookingPauses, type BookingPause } from "@/lib/bookingPause";
 import {
   clearShipmentPaymentIdempotencyKey,
-  createDirectShipmentPayment,
-  openShipmentRazorpayCheckout,
-  verifyDirectShipmentPayment,
-  type ShipmentPaymentIntent
+  type ShipmentQrPayment
 } from "@/lib/shipmentPayments";
-import type { RazorpayPublicConfig } from "@/lib/clientDashboard";
+import { StaticQrPaymentDialog } from "@/components/payments/StaticQrPaymentDialog";
 
 /** The booking-panel action currently running; the two booking values are the
  *  provider each button books with. Null when the page is idle. */
@@ -475,7 +472,9 @@ export default function ClientDpdDraftReview({
   const [counterMethod, setCounterMethod] = useState<CounterPaymentInput["method"]>("CASH");
   const [counterReference, setCounterReference] = useState("");
   const [counterNote, setCounterNote] = useState("");
-  const [capturedDirectPayment, setCapturedDirectPayment] = useState<ShipmentPaymentIntent | null>(null);
+  const [qrPayment, setQrPayment] = useState<ShipmentQrPayment | null>(null);
+  const [qrDialogOpen, setQrDialogOpen] = useState(false);
+  const [qrSkipDpdLabel, setQrSkipDpdLabel] = useState(false);
 
   // Customs route for the shipment. Drafts saved before CSB selection existed
   // read as CSB-IV, matching how the backend prices them.
@@ -1217,7 +1216,9 @@ export default function ClientDpdDraftReview({
     // Supplied when re-booking after the customer accepted a changed price.
     acceptedPricingHash = costEstimate?.pricingHash,
     // Set by the explicit "without DPD label" action.
-    skipDpdLabel = false
+    skipDpdLabel = false,
+    paymentSource: "STATIC_QR" = "STATIC_QR",
+    qrPaymentOverride?: ShipmentQrPayment
   ) {
     if (!draft) return;
 
@@ -1331,49 +1332,31 @@ export default function ClientDpdDraftReview({
         result = await createOperatorShipment(operatorSlug, currentDraft._id, acceptedPricingHash ?? costEstimate.pricingHash, counterPayment);
       } else {
         const pricingHash = acceptedPricingHash ?? costEstimate.pricingHash;
-        let intent: { payment: ShipmentPaymentIntent; razorpay: RazorpayPublicConfig | null } | null = capturedDirectPayment?.pricingHash === pricingHash
-          && ["CAPTURED", "ALLOCATED"].includes(capturedDirectPayment.status)
-          ? { payment: capturedDirectPayment, razorpay: null }
-          : null;
-        if (!intent) {
-          setPendingAction("PAYMENT");
-          const order = await createDirectShipmentPayment({
-            audience: "client",
-            shipmentDraftId: currentDraft._id,
-            acceptedPricingHash: pricingHash,
-            skipDpdLabel
+        if (paymentSource === "STATIC_QR") {
+          const submitted = qrPaymentOverride ?? (qrPayment?.pricingHash === pricingHash ? qrPayment : null);
+          if (!submitted) {
+            setPendingAction(null);
+            setQrSkipDpdLabel(skipDpdLabel);
+            setQrDialogOpen(true);
+            return;
+          }
+          result = await createClientShipment(currentDraft._id, pricingHash, skipDpdLabel, {
+            paymentSource: "STATIC_QR",
+            fundingReferenceId: submitted.id
           });
-          if (!order.payment.razorpayOrderId) {
-            throw new Error("Payment order creation is still processing. Try again shortly.");
-          }
-          if (!["CAPTURED", "ALLOCATED"].includes(order.payment.status)) {
-            const checkoutResponse = await openShipmentRazorpayCheckout({
-              razorpay: order.razorpay,
-              payment: order.payment,
-              prefill: { name: user?.name, email: user?.email, contact: contactForm.mobileNumber }
-            });
-            const verified = await verifyDirectShipmentPayment({
-              audience: "client",
-              shipmentDraftId: currentDraft._id,
-              ...checkoutResponse,
-              skipDpdLabel
-            });
-            intent = { payment: verified.payment, razorpay: order.razorpay };
-            setPendingAction(skipDpdLabel ? "BOOKING_NO_DPD" : "BOOKING");
-          } else {
-            intent = { payment: order.payment, razorpay: order.razorpay };
-          }
+          clearShipmentPaymentIdempotencyKey(currentDraft._id, pricingHash);
+          setQrPayment(null);
+          setPriceChange(null);
+          setNotice("Shipment booked. Payment verification is pending; operations will confirm your UTR.");
+          toast.success("Shipment booked. Payment verification is pending.");
+          router.push(operatorSlug
+            ? `/portal/${encodeURIComponent(operatorSlug)}/shipments/${currentDraft._id}`
+            : `/client/shipments/${currentDraft._id}`);
+          return;
         }
-        if (!intent || !["CAPTURED", "ALLOCATED"].includes(intent.payment.status)) {
-          throw new Error("Payment is not confirmed yet. Booking can continue after payment confirmation.");
-        }
-        setCapturedDirectPayment(intent.payment);
-        result = await createClientShipment(currentDraft._id, pricingHash, skipDpdLabel, {
-          paymentSource: "DIRECT_RAZORPAY",
-          fundingReferenceId: intent.payment.id
-        });
-        clearShipmentPaymentIdempotencyKey(currentDraft._id, pricingHash);
-        setCapturedDirectPayment(null);
+      }
+      if (!result) {
+        throw new Error("The shipment could not be created.");
       }
       setPriceChange(null);
       setNotice(result.reused ? "Existing shipment label found for this draft." : "Shipment request created.");
@@ -1892,10 +1875,9 @@ export default function ClientDpdDraftReview({
                 ) : null}
                 {!operatorSlug ? (
                   <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-3">
-                    <p className="text-sm font-semibold text-blue-950">Payment is required before booking</p>
-                    {capturedDirectPayment && capturedDirectPayment.pricingHash === costEstimate?.pricingHash && capturedDirectPayment.status === "CAPTURED" ? (
-                      <p className="mt-2 text-xs font-semibold text-emerald-800">Payment confirmed. Complete the booking below.</p>
-                    ) : null}
+                    <p className="text-sm font-semibold text-blue-950">Pay by UPI QR, then book</p>
+                    <p className="mt-1 text-xs leading-5 text-blue-900">Scan the branch QR, enter your UTR, and book immediately. Payment verification stays pending until operations confirms it.</p>
+                    {qrPayment ? <p className="mt-2 text-xs font-semibold text-emerald-800">Reference {qrPayment.utr} saved. Continue booking below.</p> : null}
                   </div>
                 ) : null}
                 {isCurrentCountryPaused ? (
@@ -1912,20 +1894,20 @@ export default function ClientDpdDraftReview({
                 {!clientDpdBookingDisabled ? (
                   <button
                     type="button"
-                    onClick={() => void handleCreateLabel()}
+                    onClick={() => void (operatorSlug ? handleCreateLabel() : handleCreateLabel(undefined, false, "STATIC_QR"))}
                     disabled={busy || isCurrentCountryPaused || (!operatorSlug && !shipperDeclarationAccepted)}
                     title={isCurrentCountryPaused ? "Booking paused for this destination" : undefined}
                     className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-900 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400"
                   >
                     {!operatorSlug ? <FiCreditCard aria-hidden="true" className="h-4 w-4" /> : null}
-                    {pendingAction === "BOOKING" ? "Processing..." : pendingAction === "PAYMENT" ? "Confirming payment..." : operatorSlug ? "Book Shipment" : "Pay & Book Shipment"}
+                    {pendingAction === "BOOKING" ? "Processing..." : pendingAction === "PAYMENT" ? "Confirming payment..." : operatorSlug ? "Book Shipment" : "Pay by UPI QR & Book"}
                   </button>
                 ) : null}
                 {/* Available as an explicit alternative for destinations where DPD labels apply. */}
                 {!operatorSlug && dpdLabelDestination ? (
                   <button
                     type="button"
-                    onClick={() => void handleCreateLabel(undefined, true)}
+                    onClick={() => void handleCreateLabel(undefined, true, "STATIC_QR")}
                     disabled={busy || isCurrentCountryPaused || !shipperDeclarationAccepted}
                     title={isCurrentCountryPaused ? "Booking paused for this destination" : undefined}
                     className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-white px-4 text-sm font-semibold text-amber-900 transition hover:border-amber-500 hover:bg-amber-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-amber-800"
@@ -2008,6 +1990,21 @@ export default function ClientDpdDraftReview({
             type={addressBookPicker}
             onClose={() => setAddressBookPicker(null)}
             onSelect={(entry) => { applySavedAddress(entry, true); }}
+          />
+        ) : null}
+
+        {!operatorSlug && draft ? (
+          <StaticQrPaymentDialog
+            open={qrDialogOpen}
+            onClose={() => setQrDialogOpen(false)}
+            audience="client"
+            shipmentDraftId={draft._id}
+            pricingHash={costEstimate?.pricingHash ?? ""}
+            onSubmitted={async (payment) => {
+              setQrPayment(payment);
+              setQrDialogOpen(false);
+              await handleCreateLabel(undefined, qrSkipDpdLabel, "STATIC_QR", payment);
+            }}
           />
         ) : null}
       </div>

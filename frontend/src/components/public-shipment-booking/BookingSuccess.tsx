@@ -8,6 +8,7 @@ import {
   startPublicBooking,
   type PublicBooking,
 } from "@/lib/publicShipmentBooking";
+import { PublicStaticQrPaymentDialog } from "@/components/payments/StaticQrPaymentDialog";
 
 export default function BookingSuccess({
   booking,
@@ -18,7 +19,9 @@ export default function BookingSuccess({
 }) {
   const shipment = booking.shipment;
   const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : "";
+  const paymentRejected = booking.paymentVerificationStatus === "REJECTED";
   const [startingNewBooking, setStartingNewBooking] = useState(false);
+  const [retryingPayment, setRetryingPayment] = useState(false);
 
   async function startAnotherBooking() {
     if (startingNewBooking) return;
@@ -43,16 +46,28 @@ export default function BookingSuccess({
       >
         ✓
       </div>
-      <p className="mt-5 text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">
-        Payment received · Shipment booked
+      <p className={`mt-5 text-xs font-bold uppercase tracking-[0.16em] ${paymentRejected ? "text-rose-700" : "text-emerald-700"}`}>
+        {paymentRejected ? "Payment rejected - action needed" : booking.paymentPendingVerification ? "Shipment booked - payment pending verification" : "Payment received - Shipment booked"}
       </p>
       <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950">
-        Your shipment is ready
+        {paymentRejected ? "We could not verify this payment" : "Your shipment is ready"}
       </h1>
       <p className="mt-3 text-sm leading-6 text-slate-600">
-        We sent the invoice, payment receipt, tracking link and Swiftline parcel
-        labels to your sender email.
+        {paymentRejected
+          ? "Your shipment is booked, but the UPI reference could not be matched. Contact Swiftline support with your UTR before the shipment is cancelled."
+          : booking.paymentPendingVerification
+            ? "We sent the invoice, tracking link and Swiftline parcel labels to your sender email. Operations is verifying your UPI reference; no further payment is needed."
+            : "We sent the invoice, payment receipt, tracking link and Swiftline parcel labels to your sender email."}
       </p>
+      {paymentRejected ? (
+        <div className="mx-auto mt-4 max-w-lg rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-950">
+          Payment was <strong>not verified</strong>. {booking.paymentRejectionReason || "The branch could not match this reference to its bank statement."} Submit the correct UTR below, or contact support.
+        </div>
+      ) : booking.paymentPendingVerification ? (
+        <div className="mx-auto mt-4 max-w-lg rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
+          Payment is marked <strong>pending verification</strong>. Keep your UTR handy. We will notify you after the branch bank account confirms the transfer.
+        </div>
+      ) : null}
       <div className="mx-auto mt-6 max-w-md rounded-xl bg-slate-50 p-5 text-center">
         <p className="text-xs font-semibold text-slate-500">
           AWB / tracking number
@@ -89,17 +104,34 @@ export default function BookingSuccess({
         >
           Download Swiftline labels
         </Link>
-        <button
-          type="button"
-          onClick={startAnotherBooking}
-          disabled={startingNewBooking}
-          className="inline-flex h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 transition hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
-        >
-          {startingNewBooking
-            ? "Starting new booking…"
-            : "Back to book shipment"}
-        </button>
+        {paymentRejected ? (
+          <button
+            type="button"
+            onClick={() => setRetryingPayment(true)}
+            className="inline-flex h-11 items-center justify-center rounded-lg border border-[#0D1282] bg-white px-4 text-sm font-bold text-[#0D1282] transition hover:bg-slate-50"
+          >
+            Submit corrected UTR
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={startAnotherBooking}
+            disabled={startingNewBooking}
+            className="inline-flex h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 transition hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+          >
+            {startingNewBooking
+              ? "Starting new booking�?�"
+              : "Back to book shipment"}
+          </button>
+        )}
       </div>
+      {paymentRejected ? (
+        <PublicStaticQrPaymentDialog
+          open={retryingPayment}
+          onClose={() => setRetryingPayment(false)}
+          onBooked={() => window.location.reload()}
+        />
+      ) : null}
       <p className="mt-5 text-xs leading-5 text-slate-500">
         Changes, cancellations and rebooking are handled by Swiftline staff. Do
         not create another payment for the same booking.

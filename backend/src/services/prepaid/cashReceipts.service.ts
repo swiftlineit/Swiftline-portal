@@ -131,6 +131,7 @@ export async function saveCashReceiptDraft(input: {
 
   const existingReceipt = await CashReceipt.findOne({
     shipmentDraftId: context.draft._id,
+    receiptPurpose: "SHIPMENT_BOOKING",
     status: { $in: ["DRAFT", "FINALIZED"] }
   }).sort({ issuedAt: -1, updatedAt: -1 }).exec();
   if (existingReceipt?.status === "FINALIZED") {
@@ -186,7 +187,10 @@ export async function saveCashReceiptDraft(input: {
     businessAccountId: context.draft.businessAccountId,
     branchId: context.draft.branchId,
     shipmentDraftId: context.draft._id,
-    activeShipmentKey: String(context.draft._id),
+    receiptPurpose: "SHIPMENT_BOOKING",
+    amendmentId: null,
+    activeShipmentKey: `BOOKING:${String(context.draft._id)}`,
+    activeReceiptKey: `BOOKING:${String(context.draft._id)}`,
     pricingHash: context.pricingHash,
     pricingRevision: context.pricingRevision,
     totalReceivedMinor: input.totalReceivedMinor,

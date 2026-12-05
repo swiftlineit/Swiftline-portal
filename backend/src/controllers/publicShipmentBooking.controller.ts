@@ -11,9 +11,8 @@ import { streamObjectToResponse } from "../services/storage/storage.service.js";
 import { createShipmentInvoicePdf } from "../services/shipmentInvoicePdf.service.js";
 import { serializeShipmentInvoice } from "../services/shipmentInvoice.service.js";
 import {
-  confirmPublicPayment,
   createPublicBookingSession,
-  createPublicPaymentOrder,
+  createPublicQrPaymentAndBook,
   getPublicBookingFromRequest,
   PublicShipmentBookingError,
   quotePublicShipment,
@@ -22,14 +21,15 @@ import {
 } from "../services/publicShipmentBooking.service.js";
 import { publicShipmentDraftPayloadSchema, publicShipmentQuoteAcceptanceSchema } from "../services/publicShipmentBooking.validation.js";
 import { getPublicShipmentPolicySummary } from "../services/publicShipmentPolicies.service.js";
+import { getBranchPaymentQrOptions } from "../services/prepaid/shipmentQrPayments.service.js";
 import { verifyRecaptcha } from "../services/recaptcha.service.js";
 import { validateShipmentDraftFields } from "../services/shipmentValidation.service.js";
 import { formatSwiftlineParcelNumberForDisplay } from "../services/swiftlineTracking.service.js";
 
-const paymentConfirmationSchema = z.object({
-  razorpayOrderId: z.string().trim().min(1).max(100),
-  razorpayPaymentId: z.string().trim().min(1).max(100),
-  razorpaySignature: z.string().trim().min(1).max(256),
+const qrPaymentSchema = z.object({
+  utr: z.string().trim().min(4, "Enter the bank reference or UTR.").max(120),
+  amountPaidMinor: z.number().int().positive("Enter the amount you paid."),
+  skipDpdLabel: z.boolean().optional()
 });
 const documentTypeSchema = z.enum(shipmentKycDocumentTypeValues);
 
@@ -116,31 +116,37 @@ export async function createPublicShipmentQuote(request: Request, response: Resp
   }
 }
 
-export async function createPublicShipmentPaymentOrder(request: Request, response: Response) {
+export async function getPublicShipmentPaymentQr(request: Request, response: Response) {
   try {
     const { booking } = await getPublicBookingFromRequest(request);
-    const result = await createPublicPaymentOrder(booking._id as mongoose.Types.ObjectId);
-    return response.status(201).json({
+    if (!booking.branchId) throw new PublicShipmentBookingError("Shipment details were not found.", 404);
+    const qrAccounts = await getBranchPaymentQrOptions(booking.branchId);
+    if (!qrAccounts.length) {
+      throw new PublicShipmentBookingError("Static QR payment is not configured for this branch yet. Contact Swiftline.", 409, "QR_PAYMENT_UNAVAILABLE");
+    }
+    return response.status(200).json({
       success: true,
-      order: {
-        id: result.payment.razorpayOrderId,
-        amountMinor: result.payment.amountMinor,
-        currency: result.payment.currency,
-        keyId: result.keyId,
-        bookingReference: result.booking.publicReference,
-      },
+      qrAccounts,
+      amountMinor: booking.quoteAmountMinor,
+      currency: booking.quoteCurrency,
+      bookingReference: booking.publicReference
     });
   } catch (error) {
     return sendError(response, error);
   }
 }
 
-export async function confirmPublicShipmentPayment(request: Request, response: Response) {
+export async function submitPublicShipmentQrPayment(request: Request, response: Response) {
   try {
-    const { booking, rawToken } = await getPublicBookingFromRequest(request);
-    const data = paymentConfirmationSchema.parse(request.body);
-    const completed = await confirmPublicPayment({ bookingId: booking._id as mongoose.Types.ObjectId, ...data, rawStatusToken: rawToken });
-    if (!completed) throw new PublicShipmentBookingError("Booking could not be loaded after payment.", 500);
+    const { booking } = await getPublicBookingFromRequest(request);
+    const data = qrPaymentSchema.parse(request.body);
+    const idempotencyKey = request.header("Idempotency-Key")?.trim()
+      || `PUBLIC_QR:${String(booking._id)}:${booking.revision}`;
+    if (idempotencyKey.length > 160) throw new PublicShipmentBookingError("The payment request is invalid.", 400);
+    const completed = await createPublicQrPaymentAndBook(booking._id as mongoose.Types.ObjectId, {
+      ...data,
+      idempotencyKey
+    });
     return response.status(200).json({ success: true, booking: serializePublicBooking(completed) });
   } catch (error) {
     return sendError(response, error);

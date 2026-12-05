@@ -4,6 +4,7 @@ import { CashReceipt } from "../../models/cashReceipt.model.js";
 import { PublicShipmentPayment } from "../../models/publicShipmentPayment.model.js";
 import { ShipmentCharge } from "../../models/shipmentCharge.model.js";
 import { ShipmentDirectPayment } from "../../models/shipmentDirectPayment.model.js";
+import { ShipmentQrPayment } from "../../models/shipmentQrPayment.model.js";
 import { DpdShipment } from "../../models/dpdShipment.model.js";
 import { ShipmentInvoice } from "../../models/shipmentInvoice.model.js";
 import { ShipmentAmendment } from "../../models/shipmentAmendment.model.js";
@@ -21,7 +22,7 @@ type ShipmentDraftDocument = InstanceType<typeof ShipmentDraft>;
 
 // Wallet rows are historical only. They are still recognised when deciding
 // whether an already-booked shipment can display its labels.
-const RECOGNISED_FUNDING_SOURCES = ["BUSINESS_WALLET", "DIRECT_RAZORPAY", "CASH_RECEIPT", "PUBLIC_RAZORPAY"];
+const RECOGNISED_FUNDING_SOURCES = ["BUSINESS_WALLET", "DIRECT_RAZORPAY", "CASH_RECEIPT", "STATIC_QR", "PUBLIC_RAZORPAY"];
 
 function toMinor(pricing: ShipmentPricingEstimate) {
   const amountMinor = Math.round(pricing.totalAmount * 100);
@@ -39,6 +40,7 @@ function sourcePaymentSource(source: ShipmentFundingSource) {
     case "BUSINESS_WALLET": return "BUSINESS_WALLET" as const;
     case "DIRECT_RAZORPAY": return "DIRECT_RAZORPAY" as const;
     case "CASH_RECEIPT": return "CASH_RECEIPT" as const;
+    case "STATIC_QR": return "STATIC_QR" as const;
     case "PUBLIC_RAZORPAY": return "PUBLIC_RAZORPAY" as const;
     case "OPERATOR_LEGACY": return "BUSINESS_ACCOUNT" as const;
     case "TEST": return "TEST" as const;
@@ -73,8 +75,11 @@ async function createFundingAndCharge(input: {
   bookingAttemptId: string;
   createdBy: mongoose.Types.ObjectId;
   session: mongoose.ClientSession;
+  pendingVerification?: boolean;
 }) {
   const amountMinor = toMinor(input.pricing);
+  const fundingStatus = input.pendingVerification ? "PENDING_VERIFICATION" as const : "SECURED" as const;
+  const chargeStatus = input.pendingVerification ? "PENDING_VERIFICATION" as const : "RESERVED" as const;
   const fundingFields = {
     businessAccountId: input.draft.businessAccountId,
     branchId: input.draft.branchId,
@@ -85,7 +90,7 @@ async function createFundingAndCharge(input: {
     sourceReferenceId: input.sourceReferenceId ?? null,
     pricingHash: input.pricingHash,
     pricingRevision: pricingRevision(input.draft),
-    status: "SECURED" as const,
+    status: fundingStatus,
     bookingAttemptId: input.bookingAttemptId,
     securedBy: input.createdBy,
     securedAt: new Date()
@@ -131,7 +136,7 @@ async function createFundingAndCharge(input: {
         paymentSource: sourcePaymentSource(input.source),
         customerChargeMinor: amountMinor,
         customerCurrency: "INR",
-        customerChargeStatus: "RESERVED",
+        customerChargeStatus: chargeStatus,
         pricingSnapshot: input.pricing
       }
     },
@@ -151,7 +156,7 @@ export async function securePaidShipmentFunding(input: {
   draft: ShipmentDraftDocument;
   pricing: ShipmentPricingEstimate;
   pricingHash: string;
-  source: Extract<ShipmentFundingSource, "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "PUBLIC_RAZORPAY">;
+  source: Extract<ShipmentFundingSource, "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR" | "PUBLIC_RAZORPAY">;
   sourceReferenceId: mongoose.Types.ObjectId;
   bookingAttemptId: string;
   createdBy: mongoose.Types.ObjectId;
@@ -181,6 +186,18 @@ export async function securePaidShipmentFunding(input: {
           status: "CAPTURED"
         }).session(session).exec();
         if (!payment) throw new Error("Payment verification is pending. Your shipment can be confirmed after payment is captured.");
+      } else if (input.source === "STATIC_QR") {
+        const payment = await ShipmentQrPayment.findOne({
+          _id: input.sourceReferenceId,
+          shipmentDraftId: input.draft._id,
+          businessAccountId: input.draft.businessAccountId,
+          amountMinor,
+          currency: "INR",
+          pricingHash: input.pricingHash,
+          status: "SUBMITTED",
+          isActive: true
+        }).session(session).exec();
+        if (!payment) throw new Error("Payment verification is pending. Add the QR payment reference before booking.");
       } else if (input.source === "CASH_RECEIPT") {
         const receipt = await CashReceipt.findOne({
           _id: input.sourceReferenceId,
@@ -202,7 +219,11 @@ export async function securePaidShipmentFunding(input: {
         if (!payment) throw new Error("Payment verification is pending. Your shipment can be confirmed after payment is captured.");
       }
 
-      funding = await createFundingAndCharge({ ...input, session });
+      funding = await createFundingAndCharge({
+        ...input,
+        session,
+        pendingVerification: input.source === "STATIC_QR"
+      });
       if (input.source === "DIRECT_RAZORPAY") {
         const allocated = await ShipmentDirectPayment.findOneAndUpdate(
           { _id: input.sourceReferenceId, status: "CAPTURED" },
@@ -231,6 +252,9 @@ export async function markShipmentFundingConsuming(input: {
   if (funding) return funding;
 
   const existing = await ShipmentFunding.findOne({ shipmentDraftId: input.shipmentDraftId }).exec();
+  // A QR payment is already sufficiently secured to book. It deliberately does
+  // not consume anything because the money has not been verified yet.
+  if (existing?.status === "PENDING_VERIFICATION") return existing;
   if (!existing || !["CONSUMING", "COMPLETED", "REVIEW_REQUIRED"].includes(existing.status)) {
     throw new Error("Shipment payment is not secured for carrier booking.");
   }
@@ -249,6 +273,18 @@ export async function completeShipmentFunding(input: {
       const funding = await ShipmentFunding.findOne({ shipmentDraftId: input.shipmentDraftId }).session(session).exec();
       if (!funding) return;
       if (funding.status === "COMPLETED") {
+        result = funding;
+        return;
+      }
+      // Booking a QR payment must not mark it paid. Attach the shipment so the
+      // verification queue and invoice can find it, then leave the funding
+      // pending until Operations approve the bank reference.
+      if (funding.status === "PENDING_VERIFICATION" || funding.source === "STATIC_QR") {
+        await ShipmentCharge.updateOne(
+          { shipmentDraftId: input.shipmentDraftId },
+          { $set: { dpdShipmentId: input.dpdShipmentId, customerChargeStatus: "PENDING_VERIFICATION" } },
+          { session, runValidators: true }
+        ).exec();
         result = funding;
         return;
       }
@@ -315,14 +351,14 @@ export async function releaseShipmentFunding(input: {
       }
 
       result = await ShipmentFunding.findOneAndUpdate(
-        { _id: funding._id, status: { $in: ["SECURED", "CONSUMING"] }, version: funding.version },
+        { _id: funding._id, status: { $in: ["SECURED", "PENDING_VERIFICATION", "CONSUMING"] }, version: funding.version },
         { $set: { status: "RELEASED", releasedAt: new Date(), releaseReason: input.reason }, $inc: { version: 1 } },
         { returnDocument: "after", runValidators: true, session }
       ).exec();
       if (!result) throw new Error("Shipment funding changed while it was being released.");
 
       await ShipmentCharge.updateOne(
-        { shipmentDraftId: input.shipmentDraftId, customerChargeStatus: "RESERVED" },
+        { shipmentDraftId: input.shipmentDraftId, customerChargeStatus: { $in: ["RESERVED", "PENDING_VERIFICATION"] } },
         { $set: { customerChargeStatus: "REVERSED" } },
         { session, runValidators: true }
       ).exec();
@@ -393,7 +429,9 @@ export async function completedShipmentDraftIds(
   const legacyCandidateIds = ids.filter((id) => {
     const key = String(id);
     if (fundingByDraft.has(key)) {
-      if (fundingByDraft.get(key) === "COMPLETED") completed.add(key);
+      // Pending verification is allowed to move through operations with a
+      // visible flag; it is not treated as settled for reporting.
+      if (["COMPLETED", "PENDING_VERIFICATION"].includes(fundingByDraft.get(key) ?? "")) completed.add(key);
       return false;
     }
     const shipment = shipmentByDraft.get(key);
@@ -448,7 +486,8 @@ export async function isShipmentFundingRecordCompleted(shipmentDraftId: mongoose
     .lean()
     .exec();
   if (
-    funding?.status !== "COMPLETED"
+    !funding
+    || !["COMPLETED", "PENDING_VERIFICATION"].includes(funding.status)
     || !RECOGNISED_FUNDING_SOURCES.includes(funding.source)
   ) return false;
 

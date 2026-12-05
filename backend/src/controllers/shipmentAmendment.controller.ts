@@ -63,11 +63,10 @@ import {
 } from "../services/shipmentBookingSnapshot.service.js";
 import {
   AmendmentPaymentError,
-  prepareAmendmentRefund,
   reconcileAmendmentRefund,
-  recordManualAmendmentRefund,
   secureAmendmentDirectPayment
 } from "../services/prepaid/amendmentFunding.service.js";
+import { recordShipmentRefundPayout } from "../services/prepaid/shipmentRefundPayouts.service.js";
 
 const postParcelCollectedStatuses: ShipmentEventStatus[] = [
   "WAREHOUSE_SCAN_IN",
@@ -780,7 +779,7 @@ export async function createShipmentAmendment(
 
   // An admin raising the amendment is already in the review queue, so only a
   // client-raised request needs to reach the operations team.
-  if (actorRole === "client") {
+  if (actorRole === "client" && !requiresPrepaidDelta) {
     const notification = {
       type: "SHIPMENT_AMENDMENT_REQUESTED",
       title: "Shipment amendment requested",
@@ -1134,32 +1133,48 @@ export async function approveShipmentAmendment(request: Request, response: Respo
   }
 
   const operatorTenant = getTenantContext()?.kind === "OPERATOR";
-  let manualRefundRequired = false;
   if (!operatorTenant) {
-    const pendingRefund = await ShipmentAmendment.findById(amendmentId).select("fundingPreview refundStatus").lean().exec();
+    const pendingRefund = await ShipmentAmendment.findById(amendmentId).exec();
     if (!pendingRefund) return response.status(404).json({ success: false, message: "Amendment not found" });
-    const deltaMinor = savedAmendmentDeltaMinor(pendingRefund as InstanceType<typeof ShipmentAmendment>);
+    const deltaMinor = savedAmendmentDeltaMinor(pendingRefund);
     if (deltaMinor < 0) {
-      try {
-        await reconcileAmendmentRefund({
-          amendmentId: new mongoose.Types.ObjectId(amendmentId),
-          performedBy: userId
+      if (pendingRefund.refundStatus === "PENDING_VERIFICATION") {
+        return response.status(409).json({
+          success: false,
+          message: "The reduction refund is awaiting verification. Verify it before applying this amendment."
         });
-        await prepareAmendmentRefund({
-          amendmentId: new mongoose.Types.ObjectId(amendmentId),
-          amountMinor: Math.abs(deltaMinor),
-          reason: "Refund for an approved shipment charge reduction.",
-          performedBy: userId
-        });
-      } catch (error) {
-        if (!(error instanceof AmendmentPaymentError) || error.code !== "MANUAL_REFUND_REQUIRED") throw error;
+      }
+      if (pendingRefund.refundStatus !== "REFUND_VERIFIED") {
         if (!parsed.data.counterPayment) {
           return response.status(400).json({
             success: false,
             message: "Record how the reduction was refunded before approving this amendment."
           });
         }
-        manualRefundRequired = true;
+        try {
+          await recordShipmentRefundPayout({
+            purpose: "AMENDMENT",
+            amendmentId: new mongoose.Types.ObjectId(amendmentId),
+            amountMinor: Math.abs(deltaMinor),
+            method: parsed.data.counterPayment.method,
+            reference: parsed.data.counterPayment.reference,
+            note: parsed.data.counterPayment.note,
+            recordedBy: userId,
+            idempotencyKey: `AMENDMENT_REFUND:${amendmentId}:${Math.abs(deltaMinor)}`,
+            pendingAction: "APPROVE",
+            reviewNote: parsed.data.note
+          });
+        } catch (error) {
+          return response.status((error as { statusCode?: number }).statusCode ?? 409).json({
+            success: false,
+            message: error instanceof Error ? error.message : "The refund payout could not be recorded."
+          });
+        }
+        return response.status(202).json({
+          success: true,
+          message: "Refund payout recorded. The amendment will be applied after a staff member verifies it.",
+          refundStatus: "PENDING_VERIFICATION"
+        });
       }
     }
   }
@@ -1185,16 +1200,6 @@ export async function approveShipmentAmendment(request: Request, response: Respo
 
       const shipmentDraft = await ShipmentDraft.findById(amendment.shipmentDraftId).session(session).exec();
       if (!shipmentDraft) throw new AmendmentReviewError(404, "Shipment not found");
-      if (manualRefundRequired && parsed.data.counterPayment) {
-        await recordManualAmendmentRefund({
-          amendmentId: amendment._id as mongoose.Types.ObjectId,
-          reference: parsed.data.counterPayment.reference ?? "",
-          note: parsed.data.counterPayment.note ?? "",
-          createdBy: userId,
-          session
-        });
-        amendment.refundStatus = "CASH_REFUND_RECORDED";
-      }
       if (getTenantContext()?.kind !== "OPERATOR" && amendment.status === "AWAITING_PAYMENT") {
         throw new AmendmentReviewError(402, "Secure the additional amendment payment before approval.");
       }
@@ -1295,6 +1300,7 @@ export async function approveShipmentAmendment(request: Request, response: Respo
         shipmentDraft.customerType === "INDIVIDUAL"
         && billingAdjustment.deltaAmountMinor !== 0
         && requiresCounterMovement
+        && amendment.refundStatus !== "REFUND_VERIFIED"
       ) {
         if (!parsed.data.counterPayment) {
           throw new AmendmentReviewError(
@@ -1383,7 +1389,9 @@ export async function approveShipmentAmendment(request: Request, response: Respo
         amendment.paymentStatus = "COMPLETED";
         amendment.paymentCompletedAt = reviewedAt;
       }
-      if (billingAdjustment.deltaAmountMinor < 0 && shipmentDraft.customerType === "INDIVIDUAL") {
+      if (billingAdjustment.deltaAmountMinor < 0
+        && shipmentDraft.customerType === "INDIVIDUAL"
+        && amendment.refundStatus !== "REFUND_VERIFIED") {
         amendment.refundStatus = "CASH_REFUND_RECORDED";
       }
       await amendment.save({ session });
@@ -1481,6 +1489,47 @@ export async function rejectShipmentAmendment(request: Request, response: Respon
     return response.status(409).json({ success: false, message: "Only pending amendments can be rejected." });
   }
   let expectedPaymentStatus = amendment.paymentStatus;
+  const rejectionDeltaMinor = savedAmendmentDeltaMinor(amendment);
+  if (getTenantContext()?.kind !== "OPERATOR" && rejectionDeltaMinor < 0) {
+    if (amendment.refundStatus === "PENDING_VERIFICATION") {
+      return response.status(409).json({
+        success: false,
+        message: "The reduction refund is awaiting verification. Verify it before rejecting this amendment."
+      });
+    }
+    if (amendment.refundStatus !== "REFUND_VERIFIED") {
+      if (!parsed.data.counterPayment) {
+        return response.status(400).json({
+          success: false,
+          message: "Record how the reduction was refunded before rejecting this amendment."
+        });
+      }
+      try {
+        await recordShipmentRefundPayout({
+          purpose: "AMENDMENT",
+          amendmentId: new mongoose.Types.ObjectId(amendmentId),
+          amountMinor: Math.abs(rejectionDeltaMinor),
+          method: parsed.data.counterPayment.method,
+          reference: parsed.data.counterPayment.reference,
+          note: parsed.data.counterPayment.note,
+          recordedBy: userId,
+          idempotencyKey: `AMENDMENT_REFUND:${amendmentId}:${Math.abs(rejectionDeltaMinor)}`,
+          pendingAction: "REJECT",
+          reviewNote: parsed.data.note
+        });
+      } catch (error) {
+        return response.status((error as { statusCode?: number }).statusCode ?? 409).json({
+          success: false,
+          message: error instanceof Error ? error.message : "The refund payout could not be recorded."
+        });
+      }
+      return response.status(202).json({
+        success: true,
+        message: "Refund payout recorded. The amendment will be rejected after a staff member verifies it.",
+        refundStatus: "PENDING_VERIFICATION"
+      });
+    }
+  }
 
   if (amendment.paymentStatus === "SECURED" && amendment.paymentSource === "DIRECT_RAZORPAY") {
     if (!amendment.paymentReferenceId) {

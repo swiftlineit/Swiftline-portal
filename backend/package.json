@@ -38,6 +38,8 @@
     "migrate:operator-counter-payment-indexes": "tsx src/scripts/migrateOperatorCounterPaymentIndexes.ts --apply",
     "audit:cash-receipt-active-indexes": "tsx src/scripts/migrateCashReceiptActiveIndexes.ts",
     "migrate:cash-receipt-active-indexes": "tsx src/scripts/migrateCashReceiptActiveIndexes.ts --apply",
+    "audit:offline-payment-indexes": "tsx src/scripts/migrateOfflinePaymentIndexes.ts",
+    "migrate:offline-payment-indexes": "tsx src/scripts/migrateOfflinePaymentIndexes.ts --apply",
     "migrate:swiftline-root-ownership": "tsx src/scripts/migrateSwiftlineRootOwnership.ts",
     "migrate:shipment-tenant-ownership": "tsx src/scripts/migrateShipmentTenantOwnership.ts",
     "migrate:account-credit-tenant-ownership": "tsx src/scripts/migrateAccountCreditTenantOwnership.ts",

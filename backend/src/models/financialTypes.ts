@@ -6,6 +6,7 @@ export const paymentSourceValues = [
   "BUSINESS_WALLET",
   "DIRECT_RAZORPAY",
   "CASH_RECEIPT",
+  "STATIC_QR",
   "CLIENT_PREPAID",
   "ADMIN_DIRECT",
   "PUBLIC_RAZORPAY",

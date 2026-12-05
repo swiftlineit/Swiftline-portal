@@ -9,16 +9,12 @@ import {
   findMissingCashReceiptActiveIndexes
 } from "../scripts/cashReceiptActiveIndexMigration.js";
 
-test("cash receipt active index plan excludes standalone rows and keeps shipment uniqueness", () => {
-  const activeShipment = cashReceiptActiveIndexPlans.find(({ options }) => options.name === "tenant_active_cash_receipt");
-  assert.deepEqual(activeShipment?.key, { tenantId: 1, shipmentDraftId: 1, status: 1 });
-  assert.deepEqual(activeShipment?.options.partialFilterExpression, {
-    shipmentDraftId: { $type: "objectId" },
-    status: { $in: ["DRAFT", "FINALIZED"] }
-  });
-  assert.ok(cashReceiptActiveIndexPlans.some(({ options }) => options.name === "tenant_one_active_shipment_cash_receipt"));
+test("cash receipt active index separates booking and amendment targets", () => {
+  const activeTarget = cashReceiptActiveIndexPlans.find(({ options }) => options.name === "tenant_one_active_target_cash_receipt");
+  assert.deepEqual(activeTarget?.key, { tenantId: 1, activeReceiptKey: 1 });
+  assert.deepEqual(activeTarget?.options.partialFilterExpression, { activeReceiptKey: { $type: "string" } });
   const schemaIndexes = CashReceipt.schema.indexes() as Array<[Record<string, unknown>, { unique?: boolean }] >;
-  assert.ok(schemaIndexes.some(([key, options]) => key.shipmentDraftId === 1 && options.unique === true));
+  assert.ok(schemaIndexes.some(([key, options]) => key.activeReceiptKey === 1 && options.unique === true));
 });
 
 test("cash receipt index migration detects stale filters and refuses unrecognized name collisions", () => {
@@ -31,14 +27,14 @@ test("cash receipt index migration detects stale filters and refuses unrecognize
   assert.deepEqual(findMissingCashReceiptActiveIndexes(correct), []);
   assert.deepEqual(findConflictingCashReceiptActiveIndexes(correct), []);
   const stale = [{
-    name: "tenant_active_cash_receipt",
-    key: { tenantId: 1, shipmentDraftId: 1, status: 1 },
+    name: "tenant_one_active_target_cash_receipt",
+    key: { tenantId: 1, activeReceiptKey: 1 },
     unique: true,
     partialFilterExpression: { status: { $in: ["DRAFT", "FINALIZED"] } }
   }];
   assert.equal(findConflictingCashReceiptActiveIndexes(stale).length, 1);
   assert.equal(findCashReceiptActiveIndexNameCollisions(stale).length, 0);
-  assert.ok(findMissingCashReceiptActiveIndexes(stale).some(({ options }) => options.name === "tenant_active_cash_receipt"));
+  assert.ok(findMissingCashReceiptActiveIndexes(stale).some(({ options }) => options.name === "tenant_one_active_target_cash_receipt"));
   const unknownName = [{ ...stale[0]!, name: "manual_unique_receipt_index" }];
   assert.equal(findConflictingCashReceiptActiveIndexes(unknownName)[0]?.index.name, "manual_unique_receipt_index");
 });

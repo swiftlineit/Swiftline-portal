@@ -282,9 +282,14 @@ export async function ensureShipmentInvoiceForDraft(input: {
     reservationAllocation: reservation ?? snapshotAllocation,
     settledAmountMinor
   });
-  const paymentStatus = creditOutstandingMinor === 0
-    ? "PAID" as const
-    : advanceAppliedMinor > 0 ? "PARTIALLY_PAID" as const : "UNPAID" as const;
+  // A static-QR booking is real and invoiceable, but the money is not verified
+  // yet. That is deliberately distinct from UNPAID: the customer has paid and
+  // operations still has to match the UTR, so dunning must not start.
+  const paymentStatus = charge?.customerChargeStatus === "PENDING_VERIFICATION"
+    ? "PENDING_VERIFICATION" as const
+    : creditOutstandingMinor === 0
+      ? "PAID" as const
+      : advanceAppliedMinor > 0 ? "PARTIALLY_PAID" as const : "UNPAID" as const;
 
   const snapshotSender = asRecord(bookingSnapshot?.sender);
   const snapshotSenderAddress = asRecord(snapshotSender.address);

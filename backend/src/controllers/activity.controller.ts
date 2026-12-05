@@ -100,7 +100,7 @@ const activityExportColumns: Array<ExportColumn<ActivityRow>> = [
   { header: "When", value: (row) => row.performedAt, width: 20 },
   { header: "Module", value: (row) => row.moduleLabel, width: 18 },
   { header: "Activity", value: (row) => row.actionLabel, width: 32 },
-  { header: "Action", value: (row) => row.action, width: 32 },
+  { header: "Action", value: (row) => row.actionDisplayKey, width: 32 },
   { header: "User", value: (row) => row.actor.name, width: 22 },
   { header: "Email", value: (row) => row.actor.email, width: 26 },
   { header: "Employee code", value: (row) => row.actor.employeeCode, width: 16 },
@@ -112,7 +112,7 @@ const activityExportColumns: Array<ExportColumn<ActivityRow>> = [
       : "",
     width: 30
   },
-  { header: "Entity", value: (row) => row.entityType, width: 22 },
+  { header: "Entity", value: (row) => row.entityTypeLabel, width: 22 },
   { header: "Entity ID", value: (row) => row.entityId, width: 26 },
   { header: "Details", value: (row) => detailsText(row), width: 60 }
 ];

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FiCheckCircle, FiClock, FiFileText, FiMapPin, FiPackage, FiTruck } from "react-icons/fi";
 import { toast } from "react-toastify";
 import {
@@ -38,15 +38,14 @@ import { formatDashboardDate, formatDashboardDateTime } from "@/lib/dateFormat";
 import { formatCsbType } from "@/lib/csbType";
 import { ShipmentAmendment, ShipmentAmendmentInput } from "@/lib/dpdLabels";
 import {
-  createDirectShipmentAmendmentPayment,
   downloadClientCashReceipt,
   getClientShipmentCashReceipt,
   getPendingShipmentAmendment,
-  openShipmentRazorpayCheckout,
-  verifyDirectShipmentAmendmentPayment,
   type CashReceiptDraft
 } from "@/lib/shipmentPayments";
+import { StaticQrPaymentDialog } from "@/components/payments/StaticQrPaymentDialog";
 import { cashReceiptReadEvent } from "@/lib/documentCentre";
+import { paymentVerificationBadge } from "@/lib/paymentPresentation";
 import {
   getClientShipmentCancellation,
   requestClientShipmentCancellation,
@@ -279,6 +278,8 @@ export default function ClientShipmentDetailsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [amendmentBusy, setAmendmentBusy] = useState(false);
+  const [amendmentQr, setAmendmentQr] = useState<ShipmentAmendment | null>(null);
+  const amendmentQrResult = useRef<((submitted: boolean) => void) | null>(null);
   const [cancellationBusy, setCancellationBusy] = useState(false);
   const [cancellationError, setCancellationError] = useState("");
 
@@ -395,39 +396,19 @@ export default function ClientShipmentDetailsPage() {
     }
   }
 
-  async function handleSecureAmendmentPayment(amendment: ShipmentAmendment) {
-    setAmendmentBusy(true);
+  function handleSecureAmendmentPayment(amendment: ShipmentAmendment): Promise<boolean> {
     setError("");
-    try {
-      const order = await createDirectShipmentAmendmentPayment({ audience: "client", amendmentId: amendment.id });
-      let payment = order.payment;
-      if (!["CAPTURED", "ALLOCATED"].includes(payment.status)) {
-        if (!payment.razorpayOrderId) throw new Error("The amendment payment order is still processing. Retry in a moment.");
-        const checkout = await openShipmentRazorpayCheckout({
-          razorpay: order.razorpay,
-          payment,
-          prefill: {
-            name: user?.name,
-            email: user?.email,
-            contact: shipment?.shipmentDraft.consignee.mobileNumber
-          }
-        });
-        const verified = await verifyDirectShipmentAmendmentPayment({
-          audience: "client",
-          amendmentId: amendment.id,
-          ...checkout
-        });
-        payment = verified.payment;
-      }
-      if (!["CAPTURED", "ALLOCATED"].includes(payment.status)) {
-        throw new Error("Payment confirmation is pending. Retry after the amendment payment is confirmed.");
-      }
+    setAmendmentQr(amendment);
+    return new Promise((resolve) => {
+      amendmentQrResult.current = resolve;
+    });
+  }
 
-      const data = await getClientShipmentDetails(params.draftId);
-      setShipment(data.shipment);
-    } finally {
-      setAmendmentBusy(false);
-    }
+  function finishAmendmentQr(submitted: boolean) {
+    setAmendmentQr(null);
+    const resolve = amendmentQrResult.current;
+    amendmentQrResult.current = null;
+    resolve?.(submitted);
   }
 
   async function handleCancellation(reason: string) {
@@ -456,8 +437,10 @@ export default function ClientShipmentDetailsPage() {
       event: shipment.currentEvent
     }
     : null;
+  const paymentBadge = paymentVerificationBadge(shipment?.paymentStatus);
 
   return (
+      <>
       <div className="mx-auto max-w-8xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -478,6 +461,7 @@ export default function ClientShipmentDetailsPage() {
             ) : (
               <StatusPill label="Ready for Booking" tone="neutral" />
             )}
+            {paymentBadge ? <StatusPill label={paymentBadge.label} tone={paymentBadge.tone} /> : null}
           </div>
         </div>
 
@@ -793,6 +777,21 @@ export default function ClientShipmentDetailsPage() {
           </>
         )}
       </div>
+      <StaticQrPaymentDialog
+        open={Boolean(amendmentQr)}
+        onClose={() => finishAmendmentQr(false)}
+        audience="client"
+        shipmentDraftId={params.draftId}
+        pricingHash=""
+        amendmentId={amendmentQr?.id}
+        onSubmitted={() => {
+          finishAmendmentQr(true);
+          void getClientShipmentDetails(params.draftId)
+            .then((data) => setShipment(data.shipment))
+            .catch((caughtError) => toast.error(caughtError instanceof Error ? caughtError.message : "Shipment payment status could not be refreshed."));
+        }}
+      />
+      </>
   );
 }
 
@@ -805,10 +804,12 @@ function ConfirmationValue({ label, value, emphasis = false }: { label: string; 
   );
 }
 
-function StatusPill({ label, tone }: { label: string; tone: "success" | "neutral" }) {
+function StatusPill({ label, tone }: { label: string; tone: "success" | "neutral" | "warning" }) {
   const classes = tone === "success"
     ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-    : "border-slate-200 bg-slate-50 text-slate-700";
+    : tone === "warning"
+      ? "border-amber-200 bg-amber-50 text-amber-700"
+      : "border-slate-200 bg-slate-50 text-slate-700";
 
   return <span className={`border px-3 py-1 text-xs rounded-4xl font-semibold uppercase tracking-wide ${classes}`}>{label}</span>;
 }

@@ -2,13 +2,19 @@ import mongoose from "mongoose";
 import { AuditLog, type IAuditLog } from "../../models/auditLog.model.js";
 import { BusinessAccount } from "../../models/businessAccount.model.js";
 import { BusinessAccountMember } from "../../models/businessAccountMember.model.js";
+import { DpdShipment } from "../../models/dpdShipment.model.js";
+import { ShipmentDraft } from "../../models/shipmentDraft.model.js";
+import { ShipmentRefundPayout } from "../../models/shipmentRefundPayout.model.js";
 import { roleValues, User } from "../../models/user.model.js";
 import { dateRangeCondition } from "../../utils/dateRangeFilter.js";
 import {
   activityModuleFilter,
   activityModules,
+  auditActionDisplayKeyForMetadata,
   auditActionLabel,
+  auditActionLabelForMetadata,
   auditActionModule,
+  auditEntityTypeLabel,
   EXCLUDED_AUDIT_ENTITY_TYPES,
   hiddenActivityActions,
   isActivityActionVisible,
@@ -47,15 +53,22 @@ export type ActivityBusinessAccount = {
 export type ActivityRow = {
   id: string;
   action: string;
+  /** The action key readers should see; Swiftline bookings get a Swiftline key. */
+  actionDisplayKey: string;
   actionLabel: string;
   module: ActivityModuleKey;
   moduleLabel: string;
   entityType: string;
+  /** Human-readable entity label that respects the stored booking type. */
+  entityTypeLabel: string;
   entityId: string;
   performedAt: Date;
   actor: ActivityActor;
   businessAccount: ActivityBusinessAccount | null;
   metadata: Record<string, unknown>;
+  /** Swiftline AWB for the linked shipment, when the entity resolves to one. */
+  entityReference: string;
+  entityHref: string;
 };
 
 type LeanAuditLog = Pick<
@@ -258,11 +271,105 @@ async function resolveBusinessAccounts(
   };
 }
 
+type EntityReference = { awb: string; href: string };
+
+/**
+ * Resolves the shipment behind an audit row so the Activity page can show its
+ * AWB. Booking rows point at either the draft or the booking record, while
+ * money rows (such as a refund payout) only carry their own id, so both paths
+ * are followed back to the shipment draft.
+ */
+async function resolveEntityReferences(rows: LeanAuditLog[]): Promise<Map<string, EntityReference>> {
+  const draftIdByRow = new Map<string, string>();
+  const dpdIdByRow = new Map<string, string>();
+  const payoutIdByRow = new Map<string, string>();
+
+  for (const row of rows) {
+    const rowId = String(row._id);
+    const metadata = row.metadata && typeof row.metadata === "object"
+      ? row.metadata as Record<string, unknown>
+      : {};
+    const rawDraftId = metadata.shipmentDraftId;
+    const metadataDraftId = typeof rawDraftId === "string"
+      ? rawDraftId
+      : rawDraftId instanceof mongoose.Types.ObjectId
+        ? String(rawDraftId)
+        : "";
+    if (metadataDraftId && mongoose.Types.ObjectId.isValid(metadataDraftId)) {
+      draftIdByRow.set(rowId, metadataDraftId);
+      continue;
+    }
+    if (row.entityType === "SHIPMENT_DRAFT" && mongoose.Types.ObjectId.isValid(String(row.entityId))) {
+      draftIdByRow.set(rowId, String(row.entityId));
+    } else if ((row.entityType === "DPD_SHIPMENT" || row.entityType === "SHIPMENT")
+      && mongoose.Types.ObjectId.isValid(String(row.entityId))) {
+      dpdIdByRow.set(rowId, String(row.entityId));
+    } else if (row.entityType === "SHIPMENT_REFUND_PAYOUT" && mongoose.Types.ObjectId.isValid(String(row.entityId))) {
+      payoutIdByRow.set(rowId, String(row.entityId));
+    }
+  }
+
+  const dpdIds = [...new Set(dpdIdByRow.values())];
+  const payoutIds = [...new Set(payoutIdByRow.values())];
+  const dpdById: Array<{ _id: unknown; shipmentDraftId: unknown; swiftlineTrackingNumber?: string | null }> =
+    dpdIds.length
+      ? await DpdShipment.find({ _id: { $in: dpdIds } })
+        .select("_id shipmentDraftId swiftlineTrackingNumber")
+        .lean()
+        .exec()
+      : [];
+  const payouts: Array<{ _id: unknown; shipmentDraftId: unknown }> = payoutIds.length
+    ? await ShipmentRefundPayout.find({ _id: { $in: payoutIds } })
+      .select("_id shipmentDraftId")
+      .lean()
+      .exec()
+    : [];
+  const dpdShipmentById = new Map(dpdById.map((shipment) => [String(shipment._id), shipment]));
+  const payoutById = new Map(payouts.map((payout) => [String(payout._id), payout]));
+
+  for (const [rowId, dpdId] of dpdIdByRow) {
+    const draftId = dpdShipmentById.get(dpdId)?.shipmentDraftId;
+    if (draftId) draftIdByRow.set(rowId, String(draftId));
+  }
+  for (const [rowId, payoutId] of payoutIdByRow) {
+    const draftId = payoutById.get(payoutId)?.shipmentDraftId;
+    if (draftId) draftIdByRow.set(rowId, String(draftId));
+  }
+
+  const draftIds = [...new Set(draftIdByRow.values())];
+  if (!draftIds.length) return new Map();
+
+  const drafts: Array<{ _id: unknown; allocatedTrackingNumber?: string | null }> = await ShipmentDraft.find({
+    _id: { $in: draftIds }
+  })
+    .select("_id allocatedTrackingNumber")
+    .lean()
+    .exec();
+  const shipments: Array<{ shipmentDraftId: unknown; swiftlineTrackingNumber?: string | null }> = await DpdShipment.find({
+    shipmentDraftId: { $in: draftIds }
+  })
+    .select("shipmentDraftId swiftlineTrackingNumber")
+    .lean()
+    .exec();
+  const draftById = new Map(drafts.map((draft) => [String(draft._id), draft]));
+  const shipmentByDraftId = new Map(shipments.map((shipment) => [String(shipment.shipmentDraftId), shipment]));
+
+  const references = new Map<string, EntityReference>();
+  for (const [rowId, draftId] of draftIdByRow) {
+    const awb = shipmentByDraftId.get(draftId)?.swiftlineTrackingNumber
+      || draftById.get(draftId)?.allocatedTrackingNumber
+      || "";
+    if (awb) references.set(rowId, { awb, href: `/dashboard/shipments/${draftId}` });
+  }
+  return references;
+}
+
 function serializeRows(
   rows: LeanAuditLog[],
   actors: Map<string, ActivityActor>,
   accounts: Map<string, ActivityBusinessAccount>,
-  accountIdByRow: Map<string, string>
+  accountIdByRow: Map<string, string>,
+  entityReferences: Map<string, EntityReference>
 ): ActivityRow[] {
   return rows.map((row) => {
     const module = auditActionModule(row.action);
@@ -274,13 +381,16 @@ function serializeRows(
       employeeCode: row.actorEmployeeCode ?? ""
     };
     const accountId = accountIdByRow.get(String(row._id));
+    const reference = entityReferences.get(String(row._id));
     return {
       id: String(row._id),
       action: row.action,
-      actionLabel: auditActionLabel(row.action),
+      actionDisplayKey: auditActionDisplayKeyForMetadata(row.action, row.metadata),
+      actionLabel: auditActionLabelForMetadata(row.action, row.metadata),
       module,
       moduleLabel: moduleLabels.get(module) ?? module,
       entityType: row.entityType,
+      entityTypeLabel: auditEntityTypeLabel(row.entityType, row.metadata),
       entityId: String(row.entityId),
       performedAt: row.performedAt,
       // Prefer the snapshot on the row. The fallback exists only for rows written
@@ -295,7 +405,9 @@ function serializeRows(
       businessAccount: accountId
         ? accounts.get(accountId) ?? null
         : null,
-      metadata: sanitizeAuditMetadata(row.metadata)
+      metadata: sanitizeAuditMetadata(row.metadata),
+      entityReference: reference?.awb ?? "",
+      entityHref: reference?.href ?? ""
     };
   });
 }
@@ -317,11 +429,14 @@ export async function listActivity(filters: ActivityFilters): Promise<{
     AuditLog.countDocuments(filter).exec()
   ]);
 
-  const actors = await resolveActors(rows);
+  const [actors, entityReferences] = await Promise.all([
+    resolveActors(rows),
+    resolveEntityReferences(rows)
+  ]);
   const { accounts, accountIdByRow } = await resolveBusinessAccounts(rows, actors);
 
   return {
-    activities: serializeRows(rows, actors, accounts, accountIdByRow),
+    activities: serializeRows(rows, actors, accounts, accountIdByRow, entityReferences),
     pagination: {
       page: filters.page,
       limit: filters.limit,
@@ -338,9 +453,12 @@ export async function listActivityForExport(filters: ActivityFilters): Promise<A
     .limit(filters.limit)
     .lean<LeanAuditLog[]>()
     .exec();
-  const actors = await resolveActors(rows);
+  const [actors, entityReferences] = await Promise.all([
+    resolveActors(rows),
+    resolveEntityReferences(rows)
+  ]);
   const { accounts, accountIdByRow } = await resolveBusinessAccounts(rows, actors);
-  return serializeRows(rows, actors, accounts, accountIdByRow);
+  return serializeRows(rows, actors, accounts, accountIdByRow, entityReferences);
 }
 
 export async function getActivityMeta() {

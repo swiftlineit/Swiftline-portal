@@ -54,7 +54,8 @@ export default function CancellationReview({
   const [refundReference, setRefundReference] = useState("");
   const [refundPending, setRefundPending] = useState(Boolean(cancellation.gatewayRefundStarted && cancellation.status === "REQUESTED"));
 
-  const requiresManualRefund = ["CASH_RECEIPT", "ADMIN_DIRECT"].includes(cancellation.paymentSource ?? "");
+  const requiresManualRefund = ["CASH_RECEIPT", "ADMIN_DIRECT", "STATIC_QR"].includes(cancellation.paymentSource ?? "");
+  const awaitingRefundVerification = cancellation.status === "AWAITING_REFUND_VERIFICATION" || cancellation.paymentRefundStatus === "PENDING_VERIFICATION";
   const legacyCreditOnly = cancellation.financialTreatment === "LEGACY_CREDIT_NO_SETTLEMENT";
 
   const amounts = useMemo(

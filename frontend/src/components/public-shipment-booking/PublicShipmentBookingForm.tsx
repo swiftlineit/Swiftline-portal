@@ -14,8 +14,6 @@ import {
   isAcceptableShipmentEmail,
 } from "@/lib/shipmentContactValidation";
 import {
-  confirmPublicPayment,
-  createPublicPaymentOrder,
   loadPublicBooking,
   loadPublicBookingPolicies,
   requestPublicQuote,
@@ -30,6 +28,7 @@ import AddressStep from "./AddressStep";
 import { PublicBookingStateCard } from "./PublicBookingStatus";
 import ProhibitedGoodsModal from "./ProhibitedGoodsModal";
 import ReviewPaymentStep from "./ReviewPaymentStep";
+import { PublicStaticQrPaymentDialog } from "@/components/payments/StaticQrPaymentDialog";
 import ShipmentDetailsStep, {
   emptyParcel,
   KYC_DOCUMENTS,
@@ -311,6 +310,7 @@ export default function PublicShipmentBookingForm() {
     "Loose Battery / Power Bank",
   ]);
   const [modalOpen, setModalOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [revealAddressErrors, setRevealAddressErrors] = useState(false);
   const [revealShipmentErrors, setRevealShipmentErrors] = useState(false);
   const addressErrors = useMemo(
@@ -424,62 +424,13 @@ export default function PublicShipmentBookingForm() {
     }
   }
 
-  async function pay() {
-    if (!(quote || booking?.quote) || !window.Razorpay) {
-      toast.error(
-        "Secure payment is still loading. Please try again in a moment.",
-      );
+  function pay() {
+    if (!quote && !booking?.quote) {
+      toast.error("Calculate the final quote before paying.");
       return;
     }
-    setBusy(true);
     setMessage("");
-    try {
-      const { order } = await createPublicPaymentOrder();
-      new window.Razorpay({
-        key: order.keyId,
-        amount: order.amountMinor,
-        currency: order.currency,
-        order_id: order.id,
-        name: "Swiftline Cargo",
-        description: `Online shipment ${order.bookingReference}`,
-        prefill: {
-          name: data.sender.companyName || data.sender.contactName,
-          email: data.sender.email,
-          contact: data.sender.mobileNumber,
-        },
-        theme: { color: "#0D1282" },
-        handler: async (payment) => {
-          try {
-            const completed = await confirmPublicPayment({
-              razorpayOrderId: payment.razorpay_order_id,
-              razorpayPaymentId: payment.razorpay_payment_id,
-              razorpaySignature: payment.razorpay_signature,
-            });
-            if (completed.booking.state === "BOOKED") {
-              window.location.replace("/book-shipment-online/status");
-              return;
-            }
-            setBooking(completed.booking);
-          } catch (error) {
-            const nextMessage = requestErrorMessage(
-              error,
-              "Payment needs Swiftline review.",
-            );
-            setMessage(nextMessage);
-            toast.error(nextMessage);
-            loadPublicBooking()
-              .then((result) => setBooking(result.booking))
-              .catch(() => undefined);
-          } finally {
-            setBusy(false);
-          }
-        },
-        modal: { ondismiss: () => setBusy(false) },
-      }).open();
-    } catch (error) {
-      toast.error(requestErrorMessage(error, "Payment could not be started."));
-      setBusy(false);
-    }
+    setQrOpen(true);
   }
 
   if (
@@ -497,7 +448,7 @@ export default function PublicShipmentBookingForm() {
       <PublicBookingStateCard
         booking={booking}
         message={message}
-        onResumePayment={booking.state === "PAYMENT_PENDING" ? pay : undefined}
+
         busy={busy}
       />
     );
@@ -511,9 +462,10 @@ export default function PublicShipmentBookingForm() {
           strategy="afterInteractive"
         />
       ) : null}
-      <Script
-        src="https://checkout.razorpay.com/v1/checkout.js"
-        strategy="afterInteractive"
+      <PublicStaticQrPaymentDialog
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        onBooked={() => window.location.replace("/book-shipment-online/status")}
       />
       <div className="mx-auto w-full max-w-7xl px-4 pb-14 sm:px-6 lg:px-8">
         <ol
@@ -600,7 +552,7 @@ export default function PublicShipmentBookingForm() {
               setConsent((current) => ({ ...current, [key]: value }))
             }
             onQuote={calculateQuote}
-            onPay={pay}
+            onPay={() => setQrOpen(true)}
             busy={busy}
             error=""
           />

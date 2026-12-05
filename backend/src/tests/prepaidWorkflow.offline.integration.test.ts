@@ -13,6 +13,7 @@ import { ShipmentFunding } from "../models/shipmentFunding.model.js";
 import { ShipmentCharge } from "../models/shipmentCharge.model.js";
 import { ShipmentDirectPayment } from "../models/shipmentDirectPayment.model.js";
 import { ShipmentAmendment } from "../models/shipmentAmendment.model.js";
+import { ShipmentQrPayment } from "../models/shipmentQrPayment.model.js";
 import { ShipmentCancellation } from "../models/shipmentCancellation.model.js";
 import { ShipmentEvent } from "../models/shipmentEvent.model.js";
 import { CashReceipt } from "../models/cashReceipt.model.js";
@@ -37,6 +38,11 @@ import {
 } from "../services/prepaid/amendmentFunding.service.js";
 import type { AmendmentBillingAdjustment } from "../services/amendmentBilling.service.js";
 import { ensureCancellationGatewayRefund } from "../services/prepaid/cancellationRefunds.service.js";
+import {
+  listShipmentRefundPayouts,
+  recordShipmentRefundPayout
+} from "../services/prepaid/shipmentRefundPayouts.service.js";
+import { listShipmentQrPayments, reviewShipmentQrPayment } from "../services/prepaid/shipmentQrPayments.service.js";
 import { cancelShipmentDirectly, getShipmentCancellationPreview } from "../services/shipmentCancellation.service.js";
 import { reserveShipmentBookingCharge } from "../services/shipmentBookingBilling.service.js";
 import { createLabelForShipmentDraft } from "../services/dpdShipment.service.js";
@@ -48,6 +54,7 @@ import type { ShipmentPricingEstimate } from "../services/shipmentPricing.servic
 import { listAccountLedger } from "../services/prepaid/accountLedger.service.js";
 import { attachLedgerShipments } from "../services/prepaid/ledgerReferences.service.js";
 import { deleteObject } from "../services/storage/storage.service.js";
+import { bulkReviewRefundPayouts } from "../controllers/refundPayout.controller.js";
 
 const databaseName = `sl_payments_offline_${Date.now()}`;
 let rootId = new mongoose.Types.ObjectId();
@@ -336,6 +343,181 @@ function zeroAdjustment(deltaAmountMinor: number, previousAmountMinor: number): 
     settledAmountMinor: Math.max(amendedAmountMinor, 0)
   };
 }
+
+test("submitted amendment QR payment appears in verification queue and unlocks billing after review", () => root(async () => {
+  const f = await bookingFixture();
+  const amendmentId = new mongoose.Types.ObjectId();
+  const paymentId = new mongoose.Types.ObjectId();
+  const amountMinor = 5_000;
+  await ShipmentAmendment.create({
+    _id: amendmentId,
+    tenantId: rootId,
+    shipmentDraftId: f.draft._id,
+    dpdShipmentId: new mongoose.Types.ObjectId(),
+    businessAccountId: f.businessAccountId,
+    branchId,
+    requestedBy: staffId,
+    actorRole: "client",
+    status: "AWAITING_PAYMENT",
+    paymentStatus: "PENDING_VERIFICATION",
+    paymentSource: "STATIC_QR",
+    paymentAmountMinor: amountMinor,
+    paymentReferenceId: paymentId,
+    reason: "Increase parcel weight",
+    requestedChanges: { parcelList: [] },
+    previousSnapshot: { snapshot: "before" },
+    fundingPreview: { deltaAmountMinor: amountMinor }
+  });
+  await ShipmentQrPayment.create({
+    _id: paymentId,
+    tenantId: rootId,
+    audience: "CLIENT",
+    paymentPurpose: "SHIPMENT_AMENDMENT",
+    targetKey: `AMENDMENT:${String(amendmentId)}`,
+    businessAccountId: f.businessAccountId,
+    branchId,
+    shipmentDraftId: f.draft._id,
+    amendmentId,
+    publicReference: String(f.draft._id),
+    customerName: "Payments QA",
+    customerEmail: "payments-qa@example.test",
+    amountMinor,
+    amountPaidMinor: amountMinor,
+    currency: "INR",
+    pricingHash: f.pricingHash,
+    pricingRevision: 0,
+    utr: "UTR-VERIFIED-AMENDMENT",
+    normalizedReference: "UTRVERIFIEDAMENDMENT",
+    status: "SUBMITTED",
+    attemptNumber: 1,
+    isActive: true,
+    idempotencyKey: `test-amendment-${String(amendmentId)}`,
+    submittedBy: staffId,
+    submittedAt: new Date()
+  });
+
+  const queuedPayments = await listShipmentQrPayments({
+    status: "SUBMITTED",
+    branchIds: [String(branchId)]
+  });
+  const queuedAmendmentPayment = queuedPayments.find((payment) => payment.id === String(paymentId));
+  assert.ok(queuedAmendmentPayment, "Submitted amendment UTR should appear in the shared QR verification queue.");
+  assert.equal(queuedAmendmentPayment.paymentPurpose, "SHIPMENT_AMENDMENT");
+  assert.equal(queuedAmendmentPayment.amendmentId, String(amendmentId));
+
+  await reviewShipmentQrPayment({
+    paymentId,
+    decision: "APPROVE",
+    userId: staffId,
+    allowedBranchIds: [String(branchId)]
+  });
+
+  const session = await mongoose.startSession();
+  try {
+    let movement: Awaited<ReturnType<typeof applyAmendmentPaymentMovement>> | undefined;
+    await session.withTransaction(async () => {
+      movement = await applyAmendmentPaymentMovement({
+        amendmentId,
+        adjustment: zeroAdjustment(amountMinor, f.amountMinor),
+        createdBy: staffId,
+        session
+      });
+    });
+    assert.equal(movement?.paymentStatus, "COMPLETED");
+    assert.equal((await ShipmentQrPayment.findById(paymentId).orFail()).status, "APPROVED");
+  } finally {
+    await session.endSession();
+  }
+}));
+
+test("amendment reduction requires a verified refund and allows a corrected payout after rejection", () => root(async () => {
+  const f = await bookingFixture();
+  await ShipmentDraft.updateOne({ _id: f.draft._id }, { $set: { allocatedTrackingNumber: "SWF-REFUND-QA-001" } });
+  const amountMinor = 10_000;
+  const amendment = await ShipmentAmendment.create({
+    tenantId: rootId,
+    shipmentDraftId: f.draft._id,
+    dpdShipmentId: new mongoose.Types.ObjectId(),
+    businessAccountId: f.businessAccountId,
+    branchId,
+    requestedBy: staffId,
+    actorRole: "admin",
+    status: "REQUESTED",
+    paymentStatus: "NOT_REQUIRED",
+    refundStatus: "NOT_REQUIRED",
+    reason: "Reduce parcel weight",
+    requestedChanges: { parcelList: [] },
+    previousSnapshot: { snapshot: "before" },
+    fundingPreview: { deltaAmountMinor: -amountMinor }
+  });
+  const idempotencyKey = `AMENDMENT_REFUND:${String(amendment._id)}:${amountMinor}`;
+  const firstPayout = await recordShipmentRefundPayout({
+    purpose: "AMENDMENT",
+    amendmentId: amendment._id as mongoose.Types.ObjectId,
+    amountMinor,
+    method: "UPI",
+    reference: "UTR-REFUND-INITIAL",
+    recordedBy: staffId,
+    idempotencyKey
+  });
+  assert.equal(firstPayout.status, "PENDING_VERIFICATION");
+  const queuedRefunds = await listShipmentRefundPayouts({ status: "PENDING_VERIFICATION", branchIds: [String(branchId)] });
+  const queuedAmendmentRefund = queuedRefunds.find((payout) => payout.id === String(firstPayout._id));
+  assert.equal(queuedAmendmentRefund?.businessAccountName, "Payments QA Business");
+  assert.equal(queuedAmendmentRefund?.shipmentNumber, "SWF-REFUND-QA-001");
+
+  const rejectRecorder = responseRecorder();
+  await bulkReviewRefundPayouts({
+    user: { _id: staffId, role: "admin" },
+    body: {
+      payoutIds: [String(firstPayout._id), String(new mongoose.Types.ObjectId())],
+      decision: "REJECT",
+      rejectionReason: "Reference does not match the bank record."
+    },
+    params: {}
+  } as unknown as Request, rejectRecorder.response);
+  assert.equal(rejectRecorder.status(), 200);
+  assert.deepEqual(rejectRecorder.body().succeeded, [String(firstPayout._id)]);
+  assert.equal(rejectRecorder.body().failed.length, 1);
+  const correctedPayout = await recordShipmentRefundPayout({
+    purpose: "AMENDMENT",
+    amendmentId: amendment._id as mongoose.Types.ObjectId,
+    amountMinor,
+    method: "UPI",
+    reference: "UTR-REFUND-CORRECTED",
+    recordedBy: staffId,
+    idempotencyKey
+  });
+  assert.notEqual(String(correctedPayout._id), String(firstPayout._id));
+  assert.equal(correctedPayout.status, "PENDING_VERIFICATION");
+
+  const verifyRecorder = responseRecorder();
+  await bulkReviewRefundPayouts({
+    user: { _id: staffId, role: "admin" },
+    body: { payoutIds: [String(correctedPayout._id)], decision: "APPROVE" },
+    params: {}
+  } as unknown as Request, verifyRecorder.response);
+  assert.equal(verifyRecorder.status(), 200);
+  assert.deepEqual(verifyRecorder.body().succeeded, [String(correctedPayout._id)]);
+  const verifiedAmendment = await ShipmentAmendment.findById(amendment._id).orFail();
+  assert.equal(verifiedAmendment.refundStatus, "REFUND_VERIFIED");
+
+  const session = await mongoose.startSession();
+  try {
+    let movement: Awaited<ReturnType<typeof applyAmendmentPaymentMovement>> | undefined;
+    await session.withTransaction(async () => {
+      movement = await applyAmendmentPaymentMovement({
+        amendmentId: amendment._id as mongoose.Types.ObjectId,
+        adjustment: zeroAdjustment(-amountMinor, f.amountMinor),
+        createdBy: staffId,
+        session
+      });
+    });
+    assert.equal(movement?.refundStatus, "REFUND_VERIFIED");
+  } finally {
+    await session.endSession();
+  }
+}));
 
 test("direct payment order is verified and captured without booking a shipment", () => root(async () => {
   const { payment, shipmentDraftId } = await createDirectPaymentIntentWithoutBooking();
@@ -764,18 +946,18 @@ test("legacy wallet cancellations require a manual refund before the invoice is 
     ...directCancellation,
     refundPayout: { method: "UPI", reference: "UPI-LEGACY-WALLET-001", note: "Paid to customer by UPI" }
   });
-  assert.equal(result.completed, true);
-  assert.equal(result.cancellation.status, "COMPLETED");
-  assert.equal(result.cancellation.paymentRefundStatus, "MANUAL_REFUNDED");
+  assert.equal(result.completed, false);
+  assert.equal(result.cancellation.status, "AWAITING_REFUND_VERIFICATION");
+  assert.equal(result.cancellation.paymentRefundStatus, "PENDING_VERIFICATION");
   assert.equal(result.cancellation.paymentRefundAmountMinor, preview.refundableAmountMinor);
   assert.equal(result.cancellation.paymentRefundReference, "UPI-LEGACY-WALLET-001");
 
   const audit = await AuditLog.collection.findOne({
-    action: "SHIPMENT_CANCELLATION_COMPLETED",
-    entityId: result.cancellation._id
+    action: "SHIPMENT_REFUND_PAYOUT_RECORDED",
+    "metadata.cancellationId": result.cancellation._id
   });
-  assert.equal(audit?.metadata?.manualRefundMethod, "UPI");
-  assert.equal(audit?.metadata?.paymentRefundStatus, "MANUAL_REFUNDED");
+  assert.equal(audit?.metadata?.method, "UPI");
+  assert.equal(audit?.metadata?.amountMinor, preview.refundableAmountMinor);
 }));
 
 test("client ledger access is scoped to the account and rejects missing authorization", () => root(async () => {

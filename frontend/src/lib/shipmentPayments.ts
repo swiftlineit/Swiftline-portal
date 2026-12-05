@@ -1,20 +1,38 @@
 import { apiUrl } from "@/lib/api";
 import { getAccessToken, refreshAccessToken } from "@/lib/auth";
-import type { RazorpayPublicConfig } from "@/lib/clientDashboard";
 import type { ShipmentAmendment } from "@/lib/dpdLabels";
 
 export type ShipmentPaymentAudience = "client" | "staff";
-export type ShipmentPaymentSource = "DIRECT_RAZORPAY" | "CASH_RECEIPT";
+export type ShipmentPaymentSource = "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR";
 
-export type ShipmentPaymentIntent = {
+export type BranchPaymentQrAccount = {
+  id: string;
+  slot: "PRIMARY" | "BACKUP";
+  payeeName: string;
+  upiId: string;
+  instructions: string;
+  image: {
+    fileName: string;
+    mimeType: string;
+    uploadedAt: string;
+    dataUrl: string;
+  } | null;
+};
+
+export type ShipmentQrPayment = {
   id: string;
   shipmentDraftId: string;
+  paymentPurpose: "SHIPMENT_BOOKING" | "SHIPMENT_AMENDMENT";
+  amendmentId: string | null;
   amountMinor: number;
+  amountPaidMinor: number;
   currency: string;
   pricingHash: string;
-  razorpayOrderId: string;
-  razorpayPaymentId: string;
-  status: string;
+  utr: string;
+  status: "SUBMITTED" | "APPROVED" | "REJECTED" | "SUPERSEDED" | "CANCELLED";
+  attemptNumber: number;
+  submittedAt: string;
+  rejectionReason: string;
 };
 
 export class ShipmentPaymentApiError extends Error {
@@ -23,7 +41,6 @@ export class ShipmentPaymentApiError extends Error {
     this.name = "ShipmentPaymentApiError";
   }
 }
-
 export type CashReceiptDraft = {
   id: string;
   businessAccountId: string;
@@ -86,63 +103,55 @@ function route(audience: ShipmentPaymentAudience, shipmentDraftId: string) {
   return `${prefix}/${encodeURIComponent(shipmentDraftId)}`;
 }
 
-function stableIdempotencyKey(shipmentDraftId: string, pricingHash: string) {
-  const storageKey = `swiftline-shipment-payment:${shipmentDraftId}:${pricingHash}`;
-  const existing = window.sessionStorage.getItem(storageKey);
-  if (existing) return existing;
-  const key = `shipment-${crypto.randomUUID()}`;
-  window.sessionStorage.setItem(storageKey, key);
-  return key;
-}
-
 export function clearShipmentPaymentIdempotencyKey(shipmentDraftId: string, pricingHash: string) {
   window.sessionStorage.removeItem(`swiftline-shipment-payment:${shipmentDraftId}:${pricingHash}`);
 }
 
-export async function createDirectShipmentPayment(input: {
+/**
+ * A QR reference is one payment attempt, not one draft price. A fresh key lets
+ * a retry after a failed booking submit a corrected reference, while the
+ * backend still returns the existing active attempt when the UTR is unchanged.
+ */
+export function createQrPaymentSubmissionKey() {
+  return `shipment-qr-${crypto.randomUUID()}`;
+}
+
+export async function getShipmentQrPaymentOptions(input: {
+  audience: ShipmentPaymentAudience;
+  shipmentDraftId: string;
+}) {
+  const response = await authenticatedFetch(`${route(input.audience, input.shipmentDraftId)}/qr-payment`);
+  return json<{
+    success: true;
+    qrAccounts: BranchPaymentQrAccount[];
+    amountMinor: number;
+    currency: string;
+    pricingHash: string;
+    payment: ShipmentQrPayment | null;
+  }>(response, "Static QR payment details could not be loaded.");
+}
+
+export async function submitShipmentQrPayment(input: {
   audience: ShipmentPaymentAudience;
   shipmentDraftId: string;
   acceptedPricingHash: string;
-  skipDpdLabel?: boolean;
+  utr: string;
+  amountPaidMinor: number;
 }) {
-  const response = await authenticatedFetch(`${route(input.audience, input.shipmentDraftId)}/direct-payment`, {
+  const idempotencyKey = createQrPaymentSubmissionKey();
+  const response = await authenticatedFetch(`${route(input.audience, input.shipmentDraftId)}/qr-payment`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "Idempotency-Key": stableIdempotencyKey(input.shipmentDraftId, input.acceptedPricingHash)
+      "Idempotency-Key": idempotencyKey
     },
     body: JSON.stringify({
-      acceptedPricingHash: input.acceptedPricingHash,
-      skipDpdLabel: input.skipDpdLabel === true
+      utr: input.utr,
+      amountPaidMinor: input.amountPaidMinor,
+      acceptedPricingHash: input.acceptedPricingHash
     })
   });
-  return json<{
-    success: true;
-    duplicate?: boolean;
-    razorpay: RazorpayPublicConfig;
-    payment: ShipmentPaymentIntent;
-  }>(response, "Shipment payment could not be started.");
-}
-
-export async function verifyDirectShipmentPayment(input: {
-  audience: ShipmentPaymentAudience;
-  shipmentDraftId: string;
-  razorpay_order_id: string;
-  razorpay_payment_id: string;
-  razorpay_signature: string;
-  skipDpdLabel?: boolean;
-}) {
-  const response = await authenticatedFetch(`${route(input.audience, input.shipmentDraftId)}/direct-payment/verify`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      razorpay_order_id: input.razorpay_order_id,
-      razorpay_payment_id: input.razorpay_payment_id,
-      razorpay_signature: input.razorpay_signature,
-      skipDpdLabel: input.skipDpdLabel === true
-    })
-  });
-  return json<{ success: true; message: string; payment: ShipmentPaymentIntent }>(response, "Shipment payment could not be verified.");
+  return json<{ success: true; message: string; payment: ShipmentQrPayment }>(response, "The QR payment reference could not be submitted.");
 }
 
 function amendmentRoute(audience: ShipmentPaymentAudience, amendmentId: string) {
@@ -150,38 +159,41 @@ function amendmentRoute(audience: ShipmentPaymentAudience, amendmentId: string) 
   return `${prefix}/${encodeURIComponent(amendmentId)}`;
 }
 
-export async function createDirectShipmentAmendmentPayment(input: {
+export async function getAmendmentQrPaymentOptions(input: {
   audience: ShipmentPaymentAudience;
   amendmentId: string;
 }) {
-  const response = await authenticatedFetch(`${amendmentRoute(input.audience, input.amendmentId)}/direct-payment`, {
-    method: "POST"
-  });
+  const response = await authenticatedFetch(`${amendmentRoute(input.audience, input.amendmentId)}/qr-payment`);
   return json<{
     success: true;
-    duplicate?: boolean;
-    razorpay: RazorpayPublicConfig;
-    payment: ShipmentPaymentIntent;
-  }>(response, "Amendment payment could not be started.");
+    qrAccounts: BranchPaymentQrAccount[];
+    amountMinor: number;
+    currency: string;
+    pricingHash: string;
+    payment: ShipmentQrPayment | null;
+  }>(response, "Amendment QR payment details could not be loaded.");
 }
 
-export async function verifyDirectShipmentAmendmentPayment(input: {
+export async function submitAmendmentQrPayment(input: {
   audience: ShipmentPaymentAudience;
   amendmentId: string;
-  razorpay_order_id: string;
-  razorpay_payment_id: string;
-  razorpay_signature: string;
+  acceptedPricingHash: string;
+  utr: string;
+  amountPaidMinor: number;
 }) {
-  const response = await authenticatedFetch(`${amendmentRoute(input.audience, input.amendmentId)}/direct-payment/verify`, {
+  const response = await authenticatedFetch(`${amendmentRoute(input.audience, input.amendmentId)}/qr-payment`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": createQrPaymentSubmissionKey()
+    },
     body: JSON.stringify({
-      razorpay_order_id: input.razorpay_order_id,
-      razorpay_payment_id: input.razorpay_payment_id,
-      razorpay_signature: input.razorpay_signature
+      utr: input.utr,
+      amountPaidMinor: input.amountPaidMinor,
+      acceptedPricingHash: input.acceptedPricingHash
     })
   });
-  return json<{ success: true; message: string; payment: ShipmentPaymentIntent }>(response, "Amendment payment could not be verified.");
+  return json<{ success: true; message: string; payment: ShipmentQrPayment }>(response, "The amendment QR reference could not be submitted.");
 }
 
 export async function saveStaffCashReceiptDraft(input: {
@@ -210,6 +222,40 @@ export async function getStaffCashReceiptDraft(shipmentDraftId: string) {
   }>(response, "Cash receipt details could not be loaded.");
 }
 
+export async function getStaffAmendmentCashReceipt(amendmentId: string) {
+  const response = await authenticatedFetch(`${amendmentRoute("staff", amendmentId)}/cash-receipt`);
+  return json<{
+    success: true;
+    receipt: CashReceiptDraft | null;
+    amountMinor: number;
+    acceptedPricingHash: string;
+    defaults: { customerName: string; receiptDate: string; recordedByName: string };
+  }>(response, "Amendment cash receipt details could not be loaded.");
+}
+
+export async function saveStaffAmendmentCashReceipt(input: {
+  amendmentId: string;
+  acceptedPricingHash: string;
+  totalReceivedMinor: number;
+  customerName: string;
+  receiptDate: string;
+  cashCustodyReference: string;
+  customerReference?: string;
+  note?: string;
+}) {
+  const response = await authenticatedFetch(`${amendmentRoute("staff", input.amendmentId)}/cash-receipt`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input)
+  });
+  return json<{ success: true; receipt: CashReceiptDraft }>(response, "Amendment cash receipt could not be saved.");
+}
+
+export async function finalizeStaffAmendmentCashReceipt(amendmentId: string) {
+  const response = await authenticatedFetch(`${amendmentRoute("staff", amendmentId)}/cash-receipt/finalize`, { method: "POST" });
+  return json<{ success: true; receipt: CashReceiptDraft }>(response, "Amendment cash receipt could not be finalized.");
+}
+
 export async function getClientShipmentCashReceipt(shipmentDraftId: string) {
   const response = await authenticatedFetch(`/api/v1/client/shipments/${encodeURIComponent(shipmentDraftId)}/cash-receipt`);
   return json<{ success: true; receipt: CashReceiptDraft | null }>(response, "Shipment cash receipt could not be loaded.");
@@ -231,7 +277,6 @@ export async function downloadClientCashReceipt(input: { receiptId: string; busi
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
-
 export async function downloadStaffCashReceiptDraft(shipmentDraftId: string) {
   const response = await authenticatedFetch(`${route("staff", shipmentDraftId)}/cash-receipt/pdf`);
   if (!response.ok) {
@@ -247,50 +292,4 @@ export async function downloadStaffCashReceiptDraft(shipmentDraftId: string) {
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
-export function loadRazorpayCheckout() {
-  if (typeof window === "undefined") return Promise.resolve(false);
-  if (window.Razorpay) return Promise.resolve(true);
-  return new Promise<boolean>((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[data-razorpay-checkout="true"]');
-    if (existing) {
-      existing.addEventListener("load", () => resolve(Boolean(window.Razorpay)), { once: true });
-      existing.addEventListener("error", () => resolve(false), { once: true });
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.async = true;
-    script.dataset.razorpayCheckout = "true";
-    script.onload = () => resolve(Boolean(window.Razorpay));
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
-
-export async function openShipmentRazorpayCheckout(input: {
-  razorpay: RazorpayPublicConfig;
-  payment: ShipmentPaymentIntent;
-  prefill?: { name?: string; email?: string; contact?: string };
-}) {
-  if (!input.razorpay.keyId) throw new Error("Online payment is not available right now.");
-  if (!await loadRazorpayCheckout() || !window.Razorpay) {
-    throw new Error("Secure payment could not be opened in this browser.");
-  }
-  return new Promise<RazorpayCheckoutResponse>((resolve, reject) => {
-    const checkout = new window.Razorpay!({
-      key: input.razorpay.keyId,
-      amount: input.payment.amountMinor,
-      currency: input.payment.currency,
-      name: input.razorpay.merchantName,
-      description: `Shipment ${input.payment.id.slice(-8).toUpperCase()}`,
-      order_id: input.payment.razorpayOrderId,
-      prefill: input.prefill,
-      theme: { color: "#1e3a8a" },
-      handler: resolve,
-      modal: { ondismiss: () => reject(new Error("Payment checkout was closed before payment completed.")) }
-    });
-    checkout.open();
-  });
 }

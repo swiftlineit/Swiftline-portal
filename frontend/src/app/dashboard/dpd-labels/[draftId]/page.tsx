@@ -146,15 +146,12 @@ import {
   type BookingPause,
 } from "@/lib/bookingPause";
 import {
-  clearShipmentPaymentIdempotencyKey,
-  createDirectShipmentPayment,
   getStaffCashReceiptDraft,
-  openShipmentRazorpayCheckout,
   saveStaffCashReceiptDraft,
-  verifyDirectShipmentPayment,
   type CashReceiptDraft,
-  type ShipmentPaymentIntent,
+  type ShipmentQrPayment,
 } from "@/lib/shipmentPayments";
+import { StaticQrPaymentDialog } from "@/components/payments/StaticQrPaymentDialog";
 
 type DpdShipmentResult = Awaited<ReturnType<typeof createShipment>>;
 const parcelRenderStyle = {
@@ -556,8 +553,11 @@ export default function DpdLabelDraftPage() {
     useState(false);
   const [result, setResult] = useState<DpdShipmentResult | null>(null);
   const [staffPaymentSource, setStaffPaymentSource] = useState<
-    "DIRECT_RAZORPAY" | "CASH_RECEIPT"
-  >("DIRECT_RAZORPAY");
+    "CASH_RECEIPT" | "STATIC_QR"
+  >("STATIC_QR");
+  const [staffQrPayment, setStaffQrPayment] = useState<ShipmentQrPayment | null>(null);
+  const [staffQrDialogOpen, setStaffQrDialogOpen] = useState(false);
+  const [staffQrSkipDpdLabel, setStaffQrSkipDpdLabel] = useState(false);
   const [cashCustodyReference, setCashCustodyReference] = useState("");
   const [cashReceiptDraft, setCashReceiptDraft] =
     useState<CashReceiptDraft | null>(null);
@@ -567,8 +567,7 @@ export default function DpdLabelDraftPage() {
   const [cashReceiptAmountRupees, setCashReceiptAmountRupees] = useState("");
   const [cashReceiptLoading, setCashReceiptLoading] = useState(false);
   const [cashRecordedBy, setCashRecordedBy] = useState("");
-  const [capturedDirectPayment, setCapturedDirectPayment] =
-    useState<ShipmentPaymentIntent | null>(null);
+
   const [rates, setRates] = useState<ClientCountryRateCard[]>([]);
   const [addressForm, setAddressForm] = useState<AddressForm>({
     countryCode: "GB",
@@ -1556,6 +1555,7 @@ export default function DpdLabelDraftPage() {
     // Set by the "without DPD label" button, which stands alongside the primary
     // action on a United Kingdom shipment and also appears once DPD has refused.
     skipDpdLabel = false,
+    qrPaymentOverride?: ShipmentQrPayment,
   ) {
     if (!draft) return;
 
@@ -1743,65 +1743,23 @@ export default function DpdLabelDraftPage() {
       const pricingHash = acceptedPricingHash ?? costEstimate.pricingHash;
       const totalPayableMinor = costEstimate.funding.totalPayableMinor;
       const isIndividual = draftForValidation.customerType === "INDIVIDUAL";
-      const paymentSource = isIndividual
-        ? "DIRECT_RAZORPAY"
-        : staffPaymentSource;
+      const paymentSource = staffPaymentSource;
       let fundingReferenceId: string | undefined;
 
-      if (paymentSource === "DIRECT_RAZORPAY") {
-        let payment =
-          capturedDirectPayment?.pricingHash === pricingHash &&
-          ["CAPTURED", "ALLOCATED"].includes(capturedDirectPayment.status)
-            ? capturedDirectPayment
-            : null;
-
-        if (!payment) {
-          setPendingAction("PAYMENT");
-          const order = await createDirectShipmentPayment({
-            audience: "staff",
-            shipmentDraftId: draftForValidation._id,
-            acceptedPricingHash: pricingHash,
-            skipDpdLabel,
-          });
-          if (["CAPTURED", "ALLOCATED"].includes(order.payment.status)) {
-            payment = order.payment;
-          } else {
-            if (!order.payment.razorpayOrderId) {
-              throw new Error(
-                "The payment order is still processing. Retry in a moment.",
-              );
-            }
-            const checkoutResponse = await openShipmentRazorpayCheckout({
-              razorpay: order.razorpay,
-              payment: order.payment,
-              prefill: {
-                name: draftCorrectionForm.contactName,
-                email: draftCorrectionForm.email,
-                contact: draftCorrectionForm.mobileNumber,
-              },
-            });
-            const verified = await verifyDirectShipmentPayment({
-              audience: "staff",
-              shipmentDraftId: draftForValidation._id,
-              ...checkoutResponse,
-              skipDpdLabel,
-            });
-            if (!["CAPTURED", "ALLOCATED"].includes(verified.payment.status)) {
-              throw new Error(
-                "Payment confirmation is pending. Retry booking after it is confirmed.",
-              );
-            }
-            payment = verified.payment;
-          }
+      if (paymentSource === "STATIC_QR") {
+        const submitted = qrPaymentOverride
+          ?? (staffQrPayment?.pricingHash === pricingHash ? staffQrPayment : null);
+        if (!submitted) {
+          setPendingAction(null);
+          setStaffQrSkipDpdLabel(skipDpdLabel);
+          setStaffQrDialogOpen(true);
+          return;
         }
-
-        fundingReferenceId = payment.id;
-        setCapturedDirectPayment(payment);
-        setPendingAction(skipDpdLabel ? "BOOKING_NO_DPD" : "BOOKING");
+        fundingReferenceId = submitted.id;
       } else {
         if (isIndividual) {
           throw new Error(
-            "Individual shipments must be paid online before booking.",
+            "Individual shipments must be paid by static QR before booking.",
           );
         }
         const cashAmountMinor = Math.round(
@@ -1851,10 +1809,7 @@ export default function DpdLabelDraftPage() {
         },
       );
 
-      if (paymentSource === "DIRECT_RAZORPAY") {
-        clearShipmentPaymentIdempotencyKey(draftForValidation._id, pricingHash);
-        setCapturedDirectPayment(null);
-      }
+      if (paymentSource === "STATIC_QR") setStaffQrPayment(null);
 
       setPriceChange(null);
       setResult(data);
@@ -1998,6 +1953,20 @@ export default function DpdLabelDraftPage() {
           busy={cashReceiptLoading} loading={cashReceiptLoading} error={error}
           onClose={() => setCashReceiptModalOpen(false)}
           onSave={() => void saveCashReceiptDetails()}
+        />
+      ) : null}
+      {staffQrDialogOpen && draft ? (
+        <StaticQrPaymentDialog
+          open
+          onClose={() => setStaffQrDialogOpen(false)}
+          audience="staff"
+          shipmentDraftId={draft._id}
+          pricingHash={costEstimate?.pricingHash ?? ""}
+          onSubmitted={async (payment) => {
+            setStaffQrPayment(payment);
+            setStaffQrDialogOpen(false);
+            await handleCreateLabel(undefined, staffQrSkipDpdLabel, payment);
+          }}
         />
       ) : null}
       {/* <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -2605,76 +2574,36 @@ export default function DpdLabelDraftPage() {
                     </div>
                   </div>
 
-                  {draft.customerType === "INDIVIDUAL" ? (
-                    <p className="mt-3 rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-medium text-blue-900">
-                      Secure online payment will collect INR{" "}
-                      {(
-                        (costEstimate?.funding.totalPayableMinor ?? 0) / 100
-                      ).toLocaleString("en-IN", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}{" "}
-                      before booking.
-                    </p>
-                  ) : (
-                    <div
-                      className="mt-3 space-y-2"
-                      role="radiogroup"
-                      aria-label="Shipment payment method"
-                    >
-                      <label
-                        className={`flex cursor-pointer items-start gap-2 rounded-lg border bg-white px-3 py-2.5 ${staffPaymentSource === "DIRECT_RAZORPAY" ? "border-blue-700 ring-1 ring-blue-700" : "border-slate-200"}`}
-                      >
-                        <input
-                          type="radio"
-                          name="staff-shipment-payment"
-                          value="DIRECT_RAZORPAY"
-                          checked={staffPaymentSource === "DIRECT_RAZORPAY"}
-                          onChange={() =>
-                            setStaffPaymentSource("DIRECT_RAZORPAY")
-                          }
-                          disabled={busy}
-                          className="mt-0.5 accent-blue-800"
-                        />
-                        <span>
-                          <span className="block text-xs font-semibold text-slate-950">
-                            Pay online
-                          </span>
-                          <span className="mt-0.5 block text-[11px] text-slate-600">
-                            Collect the full amount securely now
-                          </span>
-                        </span>
-                      </label>
-                      <label
-                        className={`flex cursor-pointer items-start gap-2 rounded-lg border bg-white px-3 py-2.5 ${staffPaymentSource === "CASH_RECEIPT" ? "border-blue-700 ring-1 ring-blue-700" : "border-slate-200"}`}
-                      >
-                        <input
-                          type="radio"
-                          name="staff-shipment-payment"
-                          value="CASH_RECEIPT"
-                          checked={staffPaymentSource === "CASH_RECEIPT"}
-                          onChange={() => void openCashReceiptModal()}
-                          disabled={busy}
-                          className="mt-0.5 accent-blue-800"
-                        />
-                        <span>
-                          <span className="block text-xs font-semibold text-slate-950">
-                            Cash received by Swiftline
-                          </span>
-                          <span className="mt-0.5 block text-[11px] text-slate-600">
-                            Use only after an offline payment has reached staff
-                          </span>
-                        </span>
-                      </label>
-                      {staffPaymentSource === "CASH_RECEIPT" ? (
-                        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
-                          The receipt form opens before booking. Cash receipts
-                          can only be recorded after staff has received the full
-                          shipment amount.
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
+                  <div
+                    className="mt-3 space-y-2"
+                    role="radiogroup"
+                    aria-label="Shipment payment method"
+                  >
+                    <label className={`flex cursor-pointer items-start gap-2 rounded-lg border bg-white px-3 py-2.5 ${staffPaymentSource === "STATIC_QR" ? "border-blue-700 ring-1 ring-blue-700" : "border-slate-200"}`}>
+                      <input type="radio" name="staff-shipment-payment" value="STATIC_QR" checked={staffPaymentSource === "STATIC_QR"} onChange={() => setStaffPaymentSource("STATIC_QR")} disabled={busy} className="mt-0.5 accent-blue-800" />
+                      <span>
+                        <span className="block text-xs font-semibold text-slate-950">Static UPI QR</span>
+                        <span className="mt-0.5 block text-[11px] text-slate-600">Show the branch QR, record the UTR, and book now</span>
+                      </span>
+                    </label>
+                    <label className={`flex cursor-pointer items-start gap-2 rounded-lg border bg-white px-3 py-2.5 ${staffPaymentSource === "CASH_RECEIPT" ? "border-blue-700 ring-1 ring-blue-700" : "border-slate-200"}`}>
+                      <input type="radio" name="staff-shipment-payment" value="CASH_RECEIPT" checked={staffPaymentSource === "CASH_RECEIPT"} onChange={() => void openCashReceiptModal()} disabled={busy} className="mt-0.5 accent-blue-800" />
+                      <span>
+                        <span className="block text-xs font-semibold text-slate-950">Cash received by Swiftline</span>
+                        <span className="mt-0.5 block text-[11px] text-slate-600">Use only after an offline payment has reached staff</span>
+                      </span>
+                    </label>
+                    {staffPaymentSource === "CASH_RECEIPT" ? (
+                      <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
+                        The receipt form opens before booking. Cash receipts can only be recorded after staff has received the full shipment amount.
+                      </p>
+                    ) : null}
+                    {staffPaymentSource === "STATIC_QR" ? (
+                      <p className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs leading-5 text-blue-900">
+                        Customer pays INR {((costEstimate?.funding.totalPayableMinor ?? 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} to the branch QR. The shipment books immediately and waits for UTR verification.
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
               {isCurrentCountryPaused ? (
@@ -2708,7 +2637,9 @@ export default function DpdLabelDraftPage() {
                     ? "Creating..."
                     : staffPaymentSource === "CASH_RECEIPT"
                       ? "Book Using Cash Receipt"
-                      : "Pay & Book Shipment"}
+                      : staffPaymentSource === "STATIC_QR"
+                        ? "Pay by UPI QR & Book"
+                        : "Pay & Book Shipment"}
               </button>
               {/* Staff-only by virtue of the page: admin and operations are the only
                   roles that reach it, and the server guards the booking route with the

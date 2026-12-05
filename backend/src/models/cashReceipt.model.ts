@@ -4,8 +4,10 @@ import { addTenantOwnership, type TenantOwnedFields } from "./plugins/tenantOwne
 
 export const cashReceiptStatusValues = ["DRAFT", "FINALIZED", "REVERSED"] as const;
 export type CashReceiptStatus = (typeof cashReceiptStatusValues)[number];
-export const cashReceiptAllocationTypeValues = ["SHIPMENT", "CREDIT_STATEMENT", "UNAPPLIED"] as const;
+export const cashReceiptAllocationTypeValues = ["SHIPMENT", "AMENDMENT", "CREDIT_STATEMENT", "UNAPPLIED"] as const;
 export type CashReceiptAllocationType = (typeof cashReceiptAllocationTypeValues)[number];
+export const cashReceiptPurposeValues = ["SHIPMENT_BOOKING", "SHIPMENT_AMENDMENT"] as const;
+export type CashReceiptPurpose = (typeof cashReceiptPurposeValues)[number];
 export const cashReceiptTypeValues = ["SHIPMENT", "STANDALONE"] as const;
 export type CashReceiptType = (typeof cashReceiptTypeValues)[number];
 
@@ -27,7 +29,12 @@ export interface ICashReceipt extends mongoose.Document, TenantOwnedFields {
   businessAccountId?: mongoose.Types.ObjectId | null;
   branchId: mongoose.Types.ObjectId;
   shipmentDraftId?: mongoose.Types.ObjectId | null;
+  receiptPurpose: CashReceiptPurpose;
+  amendmentId?: mongoose.Types.ObjectId | null;
   activeShipmentKey?: string | null;
+  // Canonical target for the one-live-receipt rule. Booking and amendment
+  // receipts for the same shipment deliberately have different keys.
+  activeReceiptKey?: string | null;
   pricingHash: string;
   pricingRevision: number;
   totalReceivedMinor: number;
@@ -86,7 +93,10 @@ const cashReceiptSchema = new mongoose.Schema<ICashReceipt>({
   },
   branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", required: true, index: true },
   shipmentDraftId: { type: mongoose.Schema.Types.ObjectId, ref: "ShipmentDraft", default: null, index: true },
+  receiptPurpose: { type: String, enum: cashReceiptPurposeValues, default: "SHIPMENT_BOOKING", required: true, index: true },
+  amendmentId: { type: mongoose.Schema.Types.ObjectId, ref: "ShipmentAmendment", default: null, index: true },
   activeShipmentKey: { type: String, trim: true, default: null },
+  activeReceiptKey: { type: String, trim: true, default: null },
   pricingHash: { type: String, trim: true, maxlength: 128, default: "" },
   pricingRevision: { type: Number, default: 0, min: 0, validate: { validator: isMinorUnitInteger, message: "pricingRevision must be an integer" } },
   totalReceivedMinor: { type: Number, required: true, min: 1, validate: { validator: isMinorUnitInteger, message: "totalReceivedMinor must be an integer minor-unit amount" } },
@@ -141,14 +151,10 @@ cashReceiptSchema.index(
   { tenantId: 1, standaloneIdempotencyKey: 1 },
   { unique: true, name: "tenant_standalone_cash_receipt_idempotency", partialFilterExpression: { standaloneIdempotencyKey: { $type: "string" } } }
 );
-cashReceiptSchema.index(
-  { tenantId: 1, shipmentDraftId: 1, status: 1 },
-  { unique: true, name: "tenant_active_cash_receipt", partialFilterExpression: { shipmentDraftId: { $type: "objectId" }, status: { $in: ["DRAFT", "FINALIZED"] } } }
-);
 cashReceiptSchema.index({ tenantId: 1, businessAccountId: 1, issuedAt: -1 }, { name: "tenant_account_cash_receipts" });
 cashReceiptSchema.index(
-  { tenantId: 1, activeShipmentKey: 1 },
-  { unique: true, name: "tenant_one_active_shipment_cash_receipt", partialFilterExpression: { activeShipmentKey: { $type: "string" } } }
+  { tenantId: 1, activeReceiptKey: 1 },
+  { unique: true, name: "tenant_one_active_target_cash_receipt", partialFilterExpression: { activeReceiptKey: { $type: "string" } } }
 );
 
 addTenantOwnership(cashReceiptSchema);

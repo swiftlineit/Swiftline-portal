@@ -413,11 +413,12 @@ export type ShipmentAmendment = {
     code: string;
     city: string;
   } | null;
-  status: "AWAITING_PAYMENT" | "PAYMENT_SECURED" | "REQUESTED" | "APPROVED" | "REJECTED" | "APPLIED";
-  paymentStatus?: "NOT_REQUIRED" | "AWAITING_PAYMENT" | "SECURED" | "COMPLETED" | "RELEASED";
-  paymentSource?: "" | "CASH_RECEIPT" | "DIRECT_RAZORPAY";
+  status: "AWAITING_PAYMENT" | "PENDING_VERIFICATION" | "PAYMENT_SECURED" | "REQUESTED" | "APPROVED" | "REJECTED" | "APPLIED";
+  paymentStatus?: "NOT_REQUIRED" | "AWAITING_PAYMENT" | "PENDING_VERIFICATION" | "SECURED" | "COMPLETED" | "RELEASED";
+  paymentSource?: "" | "CASH_RECEIPT" | "DIRECT_RAZORPAY" | "STATIC_QR";
   paymentAmountMinor?: number;
-  refundStatus?: "NOT_REQUIRED" | "CREDITED_TO_WALLET" | "CASH_REFUND_RECORDED";
+  refundStatus?: "NOT_REQUIRED" | "REFUND_PENDING" | "PENDING_VERIFICATION" | "REFUND_VERIFIED" | "REFUNDED" | "CREDITED_TO_WALLET" | "CASH_REFUND_RECORDED";
+  refundPayoutId?: string | null;
   actorRole: "admin" | "client";
   reason: string;
   reviewNote: string;
@@ -521,6 +522,7 @@ export type DpdShipmentHistoryItem = {
     chargeableAmountMinor: number;
     status: "DRAFT" | "ISSUED";
     revision: number;
+    paymentStatus?: "UNPAID" | "PARTIALLY_PAID" | "PENDING_VERIFICATION" | "PAID" | "VOID" | null;
   } | null;
   currentEvent: ShipmentEvent | null;
   events: ShipmentEvent[];
@@ -918,8 +920,6 @@ export async function listShipmentAmendments(input: { status?: string; dateRange
 export async function approveShipmentAmendment(
   amendmentId: string,
   note = "",
-  // Required when a walk-in's amendment changes the price: the difference is
-  // collected or refunded at the counter, outside the portal.
   counterPayment?: CounterPaymentInput
 ) {
   const response = await fetchWithAuth(apiUrl(`/api/v1/shipment-amendments/${amendmentId}/approve`), {
@@ -930,21 +930,29 @@ export async function approveShipmentAmendment(
 
   return parseApiResponse<{
     success: true;
-    amendment: ShipmentAmendment;
-    shipmentDraft: ShipmentDraft;
+    message?: string;
+    refundStatus?: "PENDING_VERIFICATION";
+    amendment?: ShipmentAmendment;
+    shipmentDraft?: ShipmentDraft;
   }>(response);
 }
 
-export async function rejectShipmentAmendment(amendmentId: string, note = "") {
+export async function rejectShipmentAmendment(
+  amendmentId: string,
+  note = "",
+  counterPayment?: CounterPaymentInput
+) {
   const response = await fetchWithAuth(apiUrl(`/api/v1/shipment-amendments/${amendmentId}/reject`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ note })
+    body: JSON.stringify({ note, ...(counterPayment ? { counterPayment } : {}) })
   });
 
   return parseApiResponse<{
     success: true;
-    amendment: ShipmentAmendment;
+    message?: string;
+    refundStatus?: "PENDING_VERIFICATION";
+    amendment?: ShipmentAmendment;
   }>(response);
 }
 
@@ -960,7 +968,7 @@ export async function createShipment(
   acceptedPricingHash?: string,
   skipDpdLabel?: boolean,
   payment?: {
-    paymentSource: "DIRECT_RAZORPAY" | "CASH_RECEIPT";
+    paymentSource: "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR";
     fundingReferenceId?: string;
   }
 ) {

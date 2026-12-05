@@ -1,0 +1,806 @@
+import mongoose from "mongoose";
+import { BranchPaymentQr, type BranchPaymentQrSlot } from "../../models/branchPaymentQr.model.js";
+import { DpdShipment } from "../../models/dpdShipment.model.js";
+import { ShipmentAmendment } from "../../models/shipmentAmendment.model.js";
+import { PublicShipmentBooking } from "../../models/publicShipmentBooking.model.js";
+import { ShipmentCharge } from "../../models/shipmentCharge.model.js";
+import { ShipmentDraft } from "../../models/shipmentDraft.model.js";
+import { ShipmentFunding } from "../../models/shipmentFunding.model.js";
+import { ShipmentInvoice } from "../../models/shipmentInvoice.model.js";
+import {
+  ShipmentQrPayment,
+  normalizeQrPaymentReference,
+  type ShipmentQrPaymentAudience,
+  type ShipmentQrPaymentPurpose
+} from "../../models/shipmentQrPayment.model.js";
+import { recordAudit } from "../audit/recordAudit.js";
+import { enqueueEmails } from "../email/enqueue.js";
+import { notifyBusinessShipmentMembers, notifyBranchOperationsStaff } from "../portalNotification.service.js";
+import { getObjectBuffer } from "../storage/storage.service.js";
+import { StorageObjectNotFoundError } from "../storage/types.js";
+import { getTenantIdForWrite } from "../tenantScope.service.js";
+
+export class ShipmentQrPaymentError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode = 400,
+    readonly code = "QR_PAYMENT_INVALID"
+  ) {
+    super(message);
+    this.name = "ShipmentQrPaymentError";
+  }
+}
+
+export function isShipmentQrPaymentReferenceDuplicate(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const duplicateError = error as {
+    code?: unknown;
+    keyPattern?: Record<string, unknown>;
+    message?: string;
+  };
+  return duplicateError.code === 11000 && (
+    Boolean(duplicateError.keyPattern && "normalizedReference" in duplicateError.keyPattern)
+    || Boolean(duplicateError.message?.includes("tenant_qr_payment_reference_unique"))
+  );
+}
+
+export function isLegacyShipmentQrPaymentIndexDuplicate(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const duplicateError = error as {
+    code?: unknown;
+    keyPattern?: Record<string, unknown>;
+  };
+  const keyPattern = duplicateError.keyPattern;
+  if (duplicateError.code !== 11000 || !keyPattern) return false;
+  return "shipmentDraftId" in keyPattern
+    && ("isActive" in keyPattern || "attemptNumber" in keyPattern)
+    && !("targetKey" in keyPattern);
+}
+
+function minor(amountMinor: number) {
+  if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
+    throw new ShipmentQrPaymentError("Payment amount must be a positive rupee amount.", 400, "QR_PAYMENT_AMOUNT_INVALID");
+  }
+}
+
+function serializeImage(image: InstanceType<typeof BranchPaymentQr>["image"] | null | undefined, base64: string | null) {
+  if (!image?.storageKey || !base64) return null;
+  return {
+    fileName: image.fileName,
+    mimeType: image.mimeType,
+    uploadedAt: image.uploadedAt,
+    dataUrl: `data:${image.mimeType};base64,${base64}`
+  };
+}
+
+async function imageBase64(image: InstanceType<typeof BranchPaymentQr>["image"] | null | undefined) {
+  if (!image?.storageKey) return null;
+  try {
+    return (await getObjectBuffer(image.storageKey)).toString("base64");
+  } catch (error) {
+    if (error instanceof StorageObjectNotFoundError) return null;
+    throw error;
+  }
+}
+
+export async function listBranchPaymentQrs(branchId: mongoose.Types.ObjectId, includeImages = false) {
+  const rows = await BranchPaymentQr.find({ branchId }).sort({ slot: 1 }).exec();
+  return Promise.all(rows.map(async (row) => {
+    const base64 = includeImages ? await imageBase64(row.image) : null;
+    return {
+      id: String(row._id),
+      branchId: String(row.branchId),
+      slot: row.slot,
+      isActive: row.isActive,
+      payeeName: row.payeeName,
+      upiId: row.upiId,
+      instructions: row.instructions,
+      image: serializeImage(row.image, base64),
+      updatedAt: row.updatedAt
+    };
+  }));
+}
+
+/** The active collection accounts a customer may see for this branch. */
+export async function getBranchPaymentQrOptions(branchId: mongoose.Types.ObjectId) {
+  const rows = await BranchPaymentQr.find({ branchId, isActive: true }).sort({ slot: 1 }).exec();
+  return Promise.all(rows.map(async (row) => ({
+    id: String(row._id),
+    slot: row.slot,
+    payeeName: row.payeeName,
+    upiId: row.upiId,
+    instructions: row.instructions,
+    image: serializeImage(row.image, await imageBase64(row.image))
+  })));
+}
+
+export async function upsertBranchPaymentQr(input: {
+  branchId: mongoose.Types.ObjectId;
+  slot: BranchPaymentQrSlot;
+  isActive: boolean;
+  payeeName: string;
+  upiId: string;
+  instructions: string;
+  userId: mongoose.Types.ObjectId;
+}) {
+  const tenantId = await getTenantIdForWrite();
+  const row = await BranchPaymentQr.findOneAndUpdate(
+    { branchId: input.branchId, slot: input.slot },
+    {
+      $set: {
+        isActive: input.isActive,
+        payeeName: input.payeeName,
+        upiId: input.upiId,
+        instructions: input.instructions,
+        updatedBy: input.userId
+      },
+      $setOnInsert: {
+        branchId: input.branchId,
+        slot: input.slot,
+        createdBy: input.userId,
+        version: 0,
+        tenantId
+      }
+    },
+    { upsert: true, returnDocument: "after", runValidators: true, setDefaultsOnInsert: true }
+  ).exec();
+  if (!row) throw new ShipmentQrPaymentError("The branch payment QR could not be saved.", 500);
+  await recordAudit({
+    action: "BRANCH_PAYMENT_QR_UPDATED",
+    entityType: "BRANCH_PAYMENT_QR",
+    entityId: row._id as mongoose.Types.ObjectId,
+    performedBy: input.userId,
+    metadata: { branchId: input.branchId, slot: input.slot, isActive: input.isActive }
+  });
+  return row;
+}
+
+export async function setBranchPaymentQrImage(input: {
+  branchId: mongoose.Types.ObjectId;
+  slot: BranchPaymentQrSlot;
+  image: { storageKey: string; fileName: string; mimeType: string };
+  userId: mongoose.Types.ObjectId;
+}) {
+  const tenantId = await getTenantIdForWrite();
+  const row = await BranchPaymentQr.findOneAndUpdate(
+    { branchId: input.branchId, slot: input.slot },
+    {
+      $set: {
+        image: { ...input.image, uploadedAt: new Date() },
+        updatedBy: input.userId
+      },
+      $setOnInsert: {
+        branchId: input.branchId,
+        slot: input.slot,
+        createdBy: input.userId,
+        version: 0,
+        tenantId
+      }
+    },
+    { upsert: true, returnDocument: "after", runValidators: true, setDefaultsOnInsert: true }
+  ).exec();
+  if (!row) throw new ShipmentQrPaymentError("The branch payment QR image could not be saved.", 500);
+  await recordAudit({
+    action: "BRANCH_PAYMENT_QR_UPDATED",
+    entityType: "BRANCH_PAYMENT_QR",
+    entityId: row._id as mongoose.Types.ObjectId,
+    performedBy: input.userId,
+    metadata: { branchId: input.branchId, slot: input.slot, imageReplaced: true }
+  });
+  return row;
+}
+
+export function shipmentQrPaymentTargetKey(
+  shipmentDraftId: mongoose.Types.ObjectId,
+  amendmentId?: mongoose.Types.ObjectId | null
+) {
+  return amendmentId
+    ? `AMENDMENT:${String(amendmentId)}`
+    : `BOOKING:${String(shipmentDraftId)}`;
+}
+
+function paymentTargetFilter(targetKey: string, shipmentDraftId: mongoose.Types.ObjectId) {
+  // Before the migration backfills targetKey, booking rows only have a draft
+  // id. Keep those rows visible while still isolating amendment attempts.
+  return targetKey.startsWith("BOOKING:")
+    ? { shipmentDraftId, $or: [{ targetKey }, { targetKey: { $exists: false } }] }
+    : { targetKey };
+}
+
+async function nextAttemptNumber(targetKey: string, shipmentDraftId: mongoose.Types.ObjectId) {
+  const latest = await ShipmentQrPayment.findOne(paymentTargetFilter(targetKey, shipmentDraftId))
+    .select("attemptNumber")
+    .sort({ attemptNumber: -1 })
+    .lean()
+    .exec();
+  return (latest?.attemptNumber ?? 0) + 1;
+}
+
+/**
+ * Records a customer's QR reference. Booking is deliberately a separate step:
+ * if shipment creation fails, the submitted reference remains available to
+ * retry, and Operations can still verify the money independently.
+ */
+export async function createShipmentQrPaymentSubmission(input: {
+  audience: ShipmentQrPaymentAudience;
+  shipmentDraftId: mongoose.Types.ObjectId;
+  amendmentId?: mongoose.Types.ObjectId | null;
+  branchId: mongoose.Types.ObjectId;
+  businessAccountId?: mongoose.Types.ObjectId | null;
+  publicBookingId?: mongoose.Types.ObjectId | null;
+  publicReference?: string;
+  customerName?: string;
+  customerEmail?: string;
+  amountMinor: number;
+  amountPaidMinor: number;
+  pricingHash: string;
+  pricingRevision?: number;
+  utr: string;
+  idempotencyKey: string;
+  submittedBy?: mongoose.Types.ObjectId | null;
+}) {
+  minor(input.amountMinor);
+  minor(input.amountPaidMinor);
+  const paymentPurpose: ShipmentQrPaymentPurpose = input.amendmentId ? "SHIPMENT_AMENDMENT" : "SHIPMENT_BOOKING";
+  const targetKey = shipmentQrPaymentTargetKey(input.shipmentDraftId, input.amendmentId);
+  const normalizedReference = normalizeQrPaymentReference(input.utr);
+  if (normalizedReference.length < 4) {
+    throw new ShipmentQrPaymentError("Enter the bank reference or UTR shown by your payment app.", 400, "QR_PAYMENT_REFERENCE_REQUIRED");
+  }
+
+  const existingIdempotent = await ShipmentQrPayment.findOne({ idempotencyKey: input.idempotencyKey }).exec();
+  if (existingIdempotent) {
+    if (existingIdempotent.targetKey !== targetKey
+      || existingIdempotent.normalizedReference !== normalizedReference) {
+      throw new ShipmentQrPaymentError("This payment reference was already submitted for another attempt.", 409, "QR_PAYMENT_IDEMPOTENCY_MISMATCH");
+    }
+    return existingIdempotent;
+  }
+
+  const amendment = input.amendmentId
+    ? await ShipmentAmendment.findOne({
+        _id: input.amendmentId,
+        shipmentDraftId: input.shipmentDraftId,
+        branchId: input.branchId
+      }).exec()
+    : null;
+  if (input.amendmentId && !amendment) {
+    throw new ShipmentQrPaymentError("Amendment not found.", 404, "QR_PAYMENT_AMENDMENT_NOT_FOUND");
+  }
+  if (amendment) {
+    if (amendment.status !== "AWAITING_PAYMENT" || amendment.paymentAmountMinor !== input.amountMinor) {
+      throw new ShipmentQrPaymentError("This amendment is not awaiting the submitted payment amount.", 409, "QR_PAYMENT_AMENDMENT_STATE_INVALID");
+    }
+    if (!["AWAITING_PAYMENT", "PENDING_VERIFICATION"].includes(amendment.paymentStatus)) {
+      throw new ShipmentQrPaymentError("This amendment payment is already secured.", 409, "QR_PAYMENT_ALREADY_PAID");
+    }
+    if (amendment.paymentSource && amendment.paymentSource !== "STATIC_QR") {
+      throw new ShipmentQrPaymentError("A different payment method is already attached to this amendment.", 409, "QR_PAYMENT_FUNDING_CONFLICT");
+    }
+  }
+
+  const funding = amendment ? null : await ShipmentFunding.findOne({ shipmentDraftId: input.shipmentDraftId }).exec();
+  if (funding?.status === "COMPLETED") {
+    throw new ShipmentQrPaymentError("This shipment is already paid.", 409, "QR_PAYMENT_ALREADY_PAID");
+  }
+  if (funding && funding.source !== "STATIC_QR" && funding.status !== "RELEASED") {
+    throw new ShipmentQrPaymentError("A different payment method is already attached to this shipment.", 409, "QR_PAYMENT_FUNDING_CONFLICT");
+  }
+
+  const active = await ShipmentQrPayment.findOne({
+    ...paymentTargetFilter(targetKey, input.shipmentDraftId),
+    isActive: true
+  }).exec();
+  if (active?.status === "APPROVED") {
+    throw new ShipmentQrPaymentError("This payment is already verified.", 409, "QR_PAYMENT_ALREADY_PAID");
+  }
+  if (active?.status === "SUBMITTED") {
+    if (active.normalizedReference === normalizedReference) return active;
+    throw new ShipmentQrPaymentError("A payment reference is already awaiting verification for this payment.", 409, "QR_PAYMENT_ALREADY_SUBMITTED");
+  }
+
+  const tenantId = await getTenantIdForWrite();
+  const attemptNumber = await nextAttemptNumber(targetKey, input.shipmentDraftId);
+  let payment: InstanceType<typeof ShipmentQrPayment> | undefined;
+  try {
+    [payment] = await ShipmentQrPayment.create([{
+      tenantId,
+      audience: input.audience,
+      paymentPurpose,
+      targetKey,
+      businessAccountId: input.businessAccountId ?? null,
+      branchId: input.branchId,
+      shipmentDraftId: input.shipmentDraftId,
+      amendmentId: input.amendmentId ?? null,
+      publicBookingId: input.publicBookingId ?? null,
+      publicReference: input.publicReference ?? "",
+      customerName: input.customerName ?? "",
+      customerEmail: input.customerEmail ?? "",
+      amountMinor: input.amountMinor,
+      amountPaidMinor: input.amountPaidMinor,
+      currency: "INR",
+      pricingHash: input.pricingHash,
+      pricingRevision: input.pricingRevision ?? 0,
+      utr: input.utr.trim(),
+      normalizedReference,
+      status: "SUBMITTED",
+      attemptNumber,
+      isActive: true,
+      idempotencyKey: input.idempotencyKey,
+      submittedBy: input.submittedBy ?? null,
+      submittedAt: new Date()
+    }]);
+  } catch (error) {
+    const duplicateError = error as {
+      code?: unknown;
+      keyPattern?: Record<string, unknown>;
+      message?: string;
+    };
+    if (duplicateError.code === 11000) {
+      const keyPattern = duplicateError.keyPattern ?? {};
+      const indexMessage = duplicateError.message ?? "";
+      if (isShipmentQrPaymentReferenceDuplicate(error)) {
+        throw new ShipmentQrPaymentError(
+          "That bank reference has already been used. Check the UTR and try again.",
+          409,
+          "QR_PAYMENT_REFERENCE_DUPLICATE"
+        );
+      }
+
+      if (isLegacyShipmentQrPaymentIndexDuplicate(error)) {
+        throw new ShipmentQrPaymentError(
+          "QR payment database indexes are out of date. Ask an administrator to audit and migrate the offline payment indexes before retrying.",
+          503,
+          "QR_PAYMENT_INDEX_MIGRATION_REQUIRED"
+        );
+      }
+
+      const idempotencyConflict = "idempotencyKey" in keyPattern
+        || indexMessage.includes("tenant_qr_payment_idempotency");
+      if (idempotencyConflict) {
+        const duplicateIdempotent = await ShipmentQrPayment.findOne({ idempotencyKey: input.idempotencyKey }).exec();
+        if (duplicateIdempotent?.targetKey === targetKey
+          && duplicateIdempotent.normalizedReference === normalizedReference) {
+          return duplicateIdempotent;
+        }
+        throw new ShipmentQrPaymentError(
+          "This payment submission key was already used. Refresh the amendment and submit the payment again.",
+          409,
+          "QR_PAYMENT_IDEMPOTENCY_MISMATCH"
+        );
+      }
+
+      const targetAttemptConflict = "targetKey" in keyPattern
+        || indexMessage.includes("tenant_qr_payment_one_active_target_attempt")
+        || indexMessage.includes("tenant_qr_payment_target_attempt_number");
+      if (targetAttemptConflict) {
+        const activeAfterConflict = await ShipmentQrPayment.findOne({
+          ...paymentTargetFilter(targetKey, input.shipmentDraftId),
+          isActive: true
+        }).exec();
+        if (activeAfterConflict?.status === "APPROVED") {
+          throw new ShipmentQrPaymentError("This payment is already verified.", 409, "QR_PAYMENT_ALREADY_PAID");
+        }
+        if (activeAfterConflict?.status === "SUBMITTED") {
+          if (activeAfterConflict.normalizedReference === normalizedReference) return activeAfterConflict;
+          throw new ShipmentQrPaymentError(
+            "Another payment reference is already awaiting verification for this amendment. Refresh its payment status before trying again.",
+            409,
+            "QR_PAYMENT_ALREADY_SUBMITTED"
+          );
+        }
+      }
+
+      console.error("QR payment submission hit an unrecognized duplicate-key index.", {
+        keyPattern: duplicateError.keyPattern ?? null
+      });
+      throw new ShipmentQrPaymentError(
+        "The payment submission conflicted with another attempt. Refresh the amendment and check its payment status before retrying.",
+        409,
+        "QR_PAYMENT_SUBMISSION_CONFLICT"
+      );
+    }
+    throw error;
+  }
+  if (!payment) throw new ShipmentQrPaymentError("The payment reference could not be saved.", 500);
+
+  if (amendment) {
+    const previousReferenceId = amendment.paymentReferenceId;
+    const previousAttempts = Array.isArray(amendment.paymentMetadata?.previousAttempts)
+      ? amendment.paymentMetadata.previousAttempts
+      : [];
+    await ShipmentAmendment.updateOne(
+      { _id: amendment._id, status: "AWAITING_PAYMENT" },
+      {
+        $set: {
+          paymentSource: "STATIC_QR",
+          paymentStatus: "PENDING_VERIFICATION",
+          paymentReferenceId: payment._id,
+          paymentMetadata: {
+            previousAttempts: previousReferenceId
+              ? [...previousAttempts, { qrPaymentId: previousReferenceId, replacedAt: new Date() }]
+              : previousAttempts
+          }
+        }
+      },
+      { runValidators: true }
+    ).exec();
+  }
+
+  // A retry after rejection keeps the booking's funding row, but points it at
+  // the new attempt. The old reference remains in previousAttempts for audit.
+  if (funding && funding.source === "STATIC_QR" && funding.status !== "RELEASED") {
+    await ShipmentFunding.updateOne(
+      { _id: funding._id },
+      {
+        $set: { sourceReferenceId: payment._id, releaseReason: "" },
+        $inc: { version: 1 },
+        $push: {
+          previousAttempts: {
+            bookingAttemptId: funding.bookingAttemptId,
+            source: funding.source,
+            sourceReferenceId: funding.sourceReferenceId ?? null,
+            amountMinor: funding.amountMinor,
+            pricingHash: funding.pricingHash,
+            securedAt: funding.securedAt,
+            releasedAt: new Date(),
+            releaseReason: "Payment reference replaced by a new QR submission."
+          }
+        }
+      }
+    ).exec();
+    await ShipmentCharge.updateOne(
+      { shipmentDraftId: input.shipmentDraftId },
+      { $set: { paymentSource: "STATIC_QR", customerChargeStatus: "PENDING_VERIFICATION" } }
+    ).exec();
+  }
+
+  const href = `/dashboard/payments/qr-verification?paymentId=${String(payment._id)}`;
+  await notifyBranchOperationsStaff(input.branchId, {
+    type: "STATIC_QR_PAYMENT_SUBMITTED",
+    title: "Static QR payment submitted",
+    message: `${input.publicReference || input.shipmentDraftId} submitted UTR ${payment.utr} for verification.`,
+    href,
+    idempotencyKey: `STATIC_QR_SUBMITTED:${String(payment._id)}`,
+    metadata: {
+      qrPaymentId: payment._id,
+      shipmentDraftId: input.shipmentDraftId,
+      amendmentId: input.amendmentId ?? null,
+      paymentPurpose,
+      amountMinor: payment.amountMinor
+    }
+  }).catch((error) => console.error("QR payment submission notification failed.", error));
+
+  return payment;
+}
+
+export async function reviewShipmentQrPayment(input: {
+  paymentId: mongoose.Types.ObjectId;
+  decision: "APPROVE" | "REJECT";
+  rejectionReason?: string;
+  internalNotes?: string;
+  userId: mongoose.Types.ObjectId;
+  allowedBranchIds?: string[] | null;
+}) {
+  if (input.allowedBranchIds && input.allowedBranchIds.length === 0) {
+    throw new ShipmentQrPaymentError("This payment is outside your branch access.", 403, "QR_PAYMENT_BRANCH_FORBIDDEN");
+  }
+  const branchFilter = input.allowedBranchIds
+    ? { branchId: { $in: input.allowedBranchIds.filter((id) => mongoose.Types.ObjectId.isValid(id)) } }
+    : {};
+  const session = await mongoose.startSession();
+  try {
+    let updated: InstanceType<typeof ShipmentQrPayment> | null = null;
+    await session.withTransaction(async () => {
+      const payment = await ShipmentQrPayment.findOne({ _id: input.paymentId, status: "SUBMITTED", ...branchFilter }).session(session).exec();
+      if (!payment) throw new ShipmentQrPaymentError("This payment is no longer awaiting verification.", 409, "QR_PAYMENT_NOT_PENDING");
+
+      const reason = (input.rejectionReason ?? "").trim();
+      if (input.decision === "REJECT" && reason.length < 3) {
+        throw new ShipmentQrPaymentError("Enter a reason so the customer can correct this payment.", 400, "QR_PAYMENT_REJECTION_REASON_REQUIRED");
+      }
+      if (payment.paymentPurpose === "SHIPMENT_AMENDMENT") {
+        if (!payment.amendmentId) {
+          throw new ShipmentQrPaymentError("The amendment payment target is missing.", 409, "QR_PAYMENT_AMENDMENT_NOT_FOUND");
+        }
+        const amendment = await ShipmentAmendment.findOne({
+          _id: payment.amendmentId,
+          shipmentDraftId: payment.shipmentDraftId,
+          paymentReferenceId: payment._id
+        }).session(session).exec();
+        if (!amendment || amendment.paymentAmountMinor !== payment.amountMinor) {
+          throw new ShipmentQrPaymentError("The amendment no longer references this payment.", 409, "QR_PAYMENT_FUNDING_MISSING");
+        }
+        if (input.decision === "APPROVE") {
+          if (payment.amountPaidMinor !== payment.amountMinor) {
+            throw new ShipmentQrPaymentError(
+              "The amount received does not match the amendment total. Reject it and ask the customer to pay the balance.",
+              409,
+              "QR_PAYMENT_AMOUNT_MISMATCH"
+            );
+          }
+          const secured = await ShipmentAmendment.updateOne(
+            { _id: amendment._id, status: "AWAITING_PAYMENT", paymentStatus: "PENDING_VERIFICATION" },
+            {
+              $set: {
+                status: "PAYMENT_SECURED",
+                paymentStatus: "SECURED",
+                paymentSource: "STATIC_QR",
+                paymentSecuredAt: new Date()
+              }
+            },
+            { session, runValidators: true }
+          ).exec();
+          if (secured.modifiedCount !== 1) {
+            throw new ShipmentQrPaymentError("The amendment payment state changed during review.", 409, "QR_PAYMENT_REVIEW_CONFLICT");
+          }
+        } else {
+          await ShipmentAmendment.updateOne(
+            { _id: amendment._id, status: "AWAITING_PAYMENT", paymentStatus: "PENDING_VERIFICATION" },
+            {
+              $set: {
+                paymentStatus: "AWAITING_PAYMENT",
+                paymentReferenceId: null,
+                "paymentMetadata.lastRejectionReason": reason
+              }
+            },
+            { session, runValidators: true }
+          ).exec();
+        }
+      } else if (input.decision === "APPROVE") {
+        if (payment.amountPaidMinor !== payment.amountMinor) {
+          throw new ShipmentQrPaymentError(
+            "The amount received does not match the shipment total. Reject it and ask the customer to pay the balance.",
+            409,
+            "QR_PAYMENT_AMOUNT_MISMATCH"
+          );
+        }
+        const funding = await ShipmentFunding.findOne({
+          shipmentDraftId: payment.shipmentDraftId,
+          source: "STATIC_QR",
+          sourceReferenceId: payment._id
+        }).session(session).exec();
+        if (!funding) {
+          throw new ShipmentQrPaymentError("The shipment funding does not reference this payment.", 409, "QR_PAYMENT_FUNDING_MISSING");
+        }
+        if (funding.status === "COMPLETED") {
+          throw new ShipmentQrPaymentError("This shipment is already marked paid.", 409, "QR_PAYMENT_ALREADY_PAID");
+        }
+        await ShipmentFunding.updateOne(
+          { _id: funding._id },
+          { $set: { status: "COMPLETED", completedAt: new Date(), releaseReason: "" }, $inc: { version: 1 } },
+          { session, runValidators: true }
+        ).exec();
+        await ShipmentCharge.updateOne(
+          { shipmentDraftId: payment.shipmentDraftId },
+          { $set: { customerChargeStatus: "COMPLETED" } },
+          { session, runValidators: true }
+        ).exec();
+        await ShipmentInvoice.updateOne(
+          { shipmentDraftId: payment.shipmentDraftId, paymentStatus: "PENDING_VERIFICATION" },
+          { $set: { paymentStatus: "PAID" } },
+          { session, runValidators: true }
+        ).exec();
+      } else {
+        await ShipmentFunding.updateOne(
+          { shipmentDraftId: payment.shipmentDraftId, source: "STATIC_QR", sourceReferenceId: payment._id },
+          { $set: { releaseReason: `QR payment rejected: ${reason}` }, $inc: { version: 1 } },
+          { session, runValidators: true }
+        ).exec();
+      }
+
+      updated = await ShipmentQrPayment.findOneAndUpdate(
+        { _id: payment._id, status: "SUBMITTED" },
+        {
+          $set: {
+            status: input.decision === "APPROVE" ? "APPROVED" : "REJECTED",
+            isActive: input.decision === "APPROVE",
+            reviewedBy: input.userId,
+            reviewedAt: new Date(),
+            rejectionReason: input.decision === "REJECT" ? (input.rejectionReason ?? "").trim() : "",
+            internalNotes: (input.internalNotes ?? "").trim()
+          }
+        },
+        { returnDocument: "after", runValidators: true, session }
+      ).exec();
+      if (!updated) throw new ShipmentQrPaymentError("This payment changed while it was being reviewed.", 409, "QR_PAYMENT_REVIEW_CONFLICT");
+      await PublicShipmentBooking.updateOne(
+        { qrPaymentId: payment._id },
+        {
+          $set: {
+            paymentVerificationStatus: input.decision === "APPROVE" ? "APPROVED" : "REJECTED",
+            paymentRejectionReason: input.decision === "REJECT" ? (input.rejectionReason ?? "").trim() : ""
+          }
+        },
+        { session }
+      ).exec();
+    });
+    if (!updated) throw new ShipmentQrPaymentError("The payment could not be reviewed.", 500);
+    const result = updated as InstanceType<typeof ShipmentQrPayment>;
+
+    await recordAudit({
+      action: input.decision === "APPROVE" ? "SHIPMENT_QR_PAYMENT_APPROVED" : "SHIPMENT_QR_PAYMENT_REJECTED",
+      entityType: "SHIPMENT_QR_PAYMENT",
+      entityId: result._id as mongoose.Types.ObjectId,
+      performedBy: input.userId,
+      businessAccountId: result.businessAccountId ?? null,
+      metadata: {
+        shipmentDraftId: result.shipmentDraftId,
+        amendmentId: result.amendmentId ?? null,
+        paymentPurpose: result.paymentPurpose,
+        amountMinor: result.amountMinor,
+        rejectionReason: result.rejectionReason
+      }
+    });
+
+    const href = `/dashboard/shipments/${String(result.shipmentDraftId)}`;
+    const notificationType = input.decision === "APPROVE" ? "STATIC_QR_PAYMENT_APPROVED" : "STATIC_QR_PAYMENT_REJECTED";
+    const title = input.decision === "APPROVE" ? "QR payment verified" : "QR payment needs attention";
+    const message = input.decision === "APPROVE"
+      ? result.paymentPurpose === "SHIPMENT_AMENDMENT"
+        ? `Amendment payment ${result.utr} was verified and is ready for staff review.`
+        : `Payment ${result.utr} was verified and the shipment is fully paid.`
+      : `Payment ${result.utr} was rejected. ${result.rejectionReason}`;
+    if (result.businessAccountId) {
+      await notifyBusinessShipmentMembers(result.businessAccountId, {
+        type: notificationType,
+        title,
+        message,
+        href,
+        idempotencyKey: `STATIC_QR_REVIEWED:${String(result._id)}`,
+        metadata: { qrPaymentId: result._id, shipmentDraftId: result.shipmentDraftId }
+      }).catch((error) => console.error("QR payment review notification failed.", error));
+    }
+    if (result.paymentPurpose === "SHIPMENT_AMENDMENT" && input.decision === "APPROVE" && result.amendmentId) {
+      await notifyBranchOperationsStaff(result.branchId, {
+        type: "SHIPMENT_AMENDMENT_REQUESTED",
+        title: "Amendment payment verified",
+        message: `Payment ${result.utr} was verified. The shipment amendment is ready for staff review.`,
+        href: `/dashboard/amendments#amendment-${String(result.amendmentId)}`,
+        idempotencyKey: `STATIC_QR_AMENDMENT_READY:${String(result._id)}`,
+        metadata: {
+          qrPaymentId: result._id,
+          amendmentId: result.amendmentId,
+          shipmentDraftId: result.shipmentDraftId,
+          paymentPurpose: result.paymentPurpose
+        }
+      }).catch((error) => console.error("Verified amendment notification failed.", error));
+    }
+    // Public customers have no portal account, so the notification audience
+    // above cannot reach them. Email the address captured on the booking.
+    if (!result.businessAccountId && result.customerEmail) {
+      await enqueueEmails({
+        notificationType,
+        idempotencyKey: `STATIC_QR_REVIEW_CUSTOMER:${String(result._id)}`,
+        recipients: [{ email: result.customerEmail, name: result.customerName }],
+        subject: title,
+        templateKey: notificationType,
+        payload: {
+          title,
+          message,
+          href,
+          qrPaymentId: result._id,
+          shipmentDraftId: result.shipmentDraftId,
+          utr: result.utr,
+          rejectionReason: result.rejectionReason
+        }
+      }).catch((error) => console.error("QR payment customer email could not be queued.", error));
+    }
+    return result;
+  } finally {
+    await session.endSession();
+  }
+}
+
+export async function bulkReviewShipmentQrPayments(input: {
+  paymentIds: mongoose.Types.ObjectId[];
+  decision: "APPROVE" | "REJECT";
+  rejectionReason?: string;
+  internalNotes?: string;
+  userId: mongoose.Types.ObjectId;
+  allowedBranchIds?: string[] | null;
+}) {
+  if (!input.paymentIds.length) {
+    throw new ShipmentQrPaymentError("Select at least one payment to review.", 400, "QR_BULK_REVIEW_EMPTY");
+  }
+  const succeeded: string[] = [];
+  const failed: Array<{ id: string; message: string }> = [];
+  for (const paymentId of input.paymentIds) {
+    try {
+      const payment = await reviewShipmentQrPayment({
+        paymentId,
+        decision: input.decision,
+        rejectionReason: input.rejectionReason,
+        internalNotes: input.internalNotes,
+        userId: input.userId,
+        allowedBranchIds: input.allowedBranchIds
+      });
+      succeeded.push(String(payment._id));
+    } catch (error) {
+      failed.push({
+        id: String(paymentId),
+        message: error instanceof Error ? error.message : "The payment could not be reviewed."
+      });
+    }
+  }
+  return { succeeded, failed };
+}
+
+function qrPaymentFilter(input: { status?: string; branchIds?: string[] | null }) {
+  const filter: Record<string, unknown> = {};
+  if (input.status && input.status !== "ALL") filter.status = input.status;
+  if (input.branchIds) filter.branchId = { $in: input.branchIds.filter((id) => mongoose.Types.ObjectId.isValid(id)) };
+  return filter;
+}
+
+export async function countShipmentQrPayments(input: { status?: string; branchIds?: string[] | null }) {
+  return ShipmentQrPayment.countDocuments(qrPaymentFilter(input)).exec();
+}
+
+export async function listShipmentQrPayments(input: {
+  status?: string;
+  branchIds?: string[] | null;
+  limit?: number;
+  page?: number;
+}) {
+  const filter = qrPaymentFilter(input);
+  const limit = Math.min(Math.max(input.limit ?? 100, 1), 250);
+  const page = Math.max(1, Math.floor(input.page ?? 1));
+  const rows = await ShipmentQrPayment.find(filter)
+    .sort({ submittedAt: -1 })
+    .skip((page - 1) * limit)
+    .limit(limit)
+    .lean()
+    .exec();
+  const draftIds = [...new Set(rows.map((row) => String(row.shipmentDraftId)))];
+  const [drafts, shipments] = draftIds.length ? await Promise.all([
+    ShipmentDraft.find({ _id: { $in: draftIds } })
+      .select("_id customerType allocatedTrackingNumber consigneeEnteredAddress.companyName consigneeEnteredAddress.contactName consigneeEnteredAddress.townOrCity consigneeEnteredAddress.countryCode")
+      .lean()
+      .exec(),
+    DpdShipment.find({ shipmentDraftId: { $in: draftIds } })
+      .select("shipmentDraftId swiftlineTrackingNumber paymentSource")
+      .lean()
+      .exec()
+  ]) : [[], []];
+  const draftById = new Map(drafts.map((draft) => [String(draft._id), draft]));
+  const shipmentByDraft = new Map(shipments.map((shipment) => [String(shipment.shipmentDraftId), shipment]));
+  return rows.map((row) => {
+    const draft = draftById.get(String(row.shipmentDraftId));
+    const shipment = shipmentByDraft.get(String(row.shipmentDraftId));
+    return {
+      id: String(row._id),
+      audience: row.audience,
+      paymentPurpose: row.paymentPurpose ?? "SHIPMENT_BOOKING",
+      amendmentId: row.amendmentId ? String(row.amendmentId) : null,
+      publicReference: row.publicReference,
+      customerName: row.customerName,
+      customerEmail: row.customerEmail,
+      branchId: String(row.branchId),
+      shipmentDraftId: String(row.shipmentDraftId),
+      trackingNumber: shipment?.swiftlineTrackingNumber || draft?.allocatedTrackingNumber || "",
+      consigneeName: draft?.consigneeEnteredAddress?.contactName
+        || draft?.consigneeEnteredAddress?.companyName
+        || "",
+      destination: draft?.consigneeEnteredAddress?.townOrCity || "",
+      amountMinor: row.amountMinor,
+      amountPaidMinor: row.amountPaidMinor,
+      currency: row.currency,
+      utr: row.utr,
+      status: row.status,
+      attemptNumber: row.attemptNumber,
+      submittedAt: row.submittedAt,
+      reviewedAt: row.reviewedAt,
+      rejectionReason: row.rejectionReason
+    };
+  });
+}
+
+/** True while a shipment is booked but its static QR reference is unverified. */
+export async function isShipmentQrPaymentPending(shipmentDraftId: mongoose.Types.ObjectId) {
+  const funding = await ShipmentFunding.findOne({ shipmentDraftId, source: "STATIC_QR" })
+    .select("status")
+    .lean()
+    .exec();
+  return funding?.status === "PENDING_VERIFICATION";
+}

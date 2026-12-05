@@ -3,7 +3,6 @@ import { aadhaarOcrUpload } from "../middleware/aadhaarOcrUpload.middleware.js";
 import { requireAadhaarOcrFeatureEnabled } from "../middleware/aadhaarOcrFeature.middleware.js";
 import {
   createClientShipmentAmendment,
-  createClientShipmentAmendmentDirectPayment,
   getClientPendingShipmentAmendment,
   downloadClientCustomsInvoicePdf,
   downloadClientCustomsInvoiceWorkbook,
@@ -34,7 +33,6 @@ import {
   getClientShipmentDraftCostEstimate,
   ocrClientShipmentDraftAadhaar,
   previewClientShipmentAmendment,
-  verifyClientShipmentAmendmentDirectPayment,
   createClientShipmentImportBatch,
   createClientShipmentImportDrafts,
   downloadClientShipmentImportTemplate,
@@ -115,9 +113,11 @@ import { createPodDispute, downloadClientPodPdf, emailClientPod, getClientPod, l
 import { addressBookRouter } from "./addressBook.routes.js";
 import { listClientDocuments } from "../controllers/clientDocumentCentre.controller.js";
 import {
-  createClientShipmentDirectPayment,
-  verifyClientShipmentDirectPayment
-} from "../controllers/shipmentDirectPayment.controller.js";
+  getClientAmendmentQrPayment,
+  getClientShipmentQrPayment,
+  submitClientAmendmentQrPayment,
+  submitClientShipmentQrPayment
+} from "../controllers/shipmentQrPayment.controller.js";
 import {
   downloadClientCashReceiptPdf,
   getClientShipmentCashReceipt,
@@ -196,8 +196,8 @@ clientRouter.post("/dpd-labels/drafts/:id/restore", restoreClientShipmentDraft);
 // POST because the booking form prices the values it currently holds, which are
 // sent in the body. Nothing is written.
 clientRouter.post("/dpd-labels/drafts/:id/cost-estimate", getClientShipmentDraftCostEstimate);
-clientRouter.post("/dpd-labels/drafts/:id/direct-payment", createClientShipmentDirectPayment);
-clientRouter.post("/dpd-labels/drafts/:id/direct-payment/verify", verifyClientShipmentDirectPayment);
+clientRouter.get("/dpd-labels/drafts/:id/qr-payment", getClientShipmentQrPayment);
+clientRouter.post("/dpd-labels/drafts/:id/qr-payment", submitClientShipmentQrPayment);
 clientRouter.post("/dpd-labels/drafts/:id/aadhaar-ocr", requireAadhaarOcrFeatureEnabled, aadhaarOcrUpload, ocrClientShipmentDraftAadhaar);
 clientRouter.post("/dpd-labels/drafts/:id/kyc-documents/:type", shipmentKycUpload, uploadClientShipmentKycDocument);
 clientRouter.delete("/dpd-labels/drafts/:id/kyc-documents/:type", deleteClientShipmentKycDocument);
@@ -247,8 +247,8 @@ clientRouter.get("/shipment-cancellations/:id/fee-invoice/pdf", getClientCancell
 clientRouter.post("/shipments/:id/amendments/preview", previewClientShipmentAmendment);
 clientRouter.post("/shipments/:id/amendments", createClientShipmentAmendment);
 clientRouter.get("/shipments/:draftId/amendments/pending", getClientPendingShipmentAmendment);
-clientRouter.post("/shipment-amendments/:id/direct-payment", createClientShipmentAmendmentDirectPayment);
-clientRouter.post("/shipment-amendments/:id/direct-payment/verify", verifyClientShipmentAmendmentDirectPayment);
+clientRouter.get("/shipment-amendments/:id/qr-payment", getClientAmendmentQrPayment);
+clientRouter.post("/shipment-amendments/:id/qr-payment", submitClientAmendmentQrPayment);
 clientRouter.get("/shipments/:draftId/invoice", getClientShipmentInvoice);
 clientRouter.get("/shipments/:draftId/invoice/pdf", downloadClientShipmentInvoicePdf);
 // Document-only revised copies of the GST invoice, read-only for clients.

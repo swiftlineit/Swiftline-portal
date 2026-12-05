@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FiCheckCircle, FiClock, FiFileText, FiMapPin, FiPackage, FiTruck, FiChevronDown  } from "react-icons/fi";
 import { BsArrowCounterclockwise } from "react-icons/bs";
 import { toast } from "react-toastify";
@@ -53,6 +53,7 @@ import {
 } from "@/lib/dpdLabels";
 import { currentDateTimeLocal, dateTimeLocalToIso, formatDashboardDate, formatDashboardDateTime } from "@/lib/dateFormat";
 import { formatCsbType } from "@/lib/csbType";
+import { paymentVerificationBadge } from "@/lib/paymentPresentation";
 import {
   getAdminShipmentCancellation,
   requestAdminShipmentCancellation,
@@ -62,13 +63,11 @@ import { SHIPMENT_VIEW_AREA } from "@/lib/roles";
 import { useAdminUser } from "@/lib/useAdminUser";
 import {
   downloadStaffCashReceiptDraft,
-  createDirectShipmentAmendmentPayment,
   getStaffCashReceiptDraft,
   getPendingShipmentAmendment,
-  openShipmentRazorpayCheckout,
-  verifyDirectShipmentAmendmentPayment,
   type CashReceiptDraft
 } from "@/lib/shipmentPayments";
+import { StaticQrPaymentDialog } from "@/components/payments/StaticQrPaymentDialog";
 
 function formatDateTime(value?: string | null) {
   return formatDashboardDateTime(value);
@@ -258,6 +257,8 @@ export default function AdminShipmentDetailsPage() {
    */
   const [actionAt, setActionAt] = useState("");
   const [amendmentBusy, setAmendmentBusy] = useState(false);
+  const [amendmentQr, setAmendmentQr] = useState<ShipmentAmendment | null>(null);
+  const amendmentQrResult = useRef<((submitted: boolean) => void) | null>(null);
   const [chargeVerified, setChargeVerified] = useState(false);
   const [cancellationBusy, setCancellationBusy] = useState(false);
   const [cancellationError, setCancellationError] = useState("");
@@ -546,38 +547,19 @@ export default function AdminShipmentDetailsPage() {
     };
   }
 
-  async function handleSecureAmendmentPayment(amendment: ShipmentAmendment) {
-    if (!draft) throw new Error("Shipment is not available.");
-    setAmendmentBusy(true);
+  function handleSecureAmendmentPayment(amendment: ShipmentAmendment): Promise<boolean> {
     setActionFeedback(null);
-    try {
-      const order = await createDirectShipmentAmendmentPayment({ audience: "staff", amendmentId: amendment.id });
-      let payment = order.payment;
-      if (!["CAPTURED", "ALLOCATED"].includes(payment.status)) {
-        if (!payment.razorpayOrderId) throw new Error("The amendment payment order is still processing. Retry in a moment.");
-        const checkout = await openShipmentRazorpayCheckout({
-          razorpay: order.razorpay,
-          payment,
-          prefill: {
-            name: draft.consigneeEnteredAddress.contactName,
-            email: draft.consigneeEnteredAddress.email,
-            contact: draft.consigneeEnteredAddress.mobileNumber
-          }
-        });
-        const verified = await verifyDirectShipmentAmendmentPayment({
-          audience: "staff",
-          amendmentId: amendment.id,
-          ...checkout
-        });
-        payment = verified.payment;
-      }
-      if (!["CAPTURED", "ALLOCATED"].includes(payment.status)) {
-        throw new Error("Payment confirmation is pending. Retry after the amendment payment is confirmed.");
-      }
-      await loadShipment();
-    } finally {
-      setAmendmentBusy(false);
-    }
+    setAmendmentQr(amendment);
+    return new Promise((resolve) => {
+      amendmentQrResult.current = resolve;
+    });
+  }
+
+  function finishAmendmentQr(submitted: boolean) {
+    setAmendmentQr(null);
+    const resolve = amendmentQrResult.current;
+    amendmentQrResult.current = null;
+    resolve?.(submitted);
   }
 
   async function handleCancellation(reason: string) {
@@ -639,7 +621,10 @@ export default function AdminShipmentDetailsPage() {
 
   if (loading || !user) return <DashboardLoading />;
 
+  const paymentBadge = paymentVerificationBadge(history?.shipmentInvoice?.paymentStatus);
+
   return (
+      <>
       <div className="mx-auto max-w-8xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -650,6 +635,7 @@ export default function AdminShipmentDetailsPage() {
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <StatusPill label={getShipmentStatus(history)} tone={isOnHold ? "warning" : history?.dpdShipment ? "success" : "neutral"} />
+            {paymentBadge ? <StatusPill label={paymentBadge.label} tone={paymentBadge.tone} /> : null}
             {/* Rebook - only admin/operations may rebook. Delivery sees this page via SHIPMENT_VIEW_AREA but must not rebook. */}
             {history?.dpdShipment && (user.role === "admin" || user.role === "operations") ? (
               <button
@@ -1359,6 +1345,19 @@ export default function AdminShipmentDetailsPage() {
           </>
         )}
       </div>
+      <StaticQrPaymentDialog
+        open={Boolean(amendmentQr)}
+        onClose={() => finishAmendmentQr(false)}
+        audience="staff"
+        shipmentDraftId={params.draftId}
+        pricingHash=""
+        amendmentId={amendmentQr?.id}
+        onSubmitted={() => {
+          finishAmendmentQr(true);
+          void loadShipment();
+        }}
+      />
+      </>
   );
 }
 

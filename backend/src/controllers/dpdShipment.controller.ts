@@ -185,7 +185,7 @@ const operationsScanSchema = z.object({
 // accepted price to check against.
 const acceptedPricingSchema = z.object({
   acceptedPricingHash: z.string().trim().min(1).max(128).optional(),
-  paymentSource: z.enum(["DIRECT_RAZORPAY", "CASH_RECEIPT"]).optional(),
+  paymentSource: z.enum(["DIRECT_RAZORPAY", "CASH_RECEIPT", "STATIC_QR"]).optional(),
   fundingReferenceId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value), "Select a valid payment.").optional(),
   // Set only after the booker has been shown a DPD failure and chosen to go
   // ahead without the carrier label. Never defaulted true.
@@ -801,17 +801,17 @@ export async function createShipment(
     return response.status(400).json({ success: false, message: "Select a valid payment option.", errors: acceptedPricing.error.format() });
   }
   const paymentSource = acceptedPricing.data.paymentSource ?? "DIRECT_RAZORPAY";
-  if (isIndividual && paymentSource !== "DIRECT_RAZORPAY") {
-    return response.status(400).json({ success: false, message: "Individual shipments must be paid through Razorpay before booking." });
+  if (isIndividual && !["DIRECT_RAZORPAY", "STATIC_QR"].includes(paymentSource)) {
+    return response.status(400).json({ success: false, message: "Individual shipments must be paid online or by static QR before booking." });
   }
   if (isIndividual && !acceptedPricing.data.fundingReferenceId) {
     return response.status(402).json({
       success: false,
-      message: "Verified Razorpay payment is required before an individual shipment can be booked."
+      message: "A payment reference is required before an individual shipment can be booked."
     });
   }
-  if (["DIRECT_RAZORPAY", "CASH_RECEIPT"].includes(paymentSource) && !acceptedPricing.data.fundingReferenceId) {
-    return response.status(402).json({ success: false, message: "A verified payment reference is required before booking this shipment." });
+  if (["DIRECT_RAZORPAY", "CASH_RECEIPT", "STATIC_QR"].includes(paymentSource) && !acceptedPricing.data.fundingReferenceId) {
+    return response.status(402).json({ success: false, message: "A payment reference is required before booking this shipment." });
   }
 
   const dpdDestination = resolveDpdLabelDestination({
@@ -1530,7 +1530,7 @@ export async function getAdminShipmentDetails(request: Request, response: Respon
       .exec(),
     Branch.findById(draft.branchId).lean().exec(),
     ShipmentInvoice.findOne({ shipmentDraftId })
-      .select("invoiceNumber currency totalAmountMinor status revision")
+      .select("invoiceNumber currency totalAmountMinor status revision paymentStatus")
       .lean()
       .exec(),
     loadShipmentParcelActivities(shipmentDraftId),
@@ -1578,7 +1578,8 @@ export async function getAdminShipmentDetails(request: Request, response: Respon
         totalAmountMinor: shipmentInvoice.totalAmountMinor,
         chargeableAmountMinor: shipmentInvoice.totalAmountMinor,
         status: shipmentInvoice.status,
-        revision: shipmentInvoice.revision
+        revision: shipmentInvoice.revision,
+        paymentStatus: shipmentInvoice.paymentStatus
       } : null,
       ...(operatorTenant ? {
         counterPayments: (counterPayments ?? []).map((payment) => ({

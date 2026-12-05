@@ -236,6 +236,7 @@ export type ClientShipmentDetails = {
   } | null;
   bookingConfirmation: ShipmentBookingConfirmation | null;
   taxInvoiceNumber: string;
+  paymentStatus?: "UNPAID" | "PARTIALLY_PAID" | "PENDING_VERIFICATION" | "PAID" | "VOID" | null;
   labels: Array<{
     id: string;
     dpdShipmentId: string;
@@ -415,7 +416,7 @@ export async function createClientShipment(
   shipmentDraftId: string,
   acceptedPricingHash?: string,
   skipDpdLabel?: boolean,
-  payment?: { paymentSource: "DIRECT_RAZORPAY"; fundingReferenceId?: string }
+  payment?: { paymentSource: "DIRECT_RAZORPAY" | "STATIC_QR"; fundingReferenceId?: string }
 ) {
   const response = await fetchWithAuth(apiUrl(`/api/v1/client/dpd-labels/drafts/${shipmentDraftId}/create-shipment`), {
     method: "POST",

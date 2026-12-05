@@ -5,10 +5,11 @@ import { env } from "../config/env.js";
 import { Branch } from "../models/branch.model.js";
 import { DpdShipment } from "../models/dpdShipment.model.js";
 import { LabelDocument } from "../models/labelDocument.model.js";
-import { PublicShipmentBooking } from "../models/publicShipmentBooking.model.js";
+import { PublicShipmentBooking, isPublicQrPaymentPending } from "../models/publicShipmentBooking.model.js";
 import { PublicShipmentPayment } from "../models/publicShipmentPayment.model.js";
 import { ShipmentDraft } from "../models/shipmentDraft.model.js";
 import { ShipmentInvoice } from "../models/shipmentInvoice.model.js";
+import { ShipmentQrPayment } from "../models/shipmentQrPayment.model.js";
 import { CashReceipt } from "../models/cashReceipt.model.js";
 import { SYSTEM_ACTOR_ID } from "../utils/systemActor.js";
 import { maskAadhaarNumber } from "./aadhaarValidation.service.js";
@@ -36,6 +37,7 @@ import {
 } from "./shipmentPricing.service.js";
 import { validateShipmentDraftFields } from "./shipmentValidation.service.js";
 import { buildShipmentBookedAttachmentRefs } from "./shipmentBookedAttachments.service.js";
+import { createShipmentQrPaymentSubmission } from "./prepaid/shipmentQrPayments.service.js";
 
 export const PUBLIC_BOOKING_COOKIE = "slc_public_booking";
 export const PUBLIC_QUOTE_TTL_MS = 30 * 60 * 1000;
@@ -383,6 +385,144 @@ async function sendPublicBookingEmail(input: {
   });
 }
 
+/**
+ * Public static QR checkout: submit the reference and book immediately.
+ *
+ * The shipment is real and can move through operations, but its funding stays
+ * PENDING_VERIFICATION until staff match the UTR with the branch bank account.
+ */
+export async function createPublicQrPaymentAndBook(bookingId: mongoose.Types.ObjectId, input: {
+  utr: string;
+  amountPaidMinor: number;
+  idempotencyKey: string;
+  skipDpdLabel?: boolean;
+}) {
+  const booking = await PublicShipmentBooking.findById(bookingId).exec();
+  if (!booking?.shipmentDraftId || !booking.branchId) throw new PublicShipmentBookingError("Shipment details were not found.", 404);
+  const latestPayment = booking.qrPaymentId
+    ? await ShipmentQrPayment.findById(booking.qrPaymentId).select("status").lean().exec()
+    : null;
+  // A rejected reference leaves the shipment booked so it is not cancelled.
+  // The public status page can submit a corrected reference against the same
+  // shipment without creating a second label or invoice.
+  if (booking.state === "BOOKED" && latestPayment?.status !== "REJECTED") return booking;
+  if (booking.state !== "BOOKED") assertLiveQuote(booking);
+
+  const payment = await createShipmentQrPaymentSubmission({
+    audience: "PUBLIC",
+    shipmentDraftId: booking.shipmentDraftId,
+    branchId: booking.branchId,
+    businessAccountId: (await ShipmentDraft.findById(booking.shipmentDraftId).select("businessAccountId").lean().exec())?.businessAccountId ?? null,
+    publicBookingId: booking._id as mongoose.Types.ObjectId,
+    publicReference: booking.publicReference,
+    customerName: booking.customerName,
+    customerEmail: booking.email,
+    amountMinor: booking.quoteAmountMinor ?? 0,
+    amountPaidMinor: input.amountPaidMinor,
+    pricingHash: booking.pricingHash,
+    utr: input.utr,
+    idempotencyKey: input.idempotencyKey
+  });
+
+  if (booking.state === "BOOKED") {
+    booking.qrPaymentId = payment._id as mongoose.Types.ObjectId;
+    booking.paymentSource = "STATIC_QR";
+    booking.paymentVerificationStatus = "PENDING";
+    booking.paymentRejectionReason = "";
+    await booking.save();
+    return booking;
+  }
+
+  const claim = await PublicShipmentBooking.updateOne(
+    { _id: booking._id, state: "QUOTED", revision: booking.revision, quotedRevision: booking.revision, quoteExpiresAt: { $gt: new Date() } },
+    { $set: { state: "PAYMENT_PENDING", qrPaymentId: payment._id, paymentSource: "STATIC_QR", paymentVerificationStatus: "PENDING", paymentRejectionReason: "" } }
+  ).exec();
+  if (claim.modifiedCount !== 1) {
+    const raced = await PublicShipmentBooking.findById(booking._id).exec();
+    if (raced?.state === "BOOKED") return raced;
+    await ShipmentQrPayment.updateOne(
+      { _id: payment._id, status: "SUBMITTED" },
+      { $set: { status: "CANCELLED", isActive: false } }
+    ).exec();
+    throw new PublicShipmentBookingError("This payment was already submitted or the quote expired. Refresh the booking status before trying again.", 409, "PAYMENT_ALREADY_STARTED");
+  }
+  booking.state = "PAYMENT_PENDING";
+  booking.qrPaymentId = payment._id as mongoose.Types.ObjectId;
+  booking.paymentSource = "STATIC_QR";
+  booking.paymentVerificationStatus = "PENDING";
+  booking.paymentRejectionReason = "";
+  await booking.save();
+
+  try {
+    const result = await createLabelForShipmentDraft(String(booking.shipmentDraftId), SYSTEM_ACTOR_ID, {
+      actor: "public",
+      paymentSource: "STATIC_QR",
+      fundingReferenceId: String(payment._id),
+      acceptedPricingHash: booking.pricingHash,
+      skipDpdLabel: true
+    });
+    await ensureShipmentBookedEvent({
+      shipmentDraftId: booking.shipmentDraftId,
+      dpdShipmentId: result.dpdShipment._id as mongoose.Types.ObjectId,
+      userId: SYSTEM_ACTOR_ID,
+      eventAt: result.dpdShipment.createdAt,
+      source: "SYSTEM",
+      sourceReference: `PUBLIC_QR_BOOKING:${String(booking._id)}`
+    });
+    booking.state = "BOOKED";
+    booking.dpdShipmentId = result.dpdShipment._id as mongoose.Types.ObjectId;
+    booking.shipmentInvoiceId = result.shipmentInvoice._id as mongoose.Types.ObjectId;
+    booking.swiftlineTrackingNumber = result.dpdShipment.swiftlineTrackingNumber || "";
+    booking.expiresAt = null;
+    await booking.save();
+    await sendPublicQrBookingEmail({ booking, payment }).catch((error) => console.error("Public QR booking email could not be queued.", error));
+    return booking;
+  } catch (error) {
+    const durable = await DpdShipment.findOne({ shipmentDraftId: booking.shipmentDraftId }).lean().exec();
+    if (!durable) {
+      // Keep the submitted reference active so the customer can retry without
+      // typing the UTR again; the booking itself returns to the quote stage.
+      await PublicShipmentBooking.updateOne(
+        { _id: booking._id, state: "PAYMENT_PENDING" },
+        { $set: { state: "QUOTED", qrPaymentId: null, paymentSource: null, paymentVerificationStatus: null } }
+      ).exec();
+    }
+    throw error;
+  }
+}
+
+async function sendPublicQrBookingEmail(input: {
+  booking: InstanceType<typeof PublicShipmentBooking>;
+  payment: InstanceType<typeof ShipmentQrPayment>;
+}) {
+  const invoice = await ShipmentInvoice.findOne({ shipmentDraftId: input.booking.shipmentDraftId }).lean().exec();
+  if (!invoice) return;
+  await enqueueEmails({
+    notificationType: "SHIPMENT_BOOKED",
+    idempotencyKey: `PUBLIC_QR_SHIPMENT_BOOKED:${String(input.booking._id)}`,
+    recipients: [{ email: input.booking.email, name: input.booking.customerName }],
+    subject: `Shipment booked - payment verification pending - ${input.booking.swiftlineTrackingNumber}`,
+    templateKey: "PUBLIC_SHIPMENT_BOOKED",
+    payload: {
+      trackingNumber: input.booking.swiftlineTrackingNumber,
+      bookingReference: input.booking.publicReference,
+      invoiceNumber: invoice.invoiceNumber,
+      amountMinor: input.payment.amountMinor,
+      paymentReceipt: input.payment.utr,
+      paymentPendingVerification: true,
+      statusHref: "/book-shipment-online/status",
+      trackingHref: `/track?awb=${encodeURIComponent(input.booking.swiftlineTrackingNumber)}`
+    },
+    attachmentRefs: buildShipmentBookedAttachmentRefs({
+      shipmentDraftId: input.booking.shipmentDraftId!,
+      trackingNumber: input.booking.swiftlineTrackingNumber,
+      shipmentInvoice: invoice,
+      labels: [],
+      cashReceipt: null
+    })
+  });
+}
+
 export async function fulfillCapturedPublicPayment(paymentId: mongoose.Types.ObjectId, rawStatusToken: string) {
   let payment = await PublicShipmentPayment.findById(paymentId).exec();
   if (!payment) throw new PublicShipmentBookingError("Payment record not found.", 404);
@@ -597,6 +737,10 @@ export function serializePublicBooking(booking: InstanceType<typeof PublicShipme
     reference: booking.publicReference,
     state: booking.state,
     revision: booking.revision,
+    paymentSource: booking.paymentSource ?? null,
+    paymentVerificationStatus: booking.paymentVerificationStatus ?? null,
+    paymentRejectionReason: booking.paymentRejectionReason ?? "",
+    paymentPendingVerification: isPublicQrPaymentPending(booking),
     quote: booking.quoteAmountMinor ? {
       amountMinor: booking.quoteAmountMinor,
       currency: booking.quoteCurrency,

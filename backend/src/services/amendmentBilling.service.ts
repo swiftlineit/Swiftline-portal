@@ -210,7 +210,7 @@ export async function previewAmendmentFunding(input: {
       previousCreditOutstandingMinor: invoice.creditOutstandingMinor,
       availableAdvanceMinor: Math.max(deltaAmountMinor, 0),
       availableCreditMinor: 0,
-      insufficientMessage: "Complete the additional Razorpay payment before approving this amendment."
+      insufficientMessage: "Complete the additional shipment payment before approving this amendment."
     });
     return {
       billingMode: "DIRECT",
@@ -220,7 +220,7 @@ export async function previewAmendmentFunding(input: {
       availableBookingCapacityMinor: 0,
       canFund: true,
       message: deltaAmountMinor > 0
-        ? "Complete the additional Razorpay payment before approval."
+        ? "Complete the additional shipment payment before approval."
         : deltaAmountMinor < 0
           ? "Record the refund before approval."
           : "No additional payment is required.",

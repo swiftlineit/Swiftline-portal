@@ -34,6 +34,7 @@ const FALLBACK_RULES: Array<{ prefix: string; fallback: string }> = [
   { prefix: "/dashboard/users/", fallback: "/dashboard/users" },
   { prefix: "/dashboard/activity/", fallback: "/dashboard/activity" },
   { prefix: "/dashboard/claims/", fallback: "/dashboard/claims" },
+  { prefix: "/dashboard/payments/", fallback: "/dashboard/payments/qr-verification" },
   { prefix: "/dashboard/tickets/", fallback: "/dashboard/tickets" },
   { prefix: "/dashboard/quote-requests/", fallback: "/dashboard/quote-requests" },
   { prefix: "/dashboard/shipment-manifests/", fallback: "/dashboard/shipment-manifests" },
