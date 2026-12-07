@@ -2,12 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import AdminActivityCard from "@/components/dashboard/admin/AdminActivityCard";
 import AdminDashboardBootstrap from "@/components/dashboard/admin/AdminDashboardBootstrap";
 import AdminDashboardHeader from "@/components/dashboard/admin/AdminDashboardHeader";
 import AdminKpiGrid from "@/components/dashboard/admin/AdminKpiGrid";
 import AdminPipelineCard from "@/components/dashboard/admin/AdminPipelineCard";
-import AdminQuickAccess from "@/components/dashboard/admin/AdminQuickAccess";
 import AdminRecentManifestsCard from "@/components/dashboard/admin/AdminRecentManifestsCard";
 import AdminReportingScopeCard from "@/components/dashboard/admin/AdminReportingScopeCard";
 import AdminTasksCard from "@/components/dashboard/admin/AdminTasksCard";
@@ -20,8 +18,7 @@ import { getAccessToken, logout, readJsonSafely, refreshAccessToken } from "@/li
 import {
   type DashboardOverview,
   getDashboardCapabilities,
-  loadDashboardOverview,
-  quickLinksForRole
+  loadDashboardOverview
 } from "@/lib/dashboardOverview";
 import type { AuthenticatedUser } from "@/lib/useAdminUser";
 
@@ -125,7 +122,6 @@ export default function DashboardPage() {
   if (loading || !user) return <AdminDashboardBootstrap />;
 
   const capabilities = getDashboardCapabilities(user.role);
-  const links = quickLinksForRole(user.role);
   const tracksShipments = capabilities.includes("shipments");
   const hasScope = capabilities.length > 0;
 
@@ -160,16 +156,10 @@ export default function DashboardPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                {tracksShipments ? (
-                  <AdminTrendCard overview={overview} dataLoading={dataLoading} refreshing={refreshing} />
-                ) : (
-                  <AdminActivityCard overview={overview} dataLoading={dataLoading} refreshing={refreshing} className="lg:col-span-2" />
-                )}
-              </div>
-
               {tracksShipments ? (
-                <AdminActivityCard overview={overview} dataLoading={dataLoading} refreshing={refreshing} className="lg:col-span-2" />
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                  <AdminTrendCard overview={overview} dataLoading={dataLoading} refreshing={refreshing} />
+                </div>
               ) : null}
 
               {!tracksShipments ? (
@@ -181,8 +171,6 @@ export default function DashboardPage() {
               <AdminReportingScopeCard role={user.role} />
             </div>
           )}
-
-          <AdminQuickAccess links={links} />
         </div>
       </div>
 

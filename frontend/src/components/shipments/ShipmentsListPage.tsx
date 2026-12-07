@@ -499,6 +499,10 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
   const [openingShipmentLabelId, setOpeningShipmentLabelId] = useState<string | null>(null);
   const [restoringView, setRestoringView] = useState(true);
   const restoredView = useRef(false);
+  // The query this component last wrote from its own filter state. Lets the
+  // effect below tell an explicit navigation (sidebar "Hold Shipments") apart
+  // from the URL sync that follows every in-page filter change.
+  const lastWrittenShipmentQuery = useRef(searchParams.toString());
   // List requests can overlap when a user pages, filters, or finishes a bulk
   // update on a slow connection. Only the newest response may replace the
   // table; otherwise an older page can visibly win the race after a newer one.
@@ -757,6 +761,60 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
     return () => window.clearTimeout(timer);
   }, [allShipmentsViewFromQuery, audience, router, shipmentPagePath]);
 
+  // A link such as the sidebar's "Hold Shipments" can change the query while
+  // this list is already mounted. The one-time restoration above never sees
+  // that navigation, so an explicit query arriving later must still replace
+  // the view. Ignore the query this component just wrote itself, otherwise a
+  // filter change would be read back and could wipe text still being typed.
+  useEffect(() => {
+    const nextQuery = searchParams.toString();
+    if (nextQuery === lastWrittenShipmentQuery.current) return;
+    if (restoringView) return;
+    lastWrittenShipmentQuery.current = nextQuery;
+    if (!restoredView.current || allShipmentsViewFromQuery || !hasShipmentViewQuery) return;
+
+    setSearchInput(searchFromQuery);
+    setSearch(searchFromQuery);
+    setStatus(rebookedFromQuery ? "" : statusFromQuery);
+    setRebookedOnly(rebookedFromQuery);
+    setAttentionOnly(attentionOnlyFromQuery);
+    setBookedDate(bookedDateFromQuery);
+    setDateRange({
+      from: dateFromQuery || bookedDateFromQuery,
+      to: dateToQuery || bookedDateFromQuery
+    });
+    setBusinessAccountId(individualBookingsFromQuery ? "" : businessAccountFromQuery);
+    setIndividualBookings(audience === "admin" ? individualBookingsFromQuery : false);
+    setDestinationRegions(
+      audience === "admin" ? parseShipmentDestinationRegions(searchParams.get("destinationRegions")) : []
+    );
+    setOperationsManifestId(audience === "admin" ? operationsManifestFromQuery : "");
+    setWeightRange(audience === "admin" ? weightRangeFromQuery : "");
+    setPage(pageFromQuery);
+    setLimit(limitFromQuery);
+    setSort(sortFromQuery);
+  }, [
+    allShipmentsViewFromQuery,
+    audience,
+    attentionOnlyFromQuery,
+    bookedDateFromQuery,
+    businessAccountFromQuery,
+    dateFromQuery,
+    dateToQuery,
+    hasShipmentViewQuery,
+    individualBookingsFromQuery,
+    limitFromQuery,
+    operationsManifestFromQuery,
+    pageFromQuery,
+    rebookedFromQuery,
+    restoringView,
+    searchFromQuery,
+    searchParams,
+    sortFromQuery,
+    statusFromQuery,
+    weightRangeFromQuery
+  ]);
+
   // Deferred so the fetch's setState lands after the first paint rather than
   // cascading a render, matching the other listing screens.
   useEffect(() => {
@@ -915,6 +973,7 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
     if (sort !== "booked:desc") params.set("sort", sort);
 
     const nextSearch = params.toString();
+    lastWrittenShipmentQuery.current = nextSearch;
     if (window.location.search.slice(1) !== nextSearch) {
       router.replace(
         `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`,
