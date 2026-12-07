@@ -405,6 +405,7 @@ export type ShipmentAmendment = {
   shipmentDraftId: string;
   dpdShipmentId: string;
   shipmentId: string;
+  businessAccountName?: string;
   customerType?: "BUSINESS" | "INDIVIDUAL";
   consignee: string;
   branch: {

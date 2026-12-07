@@ -112,20 +112,22 @@ export function ShipmentLabelsPanel({
   if (!labelDocuments.length) return null;
 
   return (
-    <section className="border border-slate-200 bg-white rounded-2xl">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
-        <div>
-          <h2 className="text-base font-semibold text-slate-950">Shipment Labels</h2>
-          <p className="mt-1 text-sm text-slate-600">View, download, or print the labels for this shipment.</p>
+    <section className={compact ? "bg-white" : "border border-slate-200 bg-white rounded-2xl"}>
+      {compact ? null : (
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-950">Shipment Labels</h2>
+            <p className="mt-1 text-sm text-slate-600">View, download, or print the labels for this shipment.</p>
+          </div>
         </div>
-      </div>
+      )}
 
       {error ? <p className="border-b border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p> : null}
 
       {compact ? (
         <div className="divide-y divide-slate-200">
           {labelDocuments.map((label) => (
-            <div key={label.id} className="p-4">
+            <div key={label.id} className="px-3 py-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-semibold text-slate-950">{labelTitle(label)}</h3>
@@ -199,9 +201,9 @@ function LabelButton({
       type="button"
       onClick={onClick}
       disabled={busy}
-      className={`inline-flex h-9 items-center rounded-4xl justify-center border border-slate-300 bg-white font-semibold text-blue-900 hover:border-blue-900 disabled:cursor-wait disabled:opacity-60 ${compact ? "min-w-0 gap-1.5 px-2 text-sm" : "gap-2 px-3"}`}
+      className={`inline-flex items-center justify-center whitespace-nowrap border border-slate-300 bg-white font-semibold text-blue-900 hover:border-blue-900 disabled:cursor-wait disabled:opacity-60 ${compact ? "h-8 min-w-0 gap-1 rounded-lg px-1.5 text-[11px]" : "h-9 gap-2 rounded-4xl px-3"}`}
     >
-      <span aria-hidden="true" className="text-base">{icon}</span>
+      <span aria-hidden="true" className={compact ? "text-[13px]" : "text-base"}>{icon}</span>
       {busy ? "Opening..." : label}
     </button>
   );

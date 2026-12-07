@@ -2,7 +2,7 @@
 
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { ChangeEvent, type ReactNode, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { FiCreditCard, FiMapPin, FiSave, FiSearch, FiPackage } from "react-icons/fi";
+import { FiAlertTriangle, FiCreditCard, FiMapPin, FiSearch, FiPackage } from "react-icons/fi";
 import { FaRegWindowClose, FaWeight } from "react-icons/fa";
 import { toast } from "react-toastify";
 import { exceedsStandardParcelSize, standardParcelDimensionsLabel } from "@/lib/shipmentPricing";
@@ -23,6 +23,7 @@ import { ConsignorKycSection } from "@/components/shipments/ConsignorKycSection"
 import { CsbVBookingFields } from "@/components/shipments/CsbVBookingFields";
 import { ShipmentConsigneeStateFields } from "@/components/shipments/ShipmentConsigneeStateFields";
 import { ShipperDeclarationAcceptance } from "@/components/shipments/ShipperDeclarationAcceptance";
+import { ProhibitedItemsDialog } from "@/components/shipments/ProhibitedItemsDialog";
 import { apiUrl } from "@/lib/api";
 import { getAccessToken, logout, refreshAccessToken } from "@/lib/auth";
 import {
@@ -184,27 +185,6 @@ type ParcelForm = {
 };
 
 const maxParcelCount = maxParcelsPerShipment;
-const prohibitedItems = [
-  "Alcohol / Liquor",
-  "Tobacco / Nicotine / Vape",
-  "Cash / Currency",
-  "Gold / Silver / Precious Metals",
-  "Gems / Diamonds",
-  "Arms / Ammunition / Weapons",
-  "Explosives / Fireworks",
-  "Flammable Items",
-  "Dangerous Chemicals",
-  "Poison / Toxic Material",
-  "Prescription Medicines",
-  "Narcotics / Drugs",
-  "Live Animals",
-  "Plants / Seeds",
-  "Pornographic Material",
-  "Counterfeit Goods",
-  "Loose battery / power bank without approval",
-  "Perishable fresh food",
-  "Human remains / ashes without approval"
-];
 
 function getCountryName(countryCode: string) {
   // Intl.DisplayNames throws RangeError("invalid_argument") on anything that is
@@ -508,7 +488,15 @@ export default function ClientDpdDraftReview({
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const [manualAddressConfirmationRequired, setManualAddressConfirmationRequired] = useState(false);
   const [addressBookPicker, setAddressBookPicker] = useState<AddressBookEntryType | null>(null);
+  const [prohibitedItemsOpen, setProhibitedItemsOpen] = useState(false);
+  const [declarationExpandSignal, setDeclarationExpandSignal] = useState(0);
+  // Rings the declaration after a booking attempt scrolls the customer to it.
+  const [declarationHighlighted, setDeclarationHighlighted] = useState(false);
   const manualAddressConfirmationRef = useRef<HTMLDivElement>(null);
+  // The declaration sits at the end of the booking panel, so a booking attempt
+  // that is otherwise valid brings it into view instead of relying on a disabled
+  // button to point the customer at it.
+  const declarationRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!manualAddressConfirmationRequired) return;
@@ -1222,13 +1210,6 @@ export default function ClientDpdDraftReview({
   ) {
     if (!draft) return;
 
-    if (!operatorSlug && !shipperDeclarationAccepted) {
-      const message = "Accept the shipper declaration before booking this shipment.";
-      setError(message);
-      toast.error(message);
-      return;
-    }
-
     if (!operatorSlug && isCountryPaused(draft.consigneeEnteredAddress?.countryCode || addressForm.countryCode, bookingPauses)) {
       const msg = "Bookings for this destination are temporarily paused. Please check the booking pause notice for details.";
       setError(msg);
@@ -1300,13 +1281,6 @@ export default function ClientDpdDraftReview({
     try {
       const currentDraft = draftChanged ? await saveDraftChanges() : draft;
       if (!currentDraft) return;
-      if (!operatorSlug && !hasCurrentShipperDeclarationAcceptance(currentDraft)) {
-        setShipperDeclarationAccepted(false);
-        const message = "Shipment details changed. Review and accept the shipper declaration again before booking.";
-        setError(message);
-        toast.error(message);
-        return;
-      }
 
       if (currentDraft.addressValidationStatus !== "VALIDATED") {
         const addressInput = {
@@ -1322,6 +1296,22 @@ export default function ClientDpdDraftReview({
           toast.info("No automatic address match was found. Review the address and confirm it as entered.");
           return;
         }
+      }
+
+      // Everything else has validated. If the declaration has not been accepted
+      // yet, bring it into view so the customer can read and tick it, then press
+      // book again to finish.
+      if (!operatorSlug && !hasCurrentShipperDeclarationAcceptance(currentDraft)) {
+        setShipperDeclarationAccepted(false);
+        setDeclarationExpandSignal((current) => current + 1);
+        setDeclarationHighlighted(true);
+        declarationRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center"
+        });
+        declarationRef.current?.focus({ preventScroll: true });
+        toast.info("Review and accept the shipper declaration to finish booking.");
+        return;
       }
 
       const counterPayment = currentDraft.customerType === "INDIVIDUAL"
@@ -1895,7 +1885,7 @@ export default function ClientDpdDraftReview({
                   <button
                     type="button"
                     onClick={() => void (operatorSlug ? handleCreateLabel() : handleCreateLabel(undefined, false, "STATIC_QR"))}
-                    disabled={busy || isCurrentCountryPaused || (!operatorSlug && !shipperDeclarationAccepted)}
+                    disabled={busy || isCurrentCountryPaused}
                     title={isCurrentCountryPaused ? "Booking paused for this destination" : undefined}
                     className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-900 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400"
                   >
@@ -1908,40 +1898,30 @@ export default function ClientDpdDraftReview({
                   <button
                     type="button"
                     onClick={() => void handleCreateLabel(undefined, true, "STATIC_QR")}
-                    disabled={busy || isCurrentCountryPaused || !shipperDeclarationAccepted}
+                    disabled={busy || isCurrentCountryPaused}
                     title={isCurrentCountryPaused ? "Booking paused for this destination" : undefined}
                     className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-white px-4 text-sm font-semibold text-amber-900 transition hover:border-amber-500 hover:bg-amber-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-amber-800"
                   >
                     {pendingAction === "BOOKING_NO_DPD" ? "Processing..." : "Book Without DPD Label"}
                   </button>
                 ) : null}
-                {!operatorSlug ? (
-                  <ShipperDeclarationAcceptance
-                    checked={shipperDeclarationAccepted}
-                    disabled={busy}
-                    onCheckedChange={setShipperDeclarationAccepted}
-                  />
-                ) : null}
-                {/* Sits with the booking action rather than in its own bar: this
-                    is where the customer already looks to finish the shipment, and
-                    saving for later is the alternative to booking it now. */}
-                <button
-                  type="button"
-                  onClick={() => void handleSaveDraft()}
-                  disabled={busy || !draftChanged || draftAutosaveStatus === "saving"}
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400"
-                >
-                  <FiSave aria-hidden="true" className="h-4 w-4" />
-                  {pendingAction === "DRAFT" ? "Saving..." : "Save as Draft"}
-                </button>
+                {/* Drafts save automatically, so only progress and failure need
+                    a signal. A failure offers a retry without a permanent button. */}
                 {draftAutosaveStatus === "saving" ? (
-                  <p className="mt-2 text-center text-xs font-semibold text-blue-700">Saving draft...</p>
+                  <p className="text-center text-xs font-semibold text-blue-700">Saving draft...</p>
                 ) : draftAutosaveStatus === "failed" ? (
-                  <p className="mt-2 text-center text-xs font-semibold text-red-700">Autosave failed. Use Save as Draft to retry.</p>
+                  <p className="text-center text-xs font-semibold text-red-700">
+                    Autosave failed.{" "}
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveDraft()}
+                      className="underline underline-offset-2 hover:text-red-800"
+                    >
+                      Retry saving
+                    </button>
+                  </p>
                 ) : draftChanged ? (
-                  <p className="mt-2 text-center text-xs font-semibold text-amber-700">Unsaved changes</p>
-                ) : draftAutosaveStatus === "saved" ? (
-                  <p className="mt-2 text-center text-xs font-semibold text-emerald-700">Draft saved automatically.</p>
+                  <p className="text-center text-xs font-semibold text-amber-700">Unsaved changes</p>
                 ) : null}
                 </div>
                 <ShipmentCostEstimatePanel
@@ -1956,14 +1936,38 @@ export default function ClientDpdDraftReview({
                   busy={busy}
                   showFunding={!operatorIndividualBooking}
                 />
-                <div className="mt-4 border border-red-400 bg-amber-50 p-3 rounded-2xl">
- <h3 className="text-sm font-semibold text-amber-900 ">Prohibited Items Reminder</h3>
-                <ul className="mt-2 text-xs font-medium text-amber-800">
-                    {prohibitedItems.map((item) => (
-                      <li key={item}>- {item}</li>
-                    ))}
-                  </ul>
-                </div>
+                {/* The full restricted-goods list lives in a modal so the booking
+                    panel stays compact. It sits last, above the declaration. */}
+                <button
+                  type="button"
+                  onClick={() => setProhibitedItemsOpen(true)}
+                  className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 text-xs font-semibold text-amber-900 transition hover:border-amber-500 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600"
+                >
+                  <FiAlertTriangle aria-hidden="true" className="h-4 w-4" />
+                  Prohibited Items Reminder
+                </button>
+                {/* The declaration closes the booking panel. A booking attempt
+                    validates the form first, then scrolls here when it still
+                    needs accepting. */}
+                {!operatorSlug ? (
+                  <div
+                    ref={declarationRef}
+                    tabIndex={-1}
+                    className="mt-3 scroll-mt-4 outline-none"
+                  >
+                    <ShipperDeclarationAcceptance
+                      key={declarationExpandSignal}
+                      checked={shipperDeclarationAccepted}
+                      disabled={busy}
+                      onCheckedChange={(checked) => {
+                        setShipperDeclarationAccepted(checked);
+                        if (checked) setDeclarationHighlighted(false);
+                      }}
+                      defaultExpanded={declarationExpandSignal > 0}
+                      highlighted={declarationHighlighted}
+                    />
+                  </div>
+                ) : null}
               </section>
             </aside>
           </div>
@@ -1982,6 +1986,11 @@ export default function ClientDpdDraftReview({
             }}
           />
         ) : null}
+
+        <ProhibitedItemsDialog
+          open={prohibitedItemsOpen}
+          onClose={() => setProhibitedItemsOpen(false)}
+        />
 
         {!operatorSlug && draft && addressBookPicker ? (
           <AddressBookPicker

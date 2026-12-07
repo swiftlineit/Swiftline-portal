@@ -656,8 +656,12 @@ export default function QrPaymentVerificationPage({
                     <td className="px-4 py-4">
                       {payment.paymentPurpose === "SHIPMENT_AMENDMENT" ? (
                         <div className="space-y-1.5">
+                          {/* The pill's horizontal padding would otherwise
+                              indent its text from the "Review amendment" link
+                              and the Payment type heading. Bleeding the pill
+                              left by its padding aligns all three text edges. */}
                           <span
-                            className={`${chipClass} border-amber-200 bg-amber-50 text-amber-800`}
+                            className={`${chipClass} -ml-2.5 border-amber-200 bg-amber-50 text-amber-800`}
                           >
                             Amendment payment
                           </span>
@@ -672,7 +676,7 @@ export default function QrPaymentVerificationPage({
                         </div>
                       ) : (
                         <span
-                          className={`${chipClass} border-slate-200 bg-slate-50 text-slate-700`}
+                          className={`${chipClass} -ml-2.5 border-slate-200 bg-slate-50 text-slate-700`}
                         >
                           Shipment booking
                         </span>

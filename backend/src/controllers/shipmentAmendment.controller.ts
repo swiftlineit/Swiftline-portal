@@ -1009,6 +1009,18 @@ export function verifyClientAmendmentDirectPayment(request: Request, response: R
   return verifyAmendmentDirectPayment(request, response, true);
 }
 
+function amendmentBusinessAccountName(account: {
+  company?: { companyName?: string };
+  contact?: { firstName?: string; lastName?: string };
+}) {
+  const companyName = account.company?.companyName?.trim();
+  const contactName = [account.contact?.firstName, account.contact?.lastName]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join(" ");
+  return companyName || contactName || "Business account";
+}
+
 export async function listShipmentAmendments(request: Request, response: Response): Promise<Response> {
   const limitValue = typeof request.query.limit === "string" ? Number(request.query.limit) : 50;
   const limit = Number.isFinite(limitValue) ? Math.min(Math.max(limitValue, 1), 100) : 50;
@@ -1041,9 +1053,18 @@ export async function listShipmentAmendments(request: Request, response: Respons
     DpdShipment.find({ _id: { $in: dpdShipmentIds } }).lean().exec()
   ]);
 
+  const businessAccountIds = drafts.map((draft) => draft.businessAccountId);
+  const businessAccounts = await BusinessAccount.find({ _id: { $in: businessAccountIds } })
+    .select("company.companyName contact.firstName contact.lastName")
+    .lean()
+    .exec();
+
   const draftsById = new Map(drafts.map((draft) => [String(draft._id), draft]));
   const branchesById = new Map(branches.map((branch) => [String(branch._id), branch]));
   const dpdShipmentsById = new Map(dpdShipments.map((shipment) => [String(shipment._id), shipment]));
+  const businessAccountNamesById = new Map(
+    businessAccounts.map((account) => [String(account._id), amendmentBusinessAccountName(account)])
+  );
 
   const amendmentRows = await Promise.all(amendments.map(async (amendment) => {
       const draft = draftsById.get(String(amendment.shipmentDraftId));
@@ -1083,6 +1104,9 @@ export async function listShipmentAmendments(request: Request, response: Respons
         shipmentDraftId: String(amendment.shipmentDraftId),
         dpdShipmentId: String(amendment.dpdShipmentId),
         shipmentId: dpdShipment?.swiftlineTrackingNumber || dpdShipment?.dpdShipmentId || "",
+        businessAccountName: draft?.businessAccountId
+          ? businessAccountNamesById.get(String(draft.businessAccountId)) ?? "Business account"
+          : "Business account",
         consignee: draft?.consigneeEnteredAddress?.companyName || draft?.consigneeEnteredAddress?.contactName || "Not set",
         customerType: draft?.customerType ?? "BUSINESS",
         branch: branch

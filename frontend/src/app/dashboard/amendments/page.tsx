@@ -585,21 +585,20 @@ export default function AmendmentsPage() {
         <table className="min-w-full text-left text-sm">
           <thead className="border-b border-slate-200 bg-slate-100 text-xs uppercase text-slate-500">
             <tr>
-              <th className="px-4 py-3">Shipment ID</th>
-              <th className="px-4 py-3">Consignee</th>
-              <th className="px-4 py-3">Branch</th>
-              <th className="px-4 py-3">Changed Fields</th>
-              <th className="px-4 py-3">Old Charge</th>
-              <th className="px-4 py-3">New Charge</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Actions</th>
+              <th className="whitespace-nowrap px-4 py-3">Shipment ID</th>
+              <th className="whitespace-nowrap px-4 py-3">Business account name</th>
+              <th className="whitespace-nowrap px-4 py-3">Changed Fields</th>
+              <th className="whitespace-nowrap px-4 py-3">Old Charge</th>
+              <th className="whitespace-nowrap px-4 py-3">New Charge</th>
+              <th className="whitespace-nowrap px-4 py-3">Status</th>
+              <th className="whitespace-nowrap px-4 py-3">Actions</th>
             </tr>
           </thead>
           <tbody>
             {dataLoading ? (
-              <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">Loading amendments...</td></tr>
+              <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">Loading amendments...</td></tr>
             ) : amendments.length === 0 ? (
-              <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-500">No amendments found.</td></tr>
+              <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">No amendments found.</td></tr>
             ) : amendments.map((amendment) => {
               const changedFields = getChangedFields(amendment);
               const currentCharge = amendment.pricingImpact?.current.totalAmount;
@@ -615,22 +614,22 @@ export default function AmendmentsPage() {
                     <p className="mt-1 text-xs text-slate-500">{formatDashboardDateTime(amendment.requestedAt)}</p>
                   </td>
                   <td className="px-4 py-3">
-                    <p className="font-medium text-slate-800">{amendment.consignee || "Not set"}</p>
-                    <p className="mt-1 text-xs capitalize text-slate-500">{amendment.actorRole} request</p>
+                    <p className="font-medium text-slate-800">
+                      {amendment.businessAccountName || "—"}
+                    </p>
                   </td>
                   <td className="px-4 py-3">
-                    <p className="font-medium text-slate-800">{amendment.branch?.name || "Not set"}</p>
-                    <p className="mt-1 text-xs text-slate-500">{amendment.branch?.code || amendment.branch?.city || "Not set"}</p>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex max-w-sm flex-wrap gap-2">
+                    <div className="flex max-w-48 flex-wrap gap-1.5">
                       {changedFields.slice(0, 4).map((field) => (
-                        <span key={field} className="  px-2 py-1 text-xs font-semibold text-slate-600">
+                        <span
+                          key={field}
+                          className="inline-block max-w-full break-all rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold leading-5 text-slate-600"
+                        >
                           {field}
                         </span>
                       ))}
                       {changedFields.length > 4 ? (
-                        <span className="px-2 py-1 text-xs font-semibold text-slate-500">
+                        <span className="inline-block max-w-full break-all rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold leading-5 text-slate-500">
                           +{changedFields.length - 4} more
                         </span>
                       ) : null}
@@ -664,7 +663,7 @@ export default function AmendmentsPage() {
                     ) : amendment.refundStatus === "REFUND_PENDING" ? (
                       <p className="mt-2 text-xs font-semibold text-rose-700">Refund rejected; correction needed</p>
                     ) : null}
-                    {amendment.reason ? <p className="mt-2 max-w-xs text-xs text-slate-500">{amendment.reason}</p> : null}
+                    {amendment.reason ? <p className="mt-2 max-w-48 text-xs text-slate-500">{amendment.reason}</p> : null}
                   </td>
                   <td className="px-4 py-3">
                     <button

@@ -7,6 +7,11 @@ type ShipperDeclarationAcceptanceProps = {
   checked: boolean;
   disabled?: boolean;
   onCheckedChange: (checked: boolean) => void;
+  // Set by the booking form when it scrolls here, so the full declaration is
+  // open for reading. The form remounts the component with a new key each time.
+  defaultExpanded?: boolean;
+  // Draws attention to the declaration after a booking attempt scrolls here.
+  highlighted?: boolean;
 };
 
 const declarationItems = [
@@ -39,12 +44,20 @@ const declarationItems = [
 export function ShipperDeclarationAcceptance({
   checked,
   disabled = false,
-  onCheckedChange
+  onCheckedChange,
+  defaultExpanded = false,
+  highlighted = false
 }: ShipperDeclarationAcceptanceProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
 
   return (
-    <section className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-800">
+    <section
+      className={`mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-800 transition-shadow ${
+        highlighted
+          ? "ring-2 ring-amber-400 ring-offset-2 ring-offset-white"
+          : ""
+      }`}
+    >
       <div className="flex items-start gap-2">
         <input
           id="shipper-declaration-acceptance"

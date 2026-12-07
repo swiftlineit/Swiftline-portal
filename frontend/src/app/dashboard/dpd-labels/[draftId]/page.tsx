@@ -12,11 +12,11 @@ import {
   useState,
 } from "react";
 import {
+  FiAlertTriangle,
   FiCheckCircle,
   FiCreditCard,
   FiMapPin,
   FiPackage,
-  FiSave,
   FiSearch,
 } from "react-icons/fi";
 import { toast } from "react-toastify";
@@ -39,6 +39,7 @@ import { CsbVBookingFields } from "@/components/shipments/CsbVBookingFields";
 import { ShipmentConsigneeStateFields } from "@/components/shipments/ShipmentConsigneeStateFields";
 import { ShipmentLabelsPanel } from "@/components/shipments/ShipmentLabelsPanel";
 import { ShipperDeclarationAcceptance } from "@/components/shipments/ShipperDeclarationAcceptance";
+import { ProhibitedItemsDialog } from "@/components/shipments/ProhibitedItemsDialog";
 import {
   ConsignorForm,
   ParcelKycState,
@@ -205,27 +206,6 @@ type ParcelForm = {
 };
 
 const maxParcelCount = maxParcelsPerShipment;
-const prohibitedItems = [
-  "Alcohol / Liquor",
-  "Tobacco / Nicotine / Vape",
-  "Cash / Currency",
-  "Gold / Silver / Precious Metals",
-  "Gems / Diamonds",
-  "Arms / Ammunition / Weapons",
-  "Explosives / Fireworks",
-  "Flammable Items",
-  "Dangerous Chemicals",
-  "Poison / Toxic Material",
-  "Prescription Medicines",
-  "Narcotics / Drugs",
-  "Live Animals",
-  "Plants / Seeds",
-  "Pornographic Material",
-  "Counterfeit Goods",
-  "Loose battery / power bank without approval",
-  "Perishable fresh food",
-  "Human remains / ashes without approval",
-];
 
 function getCountryName(countryCode: string) {
   // Intl.DisplayNames throws RangeError("invalid_argument") on anything that is
@@ -657,7 +637,15 @@ export default function DpdLabelDraftPage() {
     setManualAddressConfirmationRequired,
   ] = useState(false);
   const [bookingPauses, setBookingPauses] = useState<BookingPause[]>([]);
+  const [prohibitedItemsOpen, setProhibitedItemsOpen] = useState(false);
+  const [declarationExpandSignal, setDeclarationExpandSignal] = useState(0);
+  // Rings the declaration after a booking attempt scrolls the operator to it.
+  const [declarationHighlighted, setDeclarationHighlighted] = useState(false);
   const manualAddressConfirmationRef = useRef<HTMLDivElement>(null);
+  // The declaration now sits at the end of the booking panel, so a booking
+  // attempt that is otherwise valid brings it into view instead of relying on a
+  // disabled button to point the operator at it.
+  const declarationRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!manualAddressConfirmationRequired) return;
@@ -707,21 +695,32 @@ export default function DpdLabelDraftPage() {
     parcelForms,
   ]);
 
-  const addressChanged = useMemo(() => {
-    if (!draft) return false;
+  // The form shows the validated/selected copy when one exists, so it must be
+  // compared against that same copy. Comparing against the raw entered address
+  // made a confirmed "use as entered" look edited whenever the provider
+  // canonicalised a field (e.g. "UK" -> "United Kingdom").
+  const addressBaseline = useMemo(() => {
+    if (!draft) return null;
+    return (
+      draft.consigneeValidatedAddress ??
+      draft.consigneeSelectedAddress ??
+      draft.consigneeEnteredAddress
+    );
+  }, [draft]);
 
-    const address = draft.consigneeEnteredAddress;
+  const addressChanged = useMemo(() => {
+    if (!addressBaseline) return false;
 
     return (
-      addressForm.addressLine1 !== (address.addressLine1 ?? "") ||
-      addressForm.addressLine2 !== (address.addressLine2 ?? "") ||
-      addressForm.townOrCity !== (address.townOrCity ?? "") ||
-      addressForm.county !== (address.county ?? "") ||
-      addressForm.stateCode !== (address.stateCode ?? "") ||
-      addressForm.countryCode !== (address.countryCode ?? "GB") ||
-      addressForm.postcode !== (address.postcode ?? "")
+      addressForm.addressLine1 !== (addressBaseline.addressLine1 ?? "") ||
+      addressForm.addressLine2 !== (addressBaseline.addressLine2 ?? "") ||
+      addressForm.townOrCity !== (addressBaseline.townOrCity ?? "") ||
+      addressForm.county !== (addressBaseline.county ?? "") ||
+      addressForm.stateCode !== (addressBaseline.stateCode ?? "") ||
+      addressForm.countryCode !== (addressBaseline.countryCode ?? "GB") ||
+      addressForm.postcode !== (addressBaseline.postcode ?? "")
     );
-  }, [addressForm, draft]);
+  }, [addressBaseline, addressForm]);
 
   // Whether this shipment gets a DPD carrier label at all. The server decides
   // this for itself from the same country code; here it only governs whether the
@@ -785,16 +784,25 @@ export default function DpdLabelDraftPage() {
         email: draftCorrectionForm.email,
         mobileCountryCode: draftCorrectionForm.mobileCountryCode,
         mobileNumber: draftCorrectionForm.mobileNumber,
-        countryCode: addressForm.countryCode,
-        countryName:
-          addressForm.countryName || getCountryName(addressForm.countryCode),
-        addressLine1: addressForm.addressLine1,
-        addressLine2: addressForm.addressLine2,
-        townOrCity: addressForm.townOrCity,
-        county: addressForm.county,
-        stateCode: addressForm.stateCode,
-        postcode: addressForm.postcode,
         deliveryInstructions: draftCorrectionForm.deliveryInstructions,
+        // Only send the postal fields when the operator edited the address.
+        // Re-sending the provider's canonicalised copy into the entered address
+        // looks like a new address to the backend, which then drops a manual
+        // "use as entered" confirmation and makes the operator confirm again.
+        ...(addressChanged
+          ? {
+              countryCode: addressForm.countryCode,
+              countryName:
+                addressForm.countryName ||
+                getCountryName(addressForm.countryCode),
+              addressLine1: addressForm.addressLine1,
+              addressLine2: addressForm.addressLine2,
+              townOrCity: addressForm.townOrCity,
+              county: addressForm.county,
+              stateCode: addressForm.stateCode,
+              postcode: addressForm.postcode,
+            }
+          : {}),
       },
       parcelList: parcelForms.map((parcel, index) => ({
         sequence: index + 1,
@@ -832,6 +840,7 @@ export default function DpdLabelDraftPage() {
       serviceCode: draftCorrectionForm.serviceCode,
     }),
     [
+      addressChanged,
       addressForm,
       consignorForm,
       csbType,
@@ -900,7 +909,7 @@ export default function DpdLabelDraftPage() {
 
   const { status: draftAutosaveStatus, flush: flushDraftChanges } =
     useShipmentDraftAutosave({
-      enabled: Boolean(draft && draftChanged && !busy && !addressBusy),
+      enabled: Boolean(draft && draftChanged && !busy && !addressBusy && !result),
       changeKey: draftPatchKey,
       patch: draftPatch,
       save: async (patch) => {
@@ -929,7 +938,7 @@ export default function DpdLabelDraftPage() {
 
   // This form used to lose everything on navigation: nothing was stored until the
   // whole form validated, and there was no guard on the way out.
-  useUnsavedChanges(draftChanged, {
+  useUnsavedChanges(draftChanged && !result, {
     label: "this shipment",
     saveDraft: async () => {
       if (!draftChanged) return;
@@ -1559,14 +1568,6 @@ export default function DpdLabelDraftPage() {
   ) {
     if (!draft) return;
 
-    if (!shipperDeclarationAccepted) {
-      const message =
-        "Accept the shipper declaration before booking this shipment.";
-      setError(message);
-      toast.error(message);
-      return;
-    }
-
     if (
       isCountryPaused(
         draft.consigneeEnteredAddress?.countryCode || addressForm.countryCode,
@@ -1666,14 +1667,8 @@ export default function DpdLabelDraftPage() {
       }
 
       const savedDraft = await saveDraftCorrectionsIfNeeded();
-      if (!hasCurrentShipperDeclarationAcceptance(savedDraft)) {
-        setShipperDeclarationAccepted(false);
-        const message =
-          "Shipment details changed. Review and accept the shipper declaration again before booking.";
-        setError(message);
-        toast.error(message);
-        return;
-      }
+      // The declaration is checked after validation so an unaccepted one can be
+      // scrolled into view instead of blocking the attempt with a toast.
       let draftForValidation = savedDraft;
 
       // Once an address is validated (including a manual "use as entered" confirmation)
@@ -1737,6 +1732,23 @@ export default function DpdLabelDraftPage() {
           "Correct the highlighted details before creating the shipment.";
 
         toast.error(message);
+        return;
+      }
+
+      // Everything else has validated. If the declaration has not been accepted
+      // yet, bring it into view so the operator can read and tick it, then press
+      // book again to finish.
+      if (!hasCurrentShipperDeclarationAcceptance(validation.shipmentDraft)) {
+        setDeclarationExpandSignal((current) => current + 1);
+        setDeclarationHighlighted(true);
+        declarationRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+        declarationRef.current?.focus({ preventScroll: true });
+        toast.info(
+          "Review and accept the shipper declaration to finish booking.",
+        );
         return;
       }
 
@@ -2620,9 +2632,7 @@ export default function DpdLabelDraftPage() {
                     ? void openCashReceiptModal()
                     : void handleCreateLabel()
                 }
-                disabled={
-                  busy || isCurrentCountryPaused || !shipperDeclarationAccepted
-                }
+                disabled={busy || isCurrentCountryPaused || Boolean(result)}
                 title={
                   isCurrentCountryPaused
                     ? "Booking paused for this destination"
@@ -2654,11 +2664,7 @@ export default function DpdLabelDraftPage() {
                       ? void openCashReceiptModal()
                       : void handleCreateLabel(undefined, true)
                   }
-                  disabled={
-                    busy ||
-                    isCurrentCountryPaused ||
-                    !shipperDeclarationAccepted
-                  }
+                  disabled={busy || isCurrentCountryPaused || Boolean(result)}
                   title={
                     isCurrentCountryPaused
                       ? "Booking paused for this destination"
@@ -2671,71 +2677,106 @@ export default function DpdLabelDraftPage() {
                     : "Book Without DPD Label"}
                 </button>
               ) : null}
-              <ShipperDeclarationAcceptance
-                checked={shipperDeclarationAccepted}
-                disabled={busy}
-                onCheckedChange={setShipperDeclarationAccepted}
-              />
-              {result ? (
-                draft.customerType === "INDIVIDUAL" ? (
-                  <Link
-                    href="/dashboard/dpd-labels"
-                    className="mt-2 inline-flex h-11 w-full items-center justify-center rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-sm font-semibold text-emerald-800 transition hover:border-emerald-600 hover:bg-emerald-100"
+              {!result ? (
+                <>
+              {/* Drafts save automatically, so only progress and failure need a
+                  signal. A failure offers a retry without a permanent button. */}
+              {draftAutosaveStatus === "saving" ? (
+                <p className="text-center text-xs font-semibold text-blue-700">
+                  Saving draft...
+                </p>
+              ) : draftAutosaveStatus === "failed" ? (
+                <p className="text-center text-xs font-semibold text-red-700">
+                  Autosave failed.{" "}
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveDraft()}
+                    className="underline underline-offset-2 hover:text-red-800"
                   >
-                    Create New Shipment
-                  </Link>
-                ) : (
-                  <>
+                    Retry saving
+                  </button>
+                </p>
+              ) : draftChanged ? (
+                <p className="text-center text-xs font-semibold text-amber-700">
+                  Unsaved changes
+                </p>
+              ) : null}
+                </>
+              ) : null}
+              </div>
+              {/* Booking result sits directly below the button that produced it. */}
+              {result ? (
+                <div className="mt-3 space-y-2">
+                  <section className="overflow-hidden rounded-xl border border-emerald-200 bg-white shadow-sm">
+                    <div className="flex items-center gap-2 border-b border-emerald-200 bg-emerald-50 px-3 py-2.5">
+                      <FiCheckCircle
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0 text-emerald-700"
+                      />
+                      <h2 className="text-sm font-semibold text-emerald-950">
+                        Shipment Booked
+                      </h2>
+                      {result.dpdShipment.swiftlineTrackingNumber ? (
+                        <span className="ml-auto break-all text-right text-[11px] font-semibold text-emerald-800">
+                          {result.dpdShipment.swiftlineTrackingNumber}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="bg-white">
+                      <ShipmentLabelsPanel
+                        labels={result.labels}
+                        swiftlineTrackingNumber={
+                          result.dpdShipment.swiftlineTrackingNumber
+                        }
+                        compact
+                        getAccessUrl={(labelId, disposition) =>
+                          getDpdLabelAccessUrl(
+                            result.dpdShipment.id,
+                            labelId,
+                            disposition,
+                          )
+                        }
+                      />
+                    </div>
+                    <div className="grid gap-2 border-t border-emerald-200 p-3 sm:grid-cols-2">
+                      <Link
+                        href={`/dashboard/shipments/${draft._id}`}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-semibold text-emerald-800 transition hover:border-emerald-600"
+                      >
+                        Open Shipment
+                      </Link>
+                      {result.shipmentInvoice ? (
+                        <Link
+                          href={`/dashboard/shipments/${draft._id}/invoice`}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-semibold text-emerald-800 transition hover:border-emerald-600"
+                        >
+                          View Invoice
+                        </Link>
+                      ) : null}
+                    </div>
+                  </section>
+                  {draft.customerType === "INDIVIDUAL" ? (
+                    <Link
+                      href="/dashboard/dpd-labels"
+                      className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-sm font-semibold text-emerald-800 transition hover:border-emerald-600 hover:bg-emerald-100"
+                    >
+                      Create New Shipment
+                    </Link>
+                  ) : (
                     <button
                       type="button"
                       onClick={() => void handleCreateNewShipment()}
                       disabled={busy || creatingNewShipment}
                       title="Create a blank shipment for the same business account and sender branch"
-                      className="mt-2 inline-flex h-11 w-full items-center justify-center rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-sm font-semibold text-emerald-800 transition hover:border-emerald-600 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-slate-400"
+                      className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-emerald-300 bg-emerald-50 px-4 text-sm font-semibold text-emerald-800 transition hover:border-emerald-600 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-slate-400"
                     >
                       {creatingNewShipment
                         ? "Creating..."
                         : "Create New Shipment"}
                     </button>
-                    <p className="mt-2 text-center text-xs text-slate-600">
-                      The new blank draft will use this shipment&apos;s business
-                      account and sender branch.
-                    </p>
-                  </>
-                )
+                  )}
+                </div>
               ) : null}
-              {/* Sits with the booking action rather than in its own bar: this is
-                  where the operator already looks to finish the shipment, and
-                  saving for later is the alternative to booking it now. */}
-              <button
-                type="button"
-                onClick={() => void handleSaveDraft()}
-                disabled={
-                  busy || !draftChanged || draftAutosaveStatus === "saving"
-                }
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 transition hover:border-slate-500 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400"
-              >
-                <FiSave aria-hidden="true" className="h-4 w-4" />
-                {pendingAction === "DRAFT" ? "Saving..." : "Save as Draft"}
-              </button>
-              {draftAutosaveStatus === "saving" ? (
-                <p className="mt-2 text-center text-xs font-semibold text-blue-700">
-                  Saving draft...
-                </p>
-              ) : draftAutosaveStatus === "failed" ? (
-                <p className="mt-2 text-center text-xs font-semibold text-red-700">
-                  Autosave failed. Use Save as Draft to retry.
-                </p>
-              ) : draftChanged ? (
-                <p className="mt-2 text-center text-xs font-semibold text-amber-700">
-                  Unsaved changes
-                </p>
-              ) : draftAutosaveStatus === "saved" ? (
-                <p className="mt-2 text-center text-xs font-semibold text-emerald-700">
-                  Draft saved automatically.
-                </p>
-              ) : null}
-              </div>
               <ShipmentCostEstimatePanel
                 estimate={costEstimate}
                 loading={costEstimateLoading}
@@ -2747,73 +2788,45 @@ export default function DpdLabelDraftPage() {
                 onForceGstChange={setForceGst}
                 busy={busy}
               />
-              <div className="mt-4 rounded-xl border border-red-400 bg-amber-50 p-3">
-                <h3 className="text-sm font-semibold text-amber-900">
-                  Prohibited Items Reminder
-                </h3>
-                <ul className="mt-2 text-xs font-medium text-amber-800">
-                  {prohibitedItems.map((item) => (
-                    <li key={item}>- {item}</li>
-                  ))}
-                </ul>
+              {/* The full restricted-goods list lives in a modal so the booking
+                  panel stays compact. It sits last, above the declaration. */}
+              <button
+                type="button"
+                onClick={() => setProhibitedItemsOpen(true)}
+                className="mt-3 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 text-xs font-semibold text-amber-900 transition hover:border-amber-500 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600"
+              >
+                <FiAlertTriangle aria-hidden="true" className="h-4 w-4" />
+                Prohibited Items Reminder
+              </button>
+              {/* The declaration closes the booking panel. A booking attempt
+                  validates the form first, then scrolls here when it still needs
+                  accepting. */}
+              <div
+                ref={declarationRef}
+                tabIndex={-1}
+                className="mt-3 scroll-mt-4 outline-none"
+              >
+                <ShipperDeclarationAcceptance
+                  key={declarationExpandSignal}
+                  checked={shipperDeclarationAccepted}
+                  disabled={busy}
+                  onCheckedChange={(checked) => {
+                    setShipperDeclarationAccepted(checked);
+                    if (checked) setDeclarationHighlighted(false);
+                  }}
+                  defaultExpanded={declarationExpandSignal > 0}
+                  highlighted={declarationHighlighted}
+                />
               </div>
             </section>
-
-            {result ? (
-              <section className="overflow-hidden rounded-2xl border border-emerald-200 bg-emerald-50 shadow-sm">
-                <div className="flex items-start gap-3 border-b border-emerald-200 px-4 py-4">
-                  <FiCheckCircle
-                    aria-hidden="true"
-                    className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700"
-                  />
-                  <div className="min-w-0">
-                    <h2 className="text-base font-semibold text-emerald-950">
-                      Shipment Booked
-                    </h2>
-                    <p className="mt-1 text-sm text-emerald-800">
-                      {result.reused
-                        ? "This shipment was already booked. Its documents are ready below."
-                        : "The shipment, invoice, and parcel labels are ready."}
-                    </p>
-                  </div>
-                </div>
-                <div className="bg-white">
-                  <ShipmentLabelsPanel
-                    labels={result.labels}
-                    swiftlineTrackingNumber={
-                      result.dpdShipment.swiftlineTrackingNumber
-                    }
-                    compact
-                    getAccessUrl={(labelId, disposition) =>
-                      getDpdLabelAccessUrl(
-                        result.dpdShipment.id,
-                        labelId,
-                        disposition,
-                      )
-                    }
-                  />
-                </div>
-                <div className="grid gap-2 border-t border-emerald-200 p-4 sm:grid-cols-2">
-                  <Link
-                    href={`/dashboard/shipments/${draft._id}`}
-                    className="inline-flex h-11 items-center justify-center text-center gap-2 rounded-xl border border-emerald-300 bg-white px-3 text-xs py-1 font-semibold text-emerald-800 transition hover:border-emerald-600"
-                  >
-                    Open Shipment
-                  </Link>
-                  {result.shipmentInvoice ? (
-                    <Link
-                      href={`/dashboard/shipments/${draft._id}/invoice`}
-                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-emerald-300 bg-white px-3 text-xs py-1 font-semibold text-emerald-800 transition hover:border-emerald-600"
-                    >
-                      View Invoice
-                    </Link>
-                  ) : null}
-                </div>
-              </section>
-            ) : null}
           </aside>
         </div>
       )}
+
+      <ProhibitedItemsDialog
+        open={prohibitedItemsOpen}
+        onClose={() => setProhibitedItemsOpen(false)}
+      />
 
       {priceChange ? (
         <ShipmentPriceChangeDialog
