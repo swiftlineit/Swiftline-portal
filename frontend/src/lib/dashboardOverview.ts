@@ -5,6 +5,7 @@ import { getShipmentDashboardSummary, type ShipmentDashboardSummary } from "@/li
 import { listOperationsManifests, type ManifestStatus, type OperationsManifest } from "@/lib/operationsManifests";
 import { listShipmentCancellations } from "@/lib/shipmentCancellations";
 import { listShipmentQuotes } from "@/lib/shipmentQuotes";
+import { listQrPaymentVerification } from "@/lib/qrPayments";
 import { listSupportTickets, type SupportTicket } from "@/lib/supportTickets";
 import {
   OPERATIONS_AREA,
@@ -94,6 +95,7 @@ export type ShipmentOverview = {
   inTransit: number;
   delivered: number;
   onHold: number;
+  delayed: number;
   exceptions: number;
   stages: StageCount[];
   trend: TrendPoint[];
@@ -307,6 +309,7 @@ function buildShipmentOverview(items: DpdShipmentHistoryItem[], summary: Shipmen
   const saturated = items.length >= SHIPMENT_WINDOW;
   const trend = buildTrend(items, saturated);
   const invoiced = items.map((item) => item.shipmentInvoice).filter(Boolean);
+  const delayed = items.filter((item) => item.deliveryEstimate?.state === "DELAYED").length;
 
   return {
     windowSize: items.length,
@@ -316,6 +319,7 @@ function buildShipmentOverview(items: DpdShipmentHistoryItem[], summary: Shipmen
     inTransit: summary.inTransit,
     delivered: summary.delivered,
     onHold: summary.onHold,
+    delayed,
     exceptions: summary.exceptions,
     stages: [...stages, ...exceptions],
     trend: trend.points,
@@ -488,6 +492,7 @@ export function quickLinksForRole(role?: string) {
 export async function loadDashboardOverview(role?: string): Promise<DashboardOverview> {
   const capabilities = getDashboardCapabilities(role);
   const can = (capability: DashboardCapability) => capabilities.includes(capability);
+  const canVerifyPayments = role === "admin" || role === "operations";
 
   const [
     shipmentHistory,
@@ -500,9 +505,10 @@ export async function loadDashboardOverview(role?: string): Promise<DashboardOve
     amendments,
     cancellations,
     quotes,
-    tickets
+    tickets,
+    paymentVerifications
   ] = await Promise.all([
-    can("shipments") ? load("Shipments", () => listDpdShipments(SHIPMENT_WINDOW, "", false, false, true)) : null,
+    can("shipments") ? load("Shipments", () => listDpdShipments(SHIPMENT_WINDOW, "", true, false, true)) : null,
     can("shipments") ? load("Shipment totals", getShipmentDashboardSummary) : null,
     can("accounts") ? load("Business accounts", () => listBusinessAccounts("", "", 1, 5)) : null,
     can("accounts") ? load("Business accounts", () => listBusinessAccounts("", "", 1, 1, "active")) : null,
@@ -512,12 +518,13 @@ export async function loadDashboardOverview(role?: string): Promise<DashboardOve
     can("approvals") ? load("Amendments", () => listShipmentAmendments({ status: "REQUESTED" })) : null,
     can("approvals") ? load("Cancellations", () => listShipmentCancellations({ status: "REQUESTED" })) : null,
     can("approvals") ? load("Quote requests", () => listShipmentQuotes("admin", { status: "REQUESTED" })) : null,
-    can("approvals") ? load("Support tickets", () => listSupportTickets("admin", { status: "OPEN", limit: 5 })) : null
+    can("approvals") ? load("Support tickets", () => listSupportTickets("admin", { status: "OPEN", limit: 5 })) : null,
+    canVerifyPayments ? load("Payment verifications", () => listQrPaymentVerification("SUBMITTED", 1, 1)) : null
   ]);
 
   const unavailable = [
     shipmentHistory, shipmentSummary, accountsPage, activeAccounts, pendingAccounts, activeBranches,
-    manifests, amendments, cancellations, quotes, tickets
+    manifests, amendments, cancellations, quotes, tickets, paymentVerifications
   ]
     .map((result) => result?.failed)
     .filter((label): label is string => Boolean(label));
@@ -569,7 +576,12 @@ export async function loadDashboardOverview(role?: string): Promise<DashboardOve
     accounts,
     approvals,
     activity,
-    tasks: buildTasks({ shipments, manifests: manifests?.value ?? null, approvals }),
+    tasks: buildTasks({
+      shipments,
+      manifests: manifests?.value ?? null,
+      approvals,
+      paymentVerifications: paymentVerifications?.value?.counts.SUBMITTED ?? 0
+    }),
     unavailable: [...new Set(unavailable)]
   };
 }
@@ -578,9 +590,10 @@ function buildTasks(input: {
   shipments: ShipmentOverview | null;
   manifests: ManifestOverview | null;
   approvals: ApprovalOverview | null;
+  paymentVerifications: number;
 }): TaskItem[] {
   const tasks: TaskItem[] = [];
-  const { shipments, manifests, approvals } = input;
+  const { shipments, manifests, approvals, paymentVerifications } = input;
 
   if (approvals?.accounts) {
     tasks.push({
@@ -626,6 +639,17 @@ function buildTasks(input: {
     });
   }
 
+  if (paymentVerifications) {
+    tasks.push({
+      id: "payment-verifications",
+      label: "Payment verifications to review",
+      detail: "Bank transfers are waiting for a decision",
+      count: paymentVerifications,
+      href: "/dashboard/payments/qr-verification",
+      tone: "warning"
+    });
+  }
+
   if (shipments?.onHold) {
     tasks.push({
       id: "hold",
@@ -634,6 +658,17 @@ function buildTasks(input: {
       count: shipments.onHold,
       href: "/dashboard/shipments?status=ON_HOLD",
       tone: "critical"
+    });
+  }
+
+  if (shipments?.delayed) {
+    tasks.push({
+      id: "delayed",
+      label: "Delayed shipments",
+      detail: "Past the estimated delivery date for their route",
+      count: shipments.delayed,
+      href: "/dashboard/shipments",
+      tone: "warning"
     });
   }
 

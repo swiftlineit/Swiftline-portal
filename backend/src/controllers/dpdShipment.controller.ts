@@ -34,6 +34,7 @@ import { chargeFinalizingStatuses, markShipmentChargeFinalized } from "../servic
 import { ShipmentCancellation } from "../models/shipmentCancellation.model.js";
 import {
   buildDeliveryEstimate,
+  buildDeliveryEstimates,
   buildTrackingAttention,
   buildTrackingSummary
 } from "../services/shipmentTracking.service.js";
@@ -1146,6 +1147,7 @@ export async function listDpdShipments(request: Request, response: Response): Pr
   const status = typeof request.query.status === "string" ? request.query.status : "";
   const trackingNumber = typeof request.query.trackingNumber === "string" ? request.query.trackingNumber.trim() : "";
   const summaryOnly = request.query.summary === "1";
+  const withEstimate = request.query.withEstimate === "1";
   const filters: Record<string, unknown> = {};
 
   if (status) filters.status = status;
@@ -1194,9 +1196,9 @@ export async function listDpdShipments(request: Request, response: Response): Pr
   const draftIds = shipments.map((shipment) => shipment.shipmentDraftId);
 
   if (summaryOnly) {
-    const [drafts, shipmentInvoices, latestEvents] = await Promise.all([
+    const [drafts, shipmentInvoices, latestEvents, eventsByDraftId] = await Promise.all([
       ShipmentDraft.find({ _id: { $in: draftIds } })
-        .select("branchId consigneeEnteredAddress status addressValidationStatus")
+        .select("branchId consigneeEnteredAddress status addressValidationStatus serviceType createdAt")
         .lean()
         .exec(),
       ShipmentInvoice.find({ shipmentDraftId: { $in: draftIds } })
@@ -1249,7 +1251,10 @@ export async function listDpdShipments(request: Request, response: Response): Pr
             "event.statusLabel": 1
           }
         }
-      ]).exec()
+      ]).exec(),
+      withEstimate
+        ? getShipmentEventsByDraftIds(draftIds as mongoose.Types.ObjectId[])
+        : Promise.resolve(new Map<string, IShipmentEvent[]>())
     ]);
     const branches = await Branch.find({ _id: { $in: drafts.map((draft) => draft.branchId) } })
       .select("name code address.city")
@@ -1259,6 +1264,24 @@ export async function listDpdShipments(request: Request, response: Response): Pr
     const branchesById = new Map(branches.map((branch) => [String(branch._id), branch]));
     const shipmentInvoicesByDraftId = new Map(shipmentInvoices.map((invoice) => [String(invoice.shipmentDraftId), invoice]));
     const latestEventByDraftId = new Map(latestEvents.map((item) => [String(item._id), item.event]));
+    const estimatesByDraftId = new Map<string, Awaited<ReturnType<typeof buildDeliveryEstimate>>>();
+    if (withEstimate) {
+      const estimateInputs = shipments
+        .map((shipment) => {
+          const draft = draftsById.get(String(shipment.shipmentDraftId));
+          return draft
+            ? {
+              key: String(shipment.shipmentDraftId),
+              draft,
+              events: eventsByDraftId.get(String(shipment.shipmentDraftId)) ?? [],
+              bookingAt: shipment.createdAt
+            }
+            : null;
+        })
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
+      const estimates = await buildDeliveryEstimates(estimateInputs);
+      for (const [key, estimate] of estimates) estimatesByDraftId.set(key, estimate);
+    }
 
     return response.status(200).json({
       success: true,
@@ -1308,7 +1331,7 @@ export async function listDpdShipments(request: Request, response: Response): Pr
           currentEvent: currentEvent ? serializeShipmentEvent(currentEvent) : null,
           events: [],
           trackingJourney: null,
-          deliveryEstimate: null,
+          deliveryEstimate: estimatesByDraftId.get(String(shipment.shipmentDraftId)) ?? null,
           trackingSummary: null,
           trackingAttention: null,
           parcelActivities: [],

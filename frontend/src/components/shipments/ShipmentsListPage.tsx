@@ -1425,7 +1425,7 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
           <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
             <div className="grid gap-x-3 gap-y-4 md:grid-cols-2 xl:grid-cols-12">
               {/* Search */}
-              <label className={`block min-w-0 md:col-span-2 ${audience === "admin" ? "xl:col-span-4" : "xl:col-span-8"}`}>
+              <label className={`block min-w-0 md:col-span-2 ${audience === "admin" ? "xl:col-span-4" : "xl:col-span-5"}`}>
                 <span className="mb-1.5 block text-xs font-semibold text-slate-600">
                   Search
                 </span>
@@ -1479,7 +1479,7 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
               ) : null}
 
               {/* Status */}
-              <label className={`block min-w-0 ${audience === "admin" ? "xl:col-span-2" : "md:col-span-2 xl:col-span-4"}`}>
+              <label className={`block min-w-0 ${audience === "admin" ? "xl:col-span-2" : "md:col-span-1 xl:col-span-2"}`}>
                 <span className="mb-1.5 block text-xs font-semibold text-slate-600">
                   Status
                 </span>
@@ -1514,6 +1514,23 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
                 </div>
               </label>
 
+              {audience === "client" ? (
+                <label className="block min-w-0 md:col-span-1 xl:col-span-5">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-600">Date range</span>
+                  <div className="min-w-0 [&_*]:rounded-lg">
+                    <DateRangeFilter
+                      fluid
+                      value={dateRange}
+                      onChange={(value) => {
+                        setBookedDate("");
+                        setDateRange(value);
+                        setPage(1);
+                      }}
+                    />
+                  </div>
+                </label>
+              ) : null}
+
               {audience === "admin" ? (
                 <label className="block min-w-0 xl:col-span-2">
                   <span className="mb-1.5 block text-xs font-semibold text-slate-600">Operations manifest</span>
@@ -1546,21 +1563,23 @@ export default function ShipmentsListPage({ audience, role }: { audience: Shipme
               ) : null}
             </div>
 
-            <div className="mt-3 flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-              <div className="min-w-0 w-full xl:max-w-[420px]">
-                <span className="mb-1.5 block text-xs font-semibold text-slate-600">Date range</span>
-                <div className="min-w-0 [&_*]:rounded-lg">
-                  <DateRangeFilter
-                    fluid
-                    value={dateRange}
-                    onChange={(value) => {
-                      setBookedDate("");
-                      setDateRange(value);
-                      setPage(1);
-                    }}
-                  />
+            <div className={`mt-3 flex flex-col gap-3 xl:flex-row xl:items-end ${audience === "client" ? "xl:justify-end" : "xl:justify-between"}`}>
+              {audience !== "client" ? (
+                <div className="min-w-0 w-full xl:max-w-[420px]">
+                  <span className="mb-1.5 block text-xs font-semibold text-slate-600">Date range</span>
+                  <div className="min-w-0 [&_*]:rounded-lg">
+                    <DateRangeFilter
+                      fluid
+                      value={dateRange}
+                      onChange={(value) => {
+                        setBookedDate("");
+                        setDateRange(value);
+                        setPage(1);
+                      }}
+                    />
+                  </div>
                 </div>
-              </div>
+              ) : null}
 
               <div className="flex flex-wrap items-center gap-2 xl:justify-end">
               {selectedList.length ? (

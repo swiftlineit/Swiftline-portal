@@ -63,7 +63,7 @@ function KpiCard({
     <Link
       href={href}
       data-portal-theme-kpi
-      className="relative flex h-full min-h-[8.5rem] flex-col rounded-2xl border border-slate-200 bg-white p-4 transition-[transform,background-color,border-color] duration-300 ease-out hover:-translate-y-0.5 hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D1282]/25 focus-visible:ring-offset-2 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+      className="relative flex h-full min-h-[8.5rem] min-w-0 flex-1 flex-col rounded-2xl border border-slate-200 bg-white p-4 transition-[transform,background-color,border-color] duration-300 ease-out hover:-translate-y-0.5 hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D1282]/25 focus-visible:ring-offset-2 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
     >
       <div className="flex items-start justify-between gap-3">
         <p className={`text-[11px] font-semibold uppercase tracking-[0.06em] ${styles.label}`}>
@@ -90,7 +90,7 @@ function KpiCard({
 
 function KpiCardSkeleton() {
   return (
-    <div data-portal-theme-kpi className="flex min-h-[8.5rem] animate-pulse flex-col rounded-2xl border border-slate-200 bg-white p-4">
+    <div data-portal-theme-kpi className="flex min-h-[8.5rem] min-w-0 flex-1 animate-pulse flex-col rounded-2xl border border-slate-200 bg-white p-4">
       <div className="h-2.5 w-24 rounded bg-slate-200" />
       <div className="mt-3 h-7 w-20 rounded bg-slate-200" />
       <div className="mt-2 h-5 rounded bg-slate-100" />
@@ -105,7 +105,6 @@ function KpiCardSkeleton() {
 export default function AdminKpiGrid({
   overview,
   dataLoading,
-  tracksShipments,
   role,
 }: {
   overview: DashboardOverview | null;
@@ -120,10 +119,10 @@ export default function AdminKpiGrid({
   const today = toRangeDay(new Date());
 
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid gap-3 sm:grid-cols-2 lg:flex lg:flex-nowrap">
       {dataLoading
         ? Array.from({
-            length: operationsOnly ? 4 : tracksShipments ? 8 : 4,
+            length: role === "admin" ? 5 : role === "operations" ? 4 : 3,
           }).map((_, index) => (
             <KpiCardSkeleton key={index} />
           ))
@@ -156,18 +155,15 @@ export default function AdminKpiGrid({
             tone="soft"
           />
 
-          <KpiCard
-            label="Hold Shipments"
-            value={formatCount(shipments.onHold)}
-            description="Paused shipments waiting to be released"
-            href="/dashboard/shipments?status=ON_HOLD"
-            tone={shipments.onHold > 0 ? "attention" : "soft"}
-            aside={
-              shipments.exceptions > shipments.onHold
-                ? `${formatCount(shipments.exceptions - shipments.onHold)} other exceptions`
-                : undefined
-            }
-          />
+          {operationsOnly ? (
+            <KpiCard
+              label="Hold shipments"
+              value={formatCount(shipments.onHold)}
+              description="Resolve the hold reason to release them"
+              href="/dashboard/shipments?status=ON_HOLD"
+              tone={shipments.onHold > 0 ? "attention" : "soft"}
+            />
+          ) : null}
         </>
       ) : null}
 
@@ -214,14 +210,6 @@ export default function AdminKpiGrid({
           />
 
           <KpiCard
-            label="Awaiting dispatch"
-            value={formatCount(manifests.sealed)}
-            description="Sealed and waiting on a flight"
-            href="/dashboard/operations-manifests?status=SEALED"
-            tone="secondary"
-          />
-
-          <KpiCard
             label="Dispatched"
             value={formatCount(manifests.dispatched)}
             description="Handed to the carrier to date"
@@ -229,19 +217,6 @@ export default function AdminKpiGrid({
             tone="primary"
           />
         </>
-      ) : null}
-
-      {!operationsOnly &&
-      !dataLoading &&
-      manifests &&
-      !manifests.detailed ? (
-        <KpiCard
-          label="Awaiting dispatch"
-          value={formatCount(manifests.sealed)}
-          description={`${manifests.readyToSeal} more ready to seal`}
-          href="/dashboard/operations-manifests?status=SEALED"
-          tone="secondary"
-        />
       ) : null}
 
     </div>

@@ -492,6 +492,7 @@ export default function Sidebar({
           <button
             type="button"
             onClick={() => setSidebarOpen((current) => !current)}
+            onMouseEnter={() => setSidebarOpen((current) => !current)}
             aria-label={
               sidebarOpen ? "Collapse sidebar" : "Open sidebar"
             }

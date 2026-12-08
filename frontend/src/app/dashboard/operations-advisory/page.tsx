@@ -29,13 +29,13 @@ import {
 type Tab = "disruptions" | "calendar" | "regulatory" | "banner" | "bookingPauses" | "aadhaarOcr" | "whatsNew";
 
 const tabMeta: Record<Tab, { label: string; icon: typeof FiCalendar }> = {
-  disruptions: { label: "Service Disruption Centre", icon: FiAlertOctagon },
-  calendar: { label: "Holiday & Cut-Off Calendar", icon: FiCalendar },
-  regulatory: { label: "Customs & Regulatory Updates", icon: FiFileText },
+  disruptions: { label: "Service Disruption", icon: FiAlertOctagon },
+  calendar: { label: "Holiday Calendar", icon: FiCalendar },
+  regulatory: { label: "Customs Updates", icon: FiFileText },
   banner: { label: "Dashboard Banner", icon: FiImage },
   bookingPauses: { label: "Booking Pauses", icon: FiSlash },
   aadhaarOcr: { label: "Aadhaar OCR", icon: FiShield },
-  whatsNew: { label: "What's New", icon: FiEye }
+  whatsNew: { label: "Announcements", icon: FiEye }
 };
 
 /** Tabs the header calendar icon and other deep links can address by name. */
@@ -84,7 +84,11 @@ function OperationsAdvisoryContent() {
         </p>
       </div>
 
-      <div className="mb-6 flex flex-wrap items-center gap-2 border-b border-slate-200">
+      <div
+        className="mb-6 flex w-full flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 lg:flex-nowrap"
+        role="tablist"
+        aria-label="Operations advisory sections"
+      >
         {(Object.keys(tabMeta) as Tab[]).filter((key) => key !== "aadhaarOcr" || user.role === "admin").map((key) => {
           const meta = tabMeta[key];
           const Icon = meta.icon;
@@ -93,16 +97,18 @@ function OperationsAdvisoryContent() {
             <button
               key={key}
               type="button"
+              role="tab"
+              aria-selected={active}
               onClick={() => setTab(key)}
-              aria-current={active ? "page" : undefined}
-              className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition ${
+              title={meta.label}
+              className={`inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 text-sm transition lg:gap-1.5 lg:px-2 lg:text-[13px] 2xl:px-3 2xl:text-sm ${
                 active
-                  ? "border-[#0D1282] text-[#0D1282]"
-                  : "border-transparent text-slate-500 hover:text-slate-900"
+                  ? "bg-[#0D1282] font-semibold text-white shadow-sm"
+                  : "bg-white font-medium text-slate-600 hover:text-slate-900"
               }`}
             >
-              <Icon aria-hidden="true" className="h-4 w-4" />
-              {meta.label}
+              <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+              <span className="truncate">{meta.label}</span>
             </button>
           );
         })}

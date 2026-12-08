@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { FormEvent, useEffect, useState } from "react";
 import {
   FiCalendar,
@@ -875,9 +876,15 @@ export default function PickupManagementPage() {
               ) : null}
             </div>
           ) : (
-            <div className="py-20 text-center text-sm text-slate-500">
-              <FiTruck className="mx-auto mb-3 h-8 w-8" />
-              Select a pickup request.
+            <div className="flex flex-col items-center py-20 text-center text-sm text-slate-500">
+              <Image
+                src="/pickup.png"
+                alt="Pickup truck"
+                width={1536}
+                height={1024}
+                className="mb-4 h-auto w-full max-w-74 object-contain"
+              />
+              <p>Select a pickup request.</p>
             </div>
           )}
         </section>
