@@ -337,8 +337,8 @@ function QrSheet(input: {
                       UPI ID shown here.
                     </div>
                   )}
-                  {input.accounts.length > 1 ? (
-                    <div className="  text-center ">
+                  <div className="text-center">
+                    {input.accounts.length > 1 ? (
                       <button
                         type="button"
                         onClick={showAnotherQr}
@@ -346,16 +346,15 @@ function QrSheet(input: {
                       >
                         Show another QR code
                       </button>
+                    ) : null}
 
-                      <p className="text-sm mt-2 font-semibold text-slate-700">
-                        Amount to pay:{" "}
-                        <span className="text-sm font-extrabold tracking-tight text-slate-950">
-                          {money(input.amountMinor)}
-                        </span>
-                      </p>
-                     
-                    </div>
-                  ) : null}
+                    <p className="mt-2 text-sm font-semibold text-slate-700">
+                      Amount to pay:{" "}
+                      <span className="text-sm font-extrabold tracking-tight text-slate-950">
+                        {money(input.amountMinor)}
+                      </span>
+                    </p>
+                  </div>
                 </div>
               </div>
 

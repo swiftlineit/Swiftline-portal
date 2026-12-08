@@ -83,8 +83,17 @@ async function imageBase64(image: InstanceType<typeof BranchPaymentQr>["image"] 
   }
 }
 
+/**
+ * Primary must always be offered first; a plain `sort({ slot: 1 })` is wrong
+ * because "BACKUP" sorts before "PRIMARY" alphabetically.
+ */
+const branchPaymentQrSlotRank: Record<BranchPaymentQrSlot, number> = { PRIMARY: 0, BACKUP: 1 };
+function sortBranchPaymentQrsBySlot<T extends { slot: BranchPaymentQrSlot }>(rows: T[]) {
+  return rows.sort((left, right) => (branchPaymentQrSlotRank[left.slot] ?? 99) - (branchPaymentQrSlotRank[right.slot] ?? 99));
+}
+
 export async function listBranchPaymentQrs(branchId: mongoose.Types.ObjectId, includeImages = false) {
-  const rows = await BranchPaymentQr.find({ branchId }).sort({ slot: 1 }).exec();
+  const rows = sortBranchPaymentQrsBySlot(await BranchPaymentQr.find({ branchId }).exec());
   return Promise.all(rows.map(async (row) => {
     const base64 = includeImages ? await imageBase64(row.image) : null;
     return {
@@ -101,9 +110,9 @@ export async function listBranchPaymentQrs(branchId: mongoose.Types.ObjectId, in
   }));
 }
 
-/** The active collection accounts a customer may see for this branch. */
+/** The active collection accounts a customer may see for this branch, primary first. */
 export async function getBranchPaymentQrOptions(branchId: mongoose.Types.ObjectId) {
-  const rows = await BranchPaymentQr.find({ branchId, isActive: true }).sort({ slot: 1 }).exec();
+  const rows = sortBranchPaymentQrsBySlot(await BranchPaymentQr.find({ branchId, isActive: true }).exec());
   return Promise.all(rows.map(async (row) => ({
     id: String(row._id),
     slot: row.slot,
