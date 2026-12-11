@@ -302,7 +302,7 @@ export default function SalesControlAdminPage() {
                 {summary?.employees.length === 1 ? "" : "s"} with targets or records
               </p>
             </div>
-           
+
           </div>
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
@@ -484,7 +484,7 @@ export default function SalesControlAdminPage() {
               {` · ${pagination.total} record${pagination.total === 1 ? "" : "s"}`}
             </p>
           </div>
-         
+
         </div>
 
         <div className="overflow-x-auto">
@@ -618,7 +618,7 @@ export default function SalesControlAdminPage() {
         <SalesHistoryPanel employees={employees} />
       </div>
 
-     
+
 
       {correctionEntry ? (
         <CorrectionDialog

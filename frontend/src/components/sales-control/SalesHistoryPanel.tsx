@@ -62,13 +62,13 @@ export function SalesHistoryPanel({ employees }: { employees: AdminSalesEmployee
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
         <div className="flex items-start gap-3">
-        
+
           <div>
             <h2 className="text-lg font-semibold text-slate-900">Historical report</h2>
             <p className="mt-1 text-sm text-slate-500">Compare up to 24 months at a time. Totals use current corrections.</p>
           </div>
         </div>
-       
+
       </div>
 
       <div className="grid gap-3 border-b border-slate-200 bg-slate-50/60 px-4 py-4 sm:grid-cols-2 lg:grid-cols-4 sm:px-5">
