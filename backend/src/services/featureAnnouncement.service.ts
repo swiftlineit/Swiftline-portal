@@ -10,6 +10,7 @@ export const announcementTargets = [
   "/dashboard/flight-linehauls", "/dashboard/operations-scans", "/dashboard/cash-receipts", "/dashboard/pickups", "/dashboard/drivers",
   "/dashboard/pod", "/dashboard/operations-advisory", "/dashboard/flight-cost-drafts",
   "/dashboard/swiftline-routes", "/dashboard/quote-requests", "/dashboard/counter-sales",
+  "/dashboard/sales-control", "/dashboard/sales-control/admin",
   "/dashboard/country-rate-card", "/dashboard/finance/profitability", "/dashboard/business-accounts",
   "/dashboard/branches", "/dashboard/users", "/dashboard/activity",
   ...(env.OPERATOR_PORTAL_ENABLED ? ["/dashboard/operators"] as const : []),
@@ -41,6 +42,8 @@ export function allowedRolesForTarget(target: string): readonly (typeof announce
   if (target === "/dashboard/finance/profitability") return ["admin", "finance"];
   if (target === "/dashboard/branches") return ["admin", "operations", "finance", "hr"];
   if (target === "/dashboard/users") return ["admin", "hr"];
+  if (target === "/dashboard/sales-control") return ["admin", "operations", "finance", "delivery", "hr"];
+  if (target === "/dashboard/sales-control/admin") return ["admin"];
   if (target === "/dashboard/operators") return ["admin"];
   if (target === "/dashboard/claims") return ["admin", "operations", "finance", "delivery"];
   return ["admin"];

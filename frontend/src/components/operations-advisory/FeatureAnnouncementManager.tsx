@@ -13,7 +13,11 @@ const toIstInput = (iso: string | null) => iso ? new Date(new Date(iso).getTime(
 const fromIstInput = (value: string) => value ? new Date(`${value}:00+05:30`).toISOString() : null;
 const targetOptionLabel = (href: string) => href === "/dashboard/dpd-labels"
   ? "DPD label booking"
-  : href;
+  : href === "/dashboard/sales-control"
+    ? "Sales Control Centre"
+    : href === "/dashboard/sales-control/admin"
+      ? "Sales Targets & Reports"
+      : href;
 const defaultForm = (): FeatureAnnouncementInput => ({
   title: "", summary: "", body: "", contentBlocks: [{ type: "text", text: "" }], targetHrefs: ["/client/dashboard"], roles: ["client"], videoUrl: null,
   status: "DRAFT", startsAt: new Date().toISOString(), endsAt: new Date(Date.now() + 14 * 86400_000).toISOString()

@@ -249,7 +249,7 @@ export default function SalesControlPage() {
 
           <div className="mt-5 rounded-xl border border-sky-100 bg-sky-50 px-4 py-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-sky-800">Monthly target reminder</p>
-            <p className="mt-1 text-sm leading-6 text-sky-900">
+            <p className="mt-1 text-sm leading-6 text-sky-800">
               {!targetAssigned
                 ? "Your monthly target has not been assigned yet. You can still record shipments."
                 : metrics?.remainingBoxes === 0
