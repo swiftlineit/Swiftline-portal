@@ -157,7 +157,15 @@ const catalog: Record<string, CatalogEntry> = {
   PICKUP_ACTION_REQUIRED: { category: "TRANSACTIONAL", priority: 75 },
   PICKUP_MISSED: { category: "TRANSACTIONAL", priority: 75 },
   PICKUP_RESCHEDULED: { category: "TRANSACTIONAL", priority: 75 },
-  PICKUP_DISPATCH_REMINDER: { category: "TRANSACTIONAL", priority: 80 }
+  PICKUP_DISPATCH_REMINDER: { category: "TRANSACTIONAL", priority: 80 },
+
+  // Sales control reminders are staff-facing operational mail: useful nudges,
+  // but preference-controlled rather than contractual.
+  SALES_MONTHLY_PROGRESS: { category: "OPERATIONAL", priority: 60 },
+  SALES_DAILY_UPDATE: { category: "OPERATIONAL", priority: 55 },
+  SALES_REMAINING_TARGET: { category: "OPERATIONAL", priority: 65 },
+  SALES_MANAGEMENT_SUMMARY: { category: "OPERATIONAL", priority: 75 },
+  SALES_MONTH_END_REPORT: { category: "OPERATIONAL", priority: 70 }
 };
 
 export function getEmailPolicy(notificationType: string): CatalogEntry | null {

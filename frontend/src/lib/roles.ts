@@ -87,6 +87,14 @@ export const PAYMENTS_LEDGER_AREA: readonly PortalRole[] = ["finance", "operatio
  */
 export const COUNTER_SALES_AREA: readonly PortalRole[] = ["operations", "finance"];
 
+/**
+ * The Sales Control Centre: every internal staff member records their own
+ * shipments against an admin-assigned monthly target, and admins manage targets
+ * and reporting. Clients are not part of the internal sales team, so they are
+ * deliberately excluded.
+ */
+export const SALES_CONTROL_AREA: readonly PortalRole[] = staffRoles;
+
 /** Shipment lists, shipment detail, and tracking. */
 export const SHIPMENT_VIEW_AREA: readonly PortalRole[] = ["operations", "delivery"];
 

@@ -44,6 +44,7 @@ const FALLBACK_RULES: Array<{ prefix: string; fallback: string }> = [
   { prefix: "/dashboard/shipments", fallback: "/dashboard/shipments" },
   { prefix: "/dashboard/dpd-labels", fallback: "/dashboard/dpd-labels" },
   { prefix: "/dashboard/counter-sales", fallback: "/dashboard/counter-sales" },
+  { prefix: "/dashboard/sales-control/", fallback: "/dashboard/sales-control" },
   { prefix: "/dashboard/pod", fallback: "/dashboard/pod" },
   // Client
   { prefix: "/client/shipments/", fallback: "/client/shipments" },

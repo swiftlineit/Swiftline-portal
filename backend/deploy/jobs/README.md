@@ -1,6 +1,6 @@
 # Scheduled jobs
 
-The portal has nine pieces of recurring maintenance work. Each is a standalone
+The portal has fourteen pieces of recurring maintenance work. Each is a standalone
 script under `src/scripts/` that connects to MongoDB, does its work, and
 disconnects- the shape an OS scheduler expects. Nothing inside the API runs
 them, by design: a job that runs in the API process would stop when the API
@@ -18,7 +18,16 @@ This directory is what actually schedules them on the EC2 host.
 | `job:credit:close-billing` | daily 02:00 IST | No statement is ever issued, so no credit customer is ever billed |
 | `job:claims:sweep-deadlines` | daily 02:30 IST | Clients are never warned their appeal window is closing; overdue reviews are never flagged |
 | `job:credit:reconcile` | daily 03:00 IST | Balance drift between accounts and the ledger goes unnoticed until a customer reports it |
+| `job:sales:monthly-progress` | daily 09:00 IST | Employees stop receiving the daily month-to-date progress nudge |
+| `job:sales:daily-shipment` | daily 13:00 IST | Employees stop receiving the midday boxes/payments update |
+| `job:sales:remaining-target` | daily 17:00 IST | Employees short of target get no end-of-day reminder |
+| `job:sales:management-summary` | daily 18:30 IST | Admins get no daily sales-control summary |
+| `job:sales:month-end-report` | 09:00 IST on the 1st | Management gets no final report for the month that ended |
 | `job:claims:purge-expired` | **not scheduled** | Nothing- see below |
+
+All five sales jobs exit without doing anything while
+`SALES_REMINDERS_ENABLED=false`, which is the default. Install the schedule first,
+then enable the switch after the sales-control indexes have been deployed.
 
 Overdue *blocking* does not depend on any of these. The booking path recomputes
 restrictions live from statement due dates, so an overdue client is refused

@@ -2,14 +2,15 @@
 
 import { useId, useState, useRef, type HTMLAttributes, type ReactNode } from "react";
 import { BiSolidEdit } from "react-icons/bi";
-import { FiChevronDown, FiExternalLink, FiEye, FiEyeOff, FiFileText, FiImage, FiUpload, FiX } from "react-icons/fi";
+import { FiChevronDown, FiEye, FiEyeOff, FiFileText, FiUpload } from "react-icons/fi";
 import type { IconType } from "react-icons";
 import { toast } from "react-toastify";
+import InfoTooltip from "@/components/ui/InfoTooltip";
 import { designationOptions, isListedDesignation, OTHER_DESIGNATION } from "@/lib/staffOptions";
 
 // Shared building blocks for the Add Staff page and the staff detail page, so a
 // field looks and validates the same in both. The visual language matches the
-// profile page: uppercase micro-labels, h-10 rounded-xl controls, brand focus.
+// profile page: uppercase micro-labels, h-10 rounded-lg controls, brand focus.
 
 export const staffPatterns = {
   aadhaar: /^[2-9][0-9]{11}$/,
@@ -116,6 +117,7 @@ export function InputField({
   maxLength,
   placeholder,
   helper,
+  info,
   error,
   onBlur,
   autoComplete,
@@ -129,6 +131,7 @@ export function InputField({
   maxLength?: number;
   placeholder?: string;
   helper?: string;
+  info?: string;
   error?: string;
   onBlur?: () => void;
   autoComplete?: string;
@@ -140,12 +143,15 @@ export function InputField({
 
   return (
     <div className="block">
-      <label htmlFor={inputId} className="block">
-      <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-        {label}
-        {required ? <span className="ml-1 text-red-600">*</span> : null}
-      </span>
-      </label>
+      <div className="flex items-center gap-1">
+        <label htmlFor={inputId} className="block">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            {label}
+            {required ? <span className="ml-1 text-red-600">*</span> : null}
+          </span>
+        </label>
+        {info ? <InfoTooltip text={info} /> : null}
+      </div>
       <div className="relative mt-1.5">
         <input
           id={inputId}
@@ -158,7 +164,7 @@ export function InputField({
           onChange={(event) => onChange(event.target.value)}
           onBlur={onBlur}
           aria-invalid={Boolean(error)}
-          className={`h-10 w-full rounded-xl border px-3 text-sm text-slate-900 outline-none transition focus:ring-2 ${isPassword ? "pr-10" : ""} ${
+          className={`h-10 w-full rounded-lg border bg-white px-3 text-sm text-slate-900 outline-none transition focus:ring-2 ${isPassword ? "pr-10" : ""} ${
             error
               ? "border-red-400 focus:border-red-500 focus:ring-red-100"
               : "border-slate-300 focus:border-[#0D1282] focus:ring-blue-100"
@@ -202,7 +208,7 @@ function FieldShell({
         {label}
         {required ? <span className="ml-1 text-red-600">*</span> : null}
       </span>
-      <div className="mt-1.5 [&_button]:h-10 [&_button]:min-h-10 [&_button]:rounded-xl">{children}</div>
+      <div className="mt-1.5 [&_button]:h-10 [&_button]:min-h-10 [&_button]:rounded-lg">{children}</div>
       {error ? <span className="mt-1 block text-xs font-medium text-red-600">{error}</span> : null}
       {!error && helper ? <span className="mt-1 block text-xs text-slate-500">{helper}</span> : null}
     </div>
@@ -234,7 +240,7 @@ export function SelectField({
         required={required}
         aria-invalid={Boolean(error)}
         onChange={(event) => onChange(event.target.value)}
-        className={`h-10 w-full appearance-none rounded-xl border bg-white px-3 pr-11 text-sm text-slate-900 outline-none transition focus:ring-2 ${error ? "border-red-400 focus:border-red-500 focus:ring-red-100" : "border-slate-300 focus:border-[#0D1282] focus:ring-blue-100"}`}
+        className={`h-10 w-full appearance-none rounded-lg border bg-white px-3 pr-11 text-sm text-slate-900 outline-none transition focus:ring-2 ${error ? "border-red-400 focus:border-red-500 focus:ring-red-100" : "border-slate-300 focus:border-[#0D1282] focus:ring-blue-100"}`}
       >
         <option value="" disabled>{placeholder ?? "Select"}</option>
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -278,7 +284,7 @@ export function DesignationField({
             setOtherPicked(false);
             onChange(next);
           }}
-          className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 pr-11 text-sm text-slate-900 outline-none transition focus:border-[#0D1282] focus:ring-2 focus:ring-blue-100"
+          className="h-10 w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 pr-11 text-sm text-slate-900 outline-none transition focus:border-[#0D1282] focus:ring-2 focus:ring-blue-100"
         >
           <option value="">Select a designation</option>
           {designationOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -293,7 +299,7 @@ export function DesignationField({
           maxLength={80}
           placeholder="Type the designation"
           onChange={(event) => onChange(event.target.value)}
-          className="mt-2 h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900 outline-none transition focus:border-[#0D1282] focus:ring-2 focus:ring-blue-100"
+          className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 outline-none transition focus:border-[#0D1282] focus:ring-2 focus:ring-blue-100"
         />
       ) : null}
     </div>
@@ -305,12 +311,14 @@ export function BranchField({
   onChange,
   options,
   required = false,
+  helper = "Select every branch this staff member may access.",
   error
 }: {
   values: string[];
   onChange: (values: string[]) => void;
   options: Array<{ id: string; name: string; code: string }>;
   required?: boolean;
+  helper?: string;
   error?: string;
 }) {
   const [query, setQuery] = useState("");
@@ -323,9 +331,9 @@ export function BranchField({
       label="Assigned branches"
       required={required}
       error={error}
-      helper="Select every branch this staff member may access."
+      helper={helper}
     >
-      <div className={`rounded-xl border bg-white p-3 ${error ? "border-red-400" : "border-slate-300"}`}>
+      <div className={`rounded-lg border bg-white p-3 ${error ? "border-red-400" : "border-slate-300"}`}>
         {options.length > 6 ? (
           <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search branches" className="mb-3 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm outline-none focus:border-[#0D1282] focus:ring-2 focus:ring-blue-100" />
         ) : null}
@@ -430,25 +438,32 @@ function filePreviewUrl(file: File) {
   return url;
 }
 
-function LocalFileTile({ file }: { file: File }) {
+function LocalFileTile({ file, onReplace }: { file: File; onReplace: () => void }) {
   const url = filePreviewUrl(file);
   const isImage = file.type.startsWith("image/");
 
   return (
-    <div className="mt-3 flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-3">
-      <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 text-slate-500">
+    <div className="mt-3 min-w-0">
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`Preview ${file.name}`}
+        title={file.name}
+        className="flex h-12 w-full items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-100 text-slate-500 transition hover:opacity-90"
+      >
         {isImage ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={url} alt="" className="h-full w-full object-cover" />
-        ) : <FiFileText aria-hidden="true" className="h-6 w-6" />}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold text-slate-800">{file.name}</span>
-        <span className="mt-0.5 block text-xs text-slate-500">{formatFileSize(file.size)}</span>
-      </span>
-      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-semibold text-[#0D1282] hover:bg-[#0D1282]/5">
-        <FiExternalLink className="h-3.5 w-3.5" /> Preview
+          <img src={url} alt={file.name} className="h-full w-full object-cover" />
+        ) : <FiFileText aria-hidden="true" className="h-5 w-5" />}
       </a>
+      <button
+        type="button"
+        onClick={onReplace}
+        className="mt-2 block w-full rounded px-1 py-0.5 text-[11px] font-semibold text-[#0D1282] transition hover:underline"
+      >
+        Replace
+      </button>
     </div>
   );
 }
@@ -460,7 +475,12 @@ export function DocumentUploadField({
   file,
   existingName,
   error,
-  onChange
+  onChange,
+  accept = ACCEPTED_DOCUMENTS,
+  acceptedTypes = ["application/pdf", "image/jpeg", "image/png"],
+  maxBytes = MAX_DOCUMENT_BYTES,
+  formatHint = "PDF, JPG, or PNG up to 5 MB.",
+  hideHint = false
 }: {
   label: string;
   required?: boolean;
@@ -469,6 +489,11 @@ export function DocumentUploadField({
   existingName?: string;
   error?: string;
   onChange: (file?: File) => void;
+  accept?: string;
+  acceptedTypes?: string[];
+  maxBytes?: number;
+  formatHint?: string;
+  hideHint?: boolean;
 }) {
   const inputId = `staff-document-${label.toLowerCase().replace(/\s+/g, "-")}`;
   const selectedName = file?.name || existingName || "";
@@ -477,47 +502,44 @@ export function DocumentUploadField({
   const visibleError = error || selectionError;
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+    <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/60 p-4">
       <div className="flex items-baseline justify-between gap-2">
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
           {label}
           {required ? <span className="ml-1 text-red-600">*</span> : null}
         </p>
-        {selectedName ? (
-          <button type="button" onClick={() => onChange(undefined)} className="text-xs font-semibold text-slate-500 hover:text-red-600">
-            Clear
-          </button>
-        ) : null}
       </div>
 
-      <label
-        htmlFor={inputId}
-        onClick={(event) => {
-          event.preventDefault();
-          fileInputRef.current?.click();
-        }}
-        className={`mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed bg-white px-4 py-4 text-center text-sm font-semibold transition ${visibleError ? "border-red-300 text-red-700 hover:border-red-400" : "border-[#0D1282]/20 text-[#0D1282] hover:border-[#0D1282]/50 hover:bg-[#0D1282]/5"}`}
-      >
-        <FiUpload className="h-4 w-4" />
-        {selectedName ? "Replace file" : "Browse file"}
-      </label>
+      {file ? null : (
+        <label
+          htmlFor={inputId}
+          onClick={(event) => {
+            event.preventDefault();
+            fileInputRef.current?.click();
+          }}
+          className={`mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed bg-white px-4 py-4 text-center text-xs font-semibold transition ${visibleError ? "border-red-300 text-red-700 hover:border-red-400" : "border-[#0D1282]/20 text-[#0D1282] hover:border-[#0D1282]/50 hover:bg-[#0D1282]/5"}`}
+        >
+          <FiUpload className="h-3.5 w-3.5" />
+          {selectedName ? "Replace file" : "Browse file"}
+        </label>
+      )}
       <input
         ref={fileInputRef}
         id={inputId}
         type="file"
-        accept={ACCEPTED_DOCUMENTS}
+        accept={accept}
         onChange={(event) => {
           const file = event.target.files?.[0];
           event.currentTarget.value = "";
           if (!file) return;
-          if (!["application/pdf", "image/jpeg", "image/png"].includes(file.type)) {
-            const message = `${file.name} is not supported. Use PDF, JPG, or PNG.`;
+          if (!acceptedTypes.includes(file.type)) {
+            const message = `${file.name} is not supported. ${formatHint}`;
             setSelectionError(message);
             toast.error(message);
             return;
           }
-          if (file.size > MAX_DOCUMENT_BYTES) {
-            const message = `${file.name} is larger than 5 MB.`;
+          if (file.size > maxBytes) {
+            const message = `${file.name} is larger than ${formatFileSize(maxBytes)}.`;
             setSelectionError(message);
             toast.error(message);
             return;
@@ -529,77 +551,11 @@ export function DocumentUploadField({
         className="sr-only"
       />
 
-      {file ? <LocalFileTile key={`${file.name}-${file.lastModified}`} file={file} /> : (
+      {file ? <LocalFileTile key={`${file.name}-${file.lastModified}`} file={file} onReplace={() => fileInputRef.current?.click()} /> : (visibleError || selectedName || !hideHint) ? (
         <p className={`mt-2 truncate text-xs ${visibleError ? "font-medium text-red-600" : "text-slate-500"}`} title={selectedName}>
-          {visibleError || (selectedName ? `${selectedName} (on file)` : helper || "PDF, JPG, or PNG up to 5 MB.")}
+          {visibleError || (selectedName ? `${selectedName} (on file)` : helper || formatHint)}
         </p>
-      )}
-    </div>
-  );
-}
-
-/** Round preview of the picked profile image, sized like the avatar it becomes. */
-function ProfileImagePreview({ file }: { file: File }) {
-  return (
-    <div className="mt-3 flex flex-col items-center gap-2">
-      <span className="flex h-28 w-28 items-center justify-center overflow-hidden rounded-full bg-slate-100 ring-1 ring-slate-200">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={filePreviewUrl(file)} alt={`Preview of ${file.name}`} className="h-full w-full object-cover" />
-      </span>
-      <span className="max-w-full truncate text-xs text-slate-500" title={file.name}>
-        {file.name} ({formatFileSize(file.size)})
-      </span>
-    </div>
-  );
-}
-
-export function ProfileImageUploadField({ file, error, onChange }: { file?: File; error?: string; onChange: (file?: File) => void }) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [selectionError, setSelectionError] = useState("");
-  const visibleError = error || selectionError;
-
-  return (
-    <div className={`rounded-2xl border bg-slate-50/60 p-4 ${visibleError ? "border-red-300" : "border-slate-200"}`}>
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">Profile image</p>
-          <p className="mt-1 text-xs text-slate-500">Optional JPG, PNG, or WebP up to 3 MB.</p>
-        </div>
-        {file ? <button type="button" onClick={() => onChange(undefined)} aria-label="Remove profile image" className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-red-600 hover:bg-red-50"><FiX className="h-4 w-4" /></button> : null}
-      </div>
-      {file ? <ProfileImagePreview key={`${file.name}-${file.lastModified}`} file={file} /> : (
-        <button type="button" onClick={() => inputRef.current?.click()} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#0D1282]/20 bg-white px-4 py-5 text-sm font-semibold text-[#0D1282] transition hover:border-[#0D1282]/50 hover:bg-[#0D1282]/5">
-          <FiImage className="h-5 w-5" /> Choose profile image
-        </button>
-      )}
-      {file ? <button type="button" onClick={() => inputRef.current?.click()} className="mt-2 text-xs font-semibold text-[#0D1282] hover:underline">Replace image</button> : null}
-      {visibleError ? <p className="mt-2 text-xs font-medium text-red-600">{visibleError}</p> : null}
-      <input
-        ref={inputRef}
-        type="file"
-        accept={ACCEPTED_PROFILE_IMAGES}
-        className="sr-only"
-        onChange={(event) => {
-          const selected = event.target.files?.[0];
-          event.currentTarget.value = "";
-          if (!selected) return;
-          if (!["image/jpeg", "image/png", "image/webp"].includes(selected.type)) {
-            const message = "Choose a JPG, PNG, or WebP profile image.";
-            setSelectionError(message);
-            toast.error(message);
-            return;
-          }
-          if (selected.size > MAX_PROFILE_IMAGE_BYTES) {
-            const message = "The profile image must be 3 MB or smaller.";
-            setSelectionError(message);
-            toast.error(message);
-            return;
-          }
-          setSelectionError("");
-          onChange(selected);
-          toast.success("Profile image selected successfully.");
-        }}
-      />
+      ) : null}
     </div>
   );
 }

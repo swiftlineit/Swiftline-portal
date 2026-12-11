@@ -282,7 +282,11 @@ export type AuditAction =
   | "FLIGHT_EXCEPTION_CREATED"
   | "FLIGHT_EXCEPTION_ACKNOWLEDGED"
   | "FLIGHT_EXCEPTION_UPDATED"
-  | "FLIGHT_EXCEPTION_RESOLVED";
+  | "FLIGHT_EXCEPTION_RESOLVED"
+  | "SALES_TARGET_ASSIGNED"
+  | "SALES_TARGET_REVISED"
+  | "SALES_ENTRY_CREATED"
+  | "SALES_ENTRY_CORRECTED";
 export type AuditEntityType =
   | "TENANT"
   | "TENANT_MEMBERSHIP"
@@ -347,7 +351,10 @@ export type AuditEntityType =
   | "FLIGHT_ALLOCATION"
   | "FLIGHT_OFFLOAD"
   | "FLIGHT_EXCEPTION"
-  | "FLIGHT_DOCUMENT";
+  | "FLIGHT_DOCUMENT"
+  | "SALES_TARGET"
+  | "SALES_ENTRY"
+  | "SALES_ENTRY_CORRECTION";
 
 export interface IAuditLog extends mongoose.Document, TenantOwnedFields {
   action: AuditAction;

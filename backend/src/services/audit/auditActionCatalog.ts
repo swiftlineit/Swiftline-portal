@@ -12,6 +12,7 @@ export const activityModules = [
   { key: "operations", label: "Operations" },
   { key: "prepaid-payments", label: "Prepaid payments" },
   { key: "accounts-pricing", label: "Accounts & pricing" },
+  { key: "sales-control", label: "Sales control" },
   { key: "people-access", label: "People & access" },
   { key: "claims", label: "Claims" },
   { key: "help-desk", label: "Help desk" },
@@ -87,7 +88,11 @@ const actionLabels: Partial<Record<AuditAction, string>> = {
   USER_CREATED: "Created user",
   USER_ACCESS_UPDATED: "Updated user access",
   USER_STATUS_CHANGED: "Changed user status",
-  USER_UNLOCKED: "Unlocked user"
+  USER_UNLOCKED: "Unlocked user",
+  SALES_TARGET_ASSIGNED: "Assigned monthly sales target",
+  SALES_TARGET_REVISED: "Revised monthly sales target",
+  SALES_ENTRY_CREATED: "Recorded sales entry",
+  SALES_ENTRY_CORRECTED: "Corrected sales entry"
 };
 
 /** Actions that belong to prepaid payments despite their SHIPMENT_ prefix. */
@@ -185,6 +190,7 @@ export function auditActionModule(action: AuditAction): ActivityModuleKey {
   if (prepaidPaymentActions.has(action)) return "prepaid-payments";
   if (action.startsWith("OPERATOR_") || action.startsWith("PLATFORM_OPERATOR_")) return "platform";
   if (action.startsWith("CLAIM_")) return "claims";
+  if (action.startsWith("SALES_")) return "sales-control";
   if (action.startsWith("SUPPORT_TICKET_")) return "help-desk";
   if (action.startsWith("BUSINESS_ACCOUNT_") || action.startsWith("COUNTRY_")
     || action.startsWith("LOGISTICS_VENDOR_") || action.startsWith("VENDOR_COST_RATE_")) {
@@ -248,6 +254,7 @@ export function activityModuleFilter(moduleKey: ActivityModuleKey): QueryFilter<
     "prepaid-payments": prepaidPatterns,
     operations: ["^SHIPMENT_(?!DIRECT_PAYMENT|CASH_RECEIPT|AMENDMENT_REFUND|CANCELLATION_REFUND)", "^DPD_(?!CONFIGURATION|BOOKING_SETTING)", "^LABEL_", "^ADDRESS_", "^SUGGESTED_ADDRESS_", "^CUSTOMS_", "^OPERATIONS_", "^FLIGHT_", "^SWIFTLINE_ROUTE_"],
     "accounts-pricing": ["^BUSINESS_ACCOUNT_", "^COUNTRY_", "^LOGISTICS_VENDOR_", "^VENDOR_COST_RATE_"],
+    "sales-control": ["^SALES_"],
     "people-access": ["^USER_", "^DRIVER_", "^PICKUP_", "^POD_", "^DELIVERY_PARTNER_"],
     claims: ["^CLAIM_"],
     "help-desk": ["^SUPPORT_TICKET_"],

@@ -344,6 +344,7 @@ export function Field({
   required = false,
   status = "idle",
   hideLabel = false,
+  leadingIcon,
 }: {
   label: string;
   value: string;
@@ -361,6 +362,7 @@ export function Field({
   required?: boolean;
   status?: FieldStatus;
   hideLabel?: boolean;
+  leadingIcon?: ReactNode;
 }) {
   const inputId = useId();
   const inputPlaceholder = placeholder ?? label;
@@ -371,6 +373,11 @@ export function Field({
   return (
     <FieldShell label={label} labelFor={inputId} required={required} info={info} error={error} warning={warning} helper={helper} hideLabel={hideLabel}>
       <span className="relative block">
+        {leadingIcon ? (
+          <span className="pointer-events-none absolute left-3 top-1/2 z-10 flex -translate-y-1/2 items-center text-slate-400">
+            {leadingIcon}
+          </span>
+        ) : null}
         <input
           id={inputId}
           type={type}
@@ -383,7 +390,7 @@ export function Field({
           disabled={disabled}
           placeholder={inputPlaceholder}
           aria-invalid={fieldStatus === "invalid"}
-          className={`block h-14 w-full rounded-xl border bg-white py-0 pl-4 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:ring-2 disabled:cursor-not-allowed disabled:bg-[#EEEDED]/60 disabled:text-slate-500 ${inputCaseClass} ${
+          className={`block h-14 w-full rounded-xl border bg-white py-0 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:ring-2 disabled:cursor-not-allowed disabled:bg-[#EEEDED]/60 disabled:text-slate-500 ${leadingIcon ? "pl-10" : "pl-4"} ${inputCaseClass} ${
             showsStatusIcon ? "pr-11" : "pr-3"
           } ${controlBorderClasses(fieldStatus)}`}
         />

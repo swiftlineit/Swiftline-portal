@@ -82,6 +82,21 @@ MAILTO=""
 # and only schedule it once the output has been reviewed and the retention
 # policy signed off.
 
+# Sales Control Centre reminders. All five are dark until
+# SALES_REMINDERS_ENABLED=true, so the schedule can be installed before launch.
+# Each notification is idempotent per employee and day (or per month for the
+# final report), so a rerun cannot duplicate a reminder.
+# 09:00- monthly progress nudge for every employee with an assigned target.
+0 9 * * *     ubuntu  /var/www/Swiftline-portal/backend/deploy/jobs/run-job.sh job:sales:monthly-progress
+# 13:00- today's boxes and payments.
+0 13 * * *    ubuntu  /var/www/Swiftline-portal/backend/deploy/jobs/run-job.sh job:sales:daily-shipment
+# 17:00- remaining boxes, only for employees still short of target.
+0 17 * * *    ubuntu  /var/www/Swiftline-portal/backend/deploy/jobs/run-job.sh job:sales:remaining-target
+# 18:30- one management summary for active admins.
+30 18 * * *   ubuntu  /var/www/Swiftline-portal/backend/deploy/jobs/run-job.sh job:sales:management-summary
+# 09:00 on the 1st- final report for the month that just ended.
+0 9 1 * *     ubuntu  /var/www/Swiftline-portal/backend/deploy/jobs/run-job.sh job:sales:month-end-report
+
 # Poll active ALS tracking syncs. Production rollout is controlled by the
 # allowlist and per-run new-sync limit in backend/.env.
 */15 * * * *  ubuntu  /var/www/Swiftline-portal/backend/deploy/jobs/run-job.sh job:als:tracking

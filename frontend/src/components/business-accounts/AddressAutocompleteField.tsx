@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { FiSearch } from "react-icons/fi";
 import {
   Field,
@@ -37,6 +38,7 @@ export function AddressAutocompleteField({
   status = "idle",
   disabled = false,
   required = false,
+  hideLabel = false,
   endpointRoot,
 }: {
   label: string;
@@ -50,6 +52,7 @@ export function AddressAutocompleteField({
   status?: FieldStatus;
   disabled?: boolean;
   required?: boolean;
+  hideLabel?: boolean;
   endpointRoot?: string;
 }) {
   // Results carry the query they answered, so a slower response for an older
@@ -66,6 +69,7 @@ export function AddressAutocompleteField({
   const [query, setQuery] = useState("");
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
   // One token spans the keystrokes leading to a single selection, which is what
   // makes Google bill the sequence once rather than per character.
   const sessionTokenRef = useRef(createSessionToken());
@@ -99,16 +103,46 @@ export function AddressAutocompleteField({
     };
   }, [trimmedQuery, countryName, searchable, endpointRoot]);
 
+  // Position the portaled dropdown against the field so it is never clipped by
+  // the scrolling form panel and always sits above the rest of the page.
+  const positionDropdown = useCallback(() => {
+    const trigger = containerRef.current;
+    const dropdown = dropdownRef.current;
+    if (!trigger || !dropdown) return;
+
+    const box = trigger.getBoundingClientRect();
+    const width = Math.min(box.width, window.innerWidth - 16);
+    const left = Math.min(Math.max(box.left, 8), window.innerWidth - width - 8);
+
+    dropdown.style.width = `${width}px`;
+    dropdown.style.left = `${left}px`;
+    dropdown.style.top = `${box.bottom + 4}px`;
+  }, []);
+
   useEffect(() => {
     if (!open) return;
 
     function handlePointerDown(event: MouseEvent) {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!containerRef.current?.contains(target) && !dropdownRef.current?.contains(target)) {
+        setOpen(false);
+      }
+    }
+
+    function reposition() {
+      positionDropdown();
     }
 
     document.addEventListener("mousedown", handlePointerDown);
-    return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [open]);
+    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("resize", reposition);
+
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("resize", reposition);
+    };
+  }, [open, positionDropdown]);
 
   async function handleSelect(prediction: AddressPrediction) {
     setOpen(false);
@@ -153,40 +187,52 @@ export function AddressAutocompleteField({
         }
         disabled={disabled}
         required={required}
+        hideLabel={hideLabel}
+        leadingIcon={<FiSearch aria-hidden="true" className="h-4 w-4" />}
       />
 
-      {open && enabled && predictions.length ? (
-        <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-xl border border-[#EEEDED] bg-white p-1 shadow-xl">
-          <div className="max-h-64 overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:#94a3b8_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400">
-            {predictions.map((prediction) => (
-              <button
-                key={prediction.placeId}
-                type="button"
-                onMouseDown={(event) => {
-                  // Runs before the input's blur, so the click is not lost to
-                  // the list unmounting first.
-                  event.preventDefault();
-                  void handleSelect(prediction);
-                }}
-                className="flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left hover:bg-[#EEEDED]/60"
-              >
-                <FiSearch
-                  aria-hidden="true"
-                  className="mt-0.5 h-4 w-4 shrink-0 text-slate-400"
-                />
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-slate-950">
-                    {prediction.mainText || prediction.text}
-                  </span>
-                  <span className="mt-0.5 block truncate text-xs text-slate-500">
-                    {prediction.secondaryText || prediction.text}
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
+      {open && enabled && predictions.length && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={(node) => {
+                dropdownRef.current = node;
+                if (node) positionDropdown();
+              }}
+              style={{ position: "fixed", top: 0, left: 0 }}
+              className="z-[1000] overflow-hidden rounded-xl border border-[#EEEDED] bg-white p-1 shadow-2xl"
+            >
+              <div className="max-h-64 overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:#94a3b8_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-400">
+                {predictions.map((prediction) => (
+                  <button
+                    key={prediction.placeId}
+                    type="button"
+                    onMouseDown={(event) => {
+                      // Runs before the input's blur, so the click is not lost to
+                      // the list unmounting first.
+                      event.preventDefault();
+                      void handleSelect(prediction);
+                    }}
+                    className="flex w-full items-start gap-2 rounded-lg px-3 py-2 text-left hover:bg-[#EEEDED]/60"
+                  >
+                    <FiSearch
+                      aria-hidden="true"
+                      className="mt-0.5 h-4 w-4 shrink-0 text-slate-400"
+                    />
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-semibold text-slate-950">
+                        {prediction.mainText || prediction.text}
+                      </span>
+                      <span className="mt-0.5 block truncate text-xs text-slate-500">
+                        {prediction.secondaryText || prediction.text}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

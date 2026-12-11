@@ -110,6 +110,14 @@
     background-image: none !important;
   }
 
+  /* The onboarding illustration panel has a light gradient in light mode; swap
+     it for the shared dark surface so the copy stays readable. */
+  html[data-portal-theme="dark"] [data-portal-theme-onboarding-panel] {
+    background-color: var(--portal-surface) !important;
+    background-image: none !important;
+    border-color: var(--portal-border) !important;
+  }
+
   html[data-portal-theme="dark"] [data-portal-theme-scope] {
     --portal-surface: #1b2940;
     --portal-surface-soft: #152137;

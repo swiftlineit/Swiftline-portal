@@ -100,6 +100,12 @@ export const portalNotificationTypeValues = [
   ,"CLAIM_SETTLEMENT_ACCEPTED"
   ,"CLAIM_APPEAL_SUBMITTED"
   ,"CLAIM_RECOVERY_FOLLOW_UP"
+  // Sales control reminders and reports.
+  ,"SALES_MONTHLY_PROGRESS"
+  ,"SALES_DAILY_UPDATE"
+  ,"SALES_REMAINING_TARGET"
+  ,"SALES_MANAGEMENT_SUMMARY"
+  ,"SALES_MONTH_END_REPORT"
 ] as const;
 export type PortalNotificationType = (typeof portalNotificationTypeValues)[number];
 

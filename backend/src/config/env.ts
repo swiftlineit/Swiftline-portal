@@ -161,6 +161,8 @@ const environmentSchema = z.object({
   // Used server-side only. Historical cost sheets persist the fetched rate so
   // their INR totals never move when a later market rate is published.
   EXCHANGE_RATE_API_KEY: z.string().trim().min(1).optional(),
+  // Dark by default: cron can be installed before the first reminder run.
+  SALES_REMINDERS_ENABLED: booleanFromEnv.default(false),
   EMAIL_DOMAIN_CHECK: booleanFromEnv.default(true)
 }).superRefine((value, context) => {
   // Fail at boot rather than on the first upload: a missing bucket would

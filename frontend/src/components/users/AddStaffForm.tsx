@@ -1,21 +1,23 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
-import { FiBriefcase, FiFileText, FiHeart, FiMapPin, FiRefreshCw, FiUser } from "react-icons/fi";
+import { FiCheckCircle, FiRefreshCw, FiUser } from "react-icons/fi";
 import { AddressAutocompleteField } from "@/components/business-accounts/AddressAutocompleteField";
+import InfoTooltip from "@/components/ui/InfoTooltip";
 import {
+  ACCEPTED_PROFILE_IMAGES,
   BranchField,
   DateField,
   DesignationField,
   DocumentUploadField,
   InputField,
   MAX_DOCUMENT_BYTES,
+  MAX_PROFILE_IMAGE_BYTES,
   MIN_STAFF_AGE_YEARS,
-  ProfileImageUploadField,
-  SectionCard,
   SelectField,
   staffPatterns,
   yearsAgo
@@ -68,6 +70,12 @@ const relationshipOptions = [
   { value: "other", label: "Other" }
 ];
 
+const onboardingChecklist = [
+  "Personal details and residential address",
+  "Role, branch access, and login credentials",
+  "Aadhaar, PAN, and supporting documents"
+];
+
 function generateTemporaryPassword() {
   const groups = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnopqrstuvwxyz", "23456789", "!@#$%"];
   const all = groups.join("");
@@ -79,6 +87,35 @@ function generateTemporaryPassword() {
     [characters[index], characters[swapIndex]] = [characters[swapIndex], characters[index]];
   }
   return characters.join("");
+}
+
+/**
+ * Section card used inside the scrollable form panel. The heading lives in its
+ * own tinted band so it never competes with the field labels in the body.
+ */
+function FormSection({
+  title,
+  description,
+  info,
+  children
+}: {
+  title: string;
+  description?: string;
+  info?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <header className="border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-5">
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-base font-semibold text-slate-950">{title}</h2>
+          {info ? <InfoTooltip text={info} /> : null}
+        </div>
+        {description ? <p className="mt-0.5 text-xs text-slate-500">{description}</p> : null}
+      </header>
+      <div className="space-y-5 p-4 sm:p-5">{children}</div>
+    </section>
+  );
 }
 
 /**
@@ -246,403 +283,380 @@ export default function AddStaffForm({ canGrantAdmin }: { canGrantAdmin: boolean
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-  {/* Page heading, matching the other create pages in the dashboard. */}
-  <div className="border-b border-slate-200 pb-5">
-    <h1 className="text-2xl font-bold tracking-tight text-slate-950">Create New Staff</h1>
-    <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">
-      Add an internal team member, set what they can reach in the portal, and record their KYC documents.
-    </p>
-  </div>
+    <form
+      onSubmit={handleSubmit}
+      className="mx-auto grid w-full max-w-8xl gap-5 xl:h-[calc(100dvh-12rem)] xl:min-h-[560px] xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)] xl:items-stretch 2xl:grid-cols-[440px_minmax(0,1fr)]"
+    >
+      {/* Visual panel — stays in lockstep with the form height on desktop. */}
+      <aside data-portal-theme-onboarding-panel className="relative hidden flex-col overflow-hidden rounded-2xl border border-slate-200 bg-gradient-to-br from-[#F3F5FC] via-white to-[#E9EEF9] p-6 text-left xl:flex 2xl:p-8">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-[#0D1282]/10 blur-3xl" />
+        <div aria-hidden="true" className="pointer-events-none absolute -bottom-20 -left-16 h-52 w-52 rounded-full bg-[#0D1282]/5 blur-3xl" />
 
-  {/* Personal details */}
-  <SectionCard
-    icon={FiUser}
-    title="Personal details"
-    subtitle="Identity, contact information, and optional profile photo."
-  >
-    <div className="grid gap-8 lg:grid-cols-[220px_minmax(0,1fr)]">
-      <div>
-        <ProfileImageUploadField
-          file={profileImage}
-          error={fieldErrors.profileImage}
-          onChange={(file) => {
-            setProfileImage(file);
-            setFieldErrors((current) => ({
-              ...current,
-              profileImage: undefined,
-            }));
-          }}
-        />
-      </div>
-
-      <div className="grid gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">
-        <InputField
-          label="First name"
-          required
-          error={fieldErrors.firstName}
-          value={values.firstName}
-          onChange={(value) => setValue("firstName", value)}
-          autoComplete="given-name"
-          maxLength={60}
-        />
-
-        <InputField
-          label="Last name"
-          required
-          error={fieldErrors.lastName}
-          value={values.lastName}
-          onChange={(value) => setValue("lastName", value)}
-          autoComplete="family-name"
-          maxLength={60}
-        />
-
-        <InputField
-          label="Email"
-          required
-          type="email"
-          error={fieldErrors.email}
-          value={values.email}
-          onChange={(value) => setValue("email", value)}
-          onBlur={() => {
-            const email = values.email.trim();
-
-            setFieldErrors((current) => ({
-              ...current,
-              email:
-                email &&
-                /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-                  ? undefined
-                  : "Enter a valid email address.",
-            }));
-          }}
-          autoComplete="email"
-          helper="Used as the login id."
-        />
-
-        <InputField
-          label="Phone"
-          required
-          error={fieldErrors.phone}
-          value={values.phone}
-          onChange={(value) => setValue("phone", value)}
-          placeholder="+91 98765 43210"
-          autoComplete="tel"
-          inputMode="tel"
-          maxLength={20}
-        />
-
-        <DateField
-          label="Date of birth"
-          error={fieldErrors.dateOfBirth}
-          value={values.dateOfBirth}
-          onChange={(value) => setValue("dateOfBirth", value)}
-          helper={`Optional. Must be ${MIN_STAFF_AGE_YEARS} or older.`}
-        />
-
-        <div>
-          <InputField
-            label="Temporary password"
-            required
-            type="password"
-            error={fieldErrors.password}
-            value={values.password}
-            onChange={(value) => setValue("password", value)}
-            autoComplete="new-password"
-            helper="At least 8 characters. Share it securely."
+        <div className="relative flex min-h-0 flex-1 items-start justify-start">
+          <Image
+            src="/new_staff_img.png"
+            alt="Illustration of a staff member completing an onboarding form"
+            width={1448}
+            height={1086}
+            sizes="(min-width: 1536px) 380px, 340px"
+            className="max-h-full w-full object-contain object-left-top"
           />
+        </div>
+
+        <div className="relative  shrink-0">
+          <span className="inline-flex items-center gap-2 rounded-full bg-[#0D1282]/10 px-3 py-1 text-xs font-semibold text-[#0D1282]">
+            <FiUser aria-hidden="true" className="h-3.5 w-3.5" />
+            Staff onboarding
+          </span>
+          <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-950 2xl:text-[28px]">
+            Add a new staff member
+          </h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">
+            Set up your teammate in one place — personal details, role and branch access, plus the documents you need for compliance.
+          </p>
+
+          <ul className="mt-6 space-y-2.5">
+            {onboardingChecklist.map((item) => (
+              <li key={item} className="flex items-center gap-2.5 text-sm text-slate-700">
+                <FiCheckCircle aria-hidden="true" className="h-4 w-4 shrink-0 text-[#0D1282]" />
+                {item}
+              </li>
+            ))}
+          </ul>
+
+          <p className="mt-4 text-xs leading-5 text-slate-500">
+            You can update these details anytime from the staff profile.
+          </p>
+        </div>
+      </aside>
+
+      {/* Form panel — scrolls independently, matching the visual panel height. */}
+      <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white xl:min-h-0">
+        <div className="flex-1 bg-slate-50/70 [scrollbar-color:#cbd5e1_transparent] [scrollbar-width:thin] xl:min-h-0 xl:overflow-y-auto [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:w-1.5">
+          <div className="border-b border-slate-200 bg-white px-4 py-4 sm:px-5 xl:hidden">
+            <h1 className="text-xl font-bold tracking-tight text-slate-950">Add a new staff member</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Set up their details, access, and compliance documents.
+            </p>
+          </div>
+
+          <div className="space-y-5 p-4 sm:p-5">
+            {/* Personal details */}
+            <FormSection title="Personal details">
+              <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
+                <InputField
+                  label="First name"
+                  required
+                  error={fieldErrors.firstName}
+                  value={values.firstName}
+                  onChange={(value) => setValue("firstName", value)}
+                  autoComplete="given-name"
+                  maxLength={60}
+                />
+
+                <InputField
+                  label="Last name"
+                  required
+                  error={fieldErrors.lastName}
+                  value={values.lastName}
+                  onChange={(value) => setValue("lastName", value)}
+                  autoComplete="family-name"
+                  maxLength={60}
+                />
+
+                <InputField
+                  label="Email"
+                  required
+                  type="email"
+                  error={fieldErrors.email}
+                  value={values.email}
+                  onChange={(value) => setValue("email", value)}
+                  onBlur={() => {
+                    const email = values.email.trim();
+                    setFieldErrors((current) => ({
+                      ...current,
+                      email: email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+                        ? undefined
+                        : "Enter a valid email address."
+                    }));
+                  }}
+                  autoComplete="email"
+                />
+
+                <InputField
+                  label="Phone"
+                  required
+                  error={fieldErrors.phone}
+                  value={values.phone}
+                  onChange={(value) => setValue("phone", value)}
+                  placeholder="+91 98765 43210"
+                  autoComplete="tel"
+                  inputMode="tel"
+                  maxLength={20}
+                />
+
+                <DateField
+                  label="Date of birth"
+                  error={fieldErrors.dateOfBirth}
+                  value={values.dateOfBirth}
+                  onChange={(value) => setValue("dateOfBirth", value)}
+                />
+              </div>
+
+              <div className="border-t border-slate-100 pt-5">
+                <h3 className="mb-3 text-sm font-semibold text-slate-800">Residential address</h3>
+
+                <div className="space-y-5">
+                  <div className="[&_input]:!h-10 [&_input]:!rounded-lg [&_input:focus]:!border-[#0D1282] [&_input:focus]:!ring-blue-100">
+                    <AddressAutocompleteField
+                      label="Search address"
+                      value={values.addressLine1}
+                      countryName="India"
+                      onChange={(value) => setValue("addressLine1", value)}
+                      onAddressSelected={applyAddress}
+                      error={fieldErrors.addressLine1}
+                      hideLabel
+                    />
+                  </div>
+
+                  <div className="grid gap-x-4 gap-y-5 sm:grid-cols-3">
+                    <InputField
+                      label="City"
+                      error={fieldErrors.addressCity}
+                      value={values.addressCity}
+                      onChange={(value) => setValue("addressCity", value)}
+                      maxLength={80}
+                    />
+
+                    <InputField
+                      label="State"
+                      error={fieldErrors.addressState}
+                      value={values.addressState}
+                      onChange={(value) => setValue("addressState", value)}
+                      maxLength={80}
+                    />
+
+                    <InputField
+                      label="PIN code"
+                      error={fieldErrors.addressPostalCode}
+                      value={values.addressPostalCode}
+                      onChange={(value) => setValue("addressPostalCode", value)}
+                      inputMode="numeric"
+                      maxLength={6}
+                    />
+                  </div>
+                </div>
+              </div>
+            </FormSection>
+
+            {/* Role and access */}
+            <FormSection title="Role and access">
+              <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
+                <SelectField
+                  label="Role"
+                  required
+                  value={values.role}
+                  options={roleOptions}
+                  error={fieldErrors.role}
+                  onChange={(value) => setValue("role", value as InternalRole)}
+                />
+
+                <DesignationField
+                  value={values.designation}
+                  onChange={(value) => setValue("designation", value)}
+                />
+
+                <InputField
+                  label="Employee code"
+                  error={fieldErrors.employeeCode}
+                  value={values.employeeCode}
+                  onChange={(value) => setValue("employeeCode", value)}
+                  placeholder="SL-0142"
+                  maxLength={40}
+                />
+
+                <DateField
+                  label="Date of joining"
+                  required
+                  error={fieldErrors.dateOfJoining}
+                  value={values.dateOfJoining}
+                  onChange={(value) => setValue("dateOfJoining", value)}
+                />
+
+                <InputField
+                  label="Temporary password"
+                  required
+                  type="password"
+                  error={fieldErrors.password}
+                  value={values.password}
+                  onChange={(value) => setValue("password", value)}
+                  autoComplete="new-password"
+                  info="At least 8 characters. Share it securely."
+                />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setValue("password", generateTemporaryPassword());
+                    toast.success("A secure temporary password was generated.");
+                  }}
+                  className="inline-flex h-10 items-center justify-center gap-1.5 self-end rounded-lg border border-[#0D1282]/30 bg-white px-3 text-xs font-semibold text-[#0D1282] transition hover:border-[#0D1282]/50 hover:bg-[#0D1282]/5"
+                >
+                  <FiRefreshCw className="h-3.5 w-3.5" />
+                  Generate secure password
+                </button>
+              </div>
+
+              <div className="border-t border-slate-100 pt-5">
+                {isBranchScopedRole(values.role) ? (
+                  <BranchField
+                    required
+                    helper=""
+                    error={fieldErrors.assignedBranches}
+                    values={assignedBranches}
+                    onChange={(branches) => {
+                      setAssignedBranches(branches);
+                      setFieldErrors((current) => ({
+                        ...current,
+                        assignedBranches: undefined
+                      }));
+                    }}
+                    options={branchOptions}
+                  />
+                ) : (
+                  <div className="flex min-h-11 items-center rounded-lg border border-slate-200 bg-slate-50 px-4 text-sm text-slate-500">
+                    Administrators reach every branch, so no branch assignment is needed.
+                  </div>
+                )}
+              </div>
+            </FormSection>
+
+            {/* Identity documents */}
+            <FormSection
+              title="Identity documents"
+              info="Aadhaar is required. PDF, JPG, or PNG up to 5 MB."
+            >
+              <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
+                <InputField
+                  label="Aadhaar number"
+                  required
+                  error={fieldErrors.aadhaarNumber}
+                  value={values.aadhaarNumber}
+                  onChange={(value) => setValue("aadhaarNumber", value)}
+                  placeholder="1234 5678 9012"
+                  inputMode="numeric"
+                  maxLength={14}
+                />
+
+                <InputField
+                  label="PAN number"
+                  error={fieldErrors.panNumber}
+                  value={values.panNumber}
+                  onChange={(value) => setValue("panNumber", value.toUpperCase())}
+                  placeholder="ABCDE1234F"
+                  maxLength={10}
+                />
+              </div>
+
+              <div className="grid gap-4 border-t border-slate-100 pt-5 sm:grid-cols-2 lg:grid-cols-4">
+                <DocumentUploadField
+                  label="Profile image"
+                  file={profileImage}
+                  error={fieldErrors.profileImage}
+                  accept={ACCEPTED_PROFILE_IMAGES}
+                  acceptedTypes={["image/jpeg", "image/png", "image/webp"]}
+                  maxBytes={MAX_PROFILE_IMAGE_BYTES}
+                  formatHint="JPG, PNG, or WebP up to 3 MB."
+                  hideHint
+                  onChange={(file) => {
+                    setProfileImage(file);
+                    setFieldErrors((current) => ({
+                      ...current,
+                      profileImage: undefined
+                    }));
+                  }}
+                />
+
+                <DocumentUploadField
+                  label="Aadhaar document"
+                  required
+                  hideHint
+                  error={fieldErrors.aadhaar}
+                  file={documents.aadhaar}
+                  onChange={(file) => setDocument("aadhaar", file)}
+                />
+
+                <DocumentUploadField
+                  label="PAN document"
+                  hideHint
+                  error={fieldErrors.pan}
+                  file={documents.pan}
+                  onChange={(file) => setDocument("pan", file)}
+                />
+
+                <DocumentUploadField
+                  label="Other document"
+                  hideHint
+                  error={fieldErrors.other}
+                  file={documents.other}
+                  onChange={(file) => setDocument("other", file)}
+                />
+              </div>
+            </FormSection>
+
+            {/* Emergency contact */}
+            <FormSection title="Emergency contact">
+              <div className="grid gap-x-4 gap-y-5 sm:grid-cols-3">
+                <InputField
+                  label="Contact name"
+                  error={fieldErrors.emergencyContactName}
+                  value={values.emergencyContactName}
+                  onChange={(value) => setValue("emergencyContactName", value)}
+                  maxLength={80}
+                />
+
+                <InputField
+                  label="Contact phone"
+                  error={fieldErrors.emergencyContactPhone}
+                  value={values.emergencyContactPhone}
+                  onChange={(value) => setValue("emergencyContactPhone", value)}
+                  autoComplete="tel"
+                  inputMode="tel"
+                  maxLength={20}
+                />
+
+                <SelectField
+                  label="Relationship"
+                  value={values.emergencyContactRelationship}
+                  options={relationshipOptions}
+                  placeholder="Select relationship"
+                  error={fieldErrors.emergencyContactRelationship}
+                  onChange={(value) => setValue("emergencyContactRelationship", value)}
+                />
+              </div>
+            </FormSection>
+          </div>
+        </div>
+
+        {/* Actions stay pinned while the form body scrolls. */}
+        <div className="flex shrink-0 items-center justify-end gap-3 border-t border-slate-200 bg-white px-4 py-3 sm:px-5">
+          <Link
+            href="/dashboard/users"
+            onNavigate={guardNavigate("/dashboard/users")}
+            className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+          >
+            Cancel
+          </Link>
 
           <button
-            type="button"
-            onClick={() => {
-              setValue(
-                "password",
-                generateTemporaryPassword(),
-              );
-
-              toast.success(
-                "A secure temporary password was generated.",
-              );
-            }}
-            className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D1282] transition hover:text-[#090d68]"
+            type="submit"
+            disabled={saving}
+            className="inline-flex h-9 items-center justify-center rounded-lg bg-[#0D1282] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#090d68] disabled:cursor-not-allowed disabled:bg-slate-400"
           >
-            <FiRefreshCw className="h-3.5 w-3.5" />
-            Generate secure password
+            {saving ? "Creating..." : "Create Staff"}
           </button>
         </div>
       </div>
-    </div>
-  </SectionCard>
-
-  {/* Role and access */}
-  <SectionCard
-    icon={FiBriefcase}
-    title="Role and access"
-    subtitle="What they can reach in the portal."
-  >
-    <div className="space-y-6">
-      {/* 4 fields in one row */}
-      <div className="grid gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-4">
-        <SelectField
-          label="Role"
-          required
-          value={values.role}
-          options={roleOptions}
-          error={fieldErrors.role}
-          onChange={(value) =>
-            setValue("role", value as InternalRole)
-          }
-        />
-
-        <DesignationField
-          value={values.designation}
-          onChange={(value) =>
-            setValue("designation", value)
-          }
-        />
-
-        <InputField
-          label="Employee code"
-          error={fieldErrors.employeeCode}
-          value={values.employeeCode}
-          onChange={(value) =>
-            setValue("employeeCode", value)
-          }
-          placeholder="SL-0142"
-          maxLength={40}
-        />
-
-        <DateField
-          label="Date of joining"
-          required
-          error={fieldErrors.dateOfJoining}
-          value={values.dateOfJoining}
-          onChange={(value) =>
-            setValue("dateOfJoining", value)
-          }
-        />
-      </div>
-
-      {/* Branch full row */}
-      <div className="border-t border-slate-100 pt-5">
-        {isBranchScopedRole(values.role) ? (
-          <BranchField
-            required
-            error={fieldErrors.assignedBranches}
-            values={assignedBranches}
-            onChange={(branches) => {
-              setAssignedBranches(branches);
-
-              setFieldErrors((current) => ({
-                ...current,
-                assignedBranches: undefined,
-              }));
-            }}
-            options={branchOptions}
-          />
-        ) : (
-          <div className="flex min-h-11 items-center rounded-lg bg-slate-50 px-4 text-sm text-slate-500">
-            Administrators reach every branch, so no branch assignment is needed.
-          </div>
-        )}
-      </div>
-    </div>
-  </SectionCard>
-
-  {/* Identity documents */}
-  <SectionCard
-    icon={FiFileText}
-    title="Identity documents"
-    subtitle="Aadhaar is required. PDF, JPG, or PNG up to 5 MB."
-  >
-    <div className="space-y-6">
-      <div className="grid gap-x-5 gap-y-5 sm:grid-cols-2">
-        <InputField
-          label="Aadhaar number"
-          required
-          error={fieldErrors.aadhaarNumber}
-          value={values.aadhaarNumber}
-          onChange={(value) =>
-            setValue("aadhaarNumber", value)
-          }
-          placeholder="1234 5678 9012"
-          inputMode="numeric"
-          maxLength={14}
-        />
-
-        <InputField
-          label="PAN number"
-          error={fieldErrors.panNumber}
-          value={values.panNumber}
-          onChange={(value) =>
-            setValue(
-              "panNumber",
-              value.toUpperCase(),
-            )
-          }
-          placeholder="ABCDE1234F"
-          maxLength={10}
-        />
-      </div>
-
-      <div className="border-t border-slate-100 pt-5">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <DocumentUploadField
-            label="Aadhaar document"
-            required
-            error={fieldErrors.aadhaar}
-            file={documents.aadhaar}
-            onChange={(file) =>
-              setDocument("aadhaar", file)
-            }
-          />
-
-          <DocumentUploadField
-            label="PAN document"
-            error={fieldErrors.pan}
-            file={documents.pan}
-            onChange={(file) =>
-              setDocument("pan", file)
-            }
-          />
-
-          <DocumentUploadField
-            label="Other document"
-            error={fieldErrors.other}
-            file={documents.other}
-            onChange={(file) =>
-              setDocument("other", file)
-            }
-            helper="Offer letter, address proof, or similar."
-          />
-        </div>
-      </div>
-    </div>
-  </SectionCard>
-
-  {/* Residential address */}
-  <SectionCard
-    icon={FiMapPin}
-    title="Residential address"
-    subtitle="Search the address first, then review the details filled below."
-  >
-    <div className="space-y-5">
-      <div className="[&_input]:!h-10 [&_input:focus]:!border-[#0D1282] [&_input:focus]:!ring-blue-100">
-        <AddressAutocompleteField
-          label="Search address"
-          value={values.addressLine1}
-          countryName="India"
-          onChange={(value) =>
-            setValue("addressLine1", value)
-          }
-          onAddressSelected={applyAddress}
-          error={fieldErrors.addressLine1}
-        />
-      </div>
-
-      <div className="grid gap-x-5 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
-        <InputField
-          label="City"
-          error={fieldErrors.addressCity}
-          value={values.addressCity}
-          onChange={(value) =>
-            setValue("addressCity", value)
-          }
-          maxLength={80}
-        />
-
-        <InputField
-          label="State"
-          error={fieldErrors.addressState}
-          value={values.addressState}
-          onChange={(value) =>
-            setValue("addressState", value)
-          }
-          maxLength={80}
-        />
-
-        <InputField
-          label="PIN code"
-          error={fieldErrors.addressPostalCode}
-          value={values.addressPostalCode}
-          onChange={(value) =>
-            setValue(
-              "addressPostalCode",
-              value,
-            )
-          }
-          inputMode="numeric"
-          maxLength={6}
-        />
-      </div>
-    </div>
-  </SectionCard>
-
-  {/* Emergency contact */}
-  <SectionCard
-    icon={FiHeart}
-    title="Emergency contact"
-    subtitle="Keep this separate from the staff member’s own contact details."
-  >
-    <div className="grid gap-x-5 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
-      <InputField
-        label="Contact name"
-        error={fieldErrors.emergencyContactName}
-        value={values.emergencyContactName}
-        onChange={(value) =>
-          setValue("emergencyContactName", value)
-        }
-        maxLength={80}
-      />
-
-      <InputField
-        label="Contact phone"
-        error={fieldErrors.emergencyContactPhone}
-        value={values.emergencyContactPhone}
-        onChange={(value) =>
-          setValue("emergencyContactPhone", value)
-        }
-        autoComplete="tel"
-        inputMode="tel"
-        maxLength={20}
-      />
-
-      <SelectField
-        label="Relationship"
-        value={values.emergencyContactRelationship}
-        options={relationshipOptions}
-        placeholder="Select relationship"
-        error={
-          fieldErrors.emergencyContactRelationship
-        }
-        onChange={(value) =>
-          setValue(
-            "emergencyContactRelationship",
-            value,
-          )
-        }
-      />
-    </div>
-  </SectionCard>
-
-  {/* Actions */}
-  <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-2">
-    <Link
-      href="/dashboard/users"
-      onNavigate={guardNavigate("/dashboard/users")}
-      className="inline-flex h-10 items-center justify-center rounded-xl px-5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
-    >
-      Cancel
-    </Link>
-
-    <button
-      type="submit"
-      disabled={saving}
-      className="inline-flex h-10 items-center justify-center rounded-xl bg-[#0D1282] px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-[#090d68] disabled:cursor-not-allowed disabled:bg-slate-400"
-    >
-      {saving ? "Creating..." : "Create Staff"}
-    </button>
-  </div>
-</form>
+    </form>
   );
 }
