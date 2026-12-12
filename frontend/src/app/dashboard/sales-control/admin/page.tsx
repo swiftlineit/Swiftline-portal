@@ -27,6 +27,7 @@ import {
   formatSalesDate,
   formatSalesDateTime,
   formatSalesMonth,
+  formatSignedMinorMoney,
   getAdminSalesCorrections,
   getAdminSalesSummary,
   listAdminSalesEmployees,
@@ -41,6 +42,7 @@ import {
 import { useAdminUser } from "@/lib/useAdminUser";
 
 const PAGE_SIZE = 25;
+const DAILY_PAGE_SIZE = 7;
 
 export default function SalesControlAdminPage() {
   const { user, loading } = useAdminUser();
@@ -50,6 +52,7 @@ export default function SalesControlAdminPage() {
   const [clientInput, setClientInput] = useState("");
   const [appliedClient, setAppliedClient] = useState("");
   const [page, setPage] = useState(1);
+  const [dailyPage, setDailyPage] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
   const [summary, setSummary] = useState<AdminSalesSummary | null>(null);
   const [employees, setEmployees] = useState<AdminSalesEmployee[]>([]);
@@ -109,11 +112,13 @@ export default function SalesControlAdminPage() {
   function changeMonth(value: string) {
     setMonth(value);
     setPage(1);
+    setDailyPage(1);
   }
 
   function changeEmployee(value: string) {
     setEmployeeId(value);
     setPage(1);
+    setDailyPage(1);
   }
 
   function applyClientFilter(event: React.FormEvent<HTMLFormElement>) {
@@ -160,6 +165,12 @@ export default function SalesControlAdminPage() {
     (item) => !employeeId || item.employee.id === employeeId
   );
   const selectedEmployee = employees.find((employee) => employee.id === employeeId);
+  const dailyTotalPages = Math.max(1, Math.ceil((summary?.dailyTotals.length ?? 0) / DAILY_PAGE_SIZE));
+  const currentDailyPage = Math.min(dailyPage, dailyTotalPages);
+  const pagedDailyTotals = (summary?.dailyTotals ?? []).slice(
+    (currentDailyPage - 1) * DAILY_PAGE_SIZE,
+    currentDailyPage * DAILY_PAGE_SIZE
+  );
 
   return (
     <div className="mx-auto max-w-8xl">
@@ -275,9 +286,11 @@ export default function SalesControlAdminPage() {
           accent="teal"
         />
         <SalesMetricCard
-          label="Estimated contribution"
+          label="Est. contribution (admin margin)"
           value={formatMinorMoney(totals?.estimatedContributionMinor)}
-          hint={`Target: ${formatMinorMoney(totals?.contributionTargetMinor)}`}
+          hint={`Target: ${formatMinorMoney(totals?.contributionTargetMinor)}${
+            totals?.recordedMarginMinor == null ? "" : ` · Recorded: ${formatMinorMoney(totals.recordedMarginMinor)}`
+          }`}
           icon={<FiTrendingUp className="size-4" />}
           accent="amber"
         />
@@ -292,8 +305,8 @@ export default function SalesControlAdminPage() {
         />
       </div>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)]">
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="mt-5">
+        <section className="w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
             <div>
               <h2 className="text-lg font-semibold text-slate-900">Team performance</h2>
@@ -309,18 +322,19 @@ export default function SalesControlAdminPage() {
               <thead>
                 <tr className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                   <th className="px-4 py-3 font-semibold">Employee</th>
-                  <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Boxes / target</th>
-                  <th className="whitespace-nowrap px-4 py-3 font-semibold">Achievement</th>
-                  <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Payments</th>
-                  <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Est. contribution</th>
-                  <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Records</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-semibold">Boxes / target</th>
+                  <th className="px-4 py-3 font-semibold">Achievement</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-semibold">Payments</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-semibold">Est. contribution (admin margin)</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-semibold">Recorded margin</th>
+                  <th className="whitespace-nowrap px-4 py-3 font-semibold">Records</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {(summary?.employees ?? []).map((row) => {
                   const selected = employeeId === row.employee.id;
                   return (
-                    <tr key={row.employee.id} className={selected ? "bg-teal-50/60" : "hover:bg-slate-50/70"}>
+                    <tr key={row.employee.id} className={selected ? "bg-teal-50 shadow-[inset_4px_0_0_0_#0f766e]" : "hover:bg-slate-50/70"}>
                       <td className="px-4 py-3">
                         <p className="font-semibold text-slate-900">{row.employee.name}</p>
                         <p className="mt-0.5 text-xs text-slate-500">
@@ -330,7 +344,7 @@ export default function SalesControlAdminPage() {
                             : ""}
                         </p>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">
                         {row.metrics.boxesReceived} / {row.metrics.targetBoxes ?? "—"}
                       </td>
                       <td className="min-w-32 px-4 py-3">
@@ -346,13 +360,21 @@ export default function SalesControlAdminPage() {
                           />
                         </div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">
                         {formatMinorMoney(row.metrics.paymentReceivedMinor)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">
                         {formatMinorMoney(row.metrics.estimatedContributionMinor)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">
+                        {row.metrics.recordedMarginMinor == null ? "—" : formatMinorMoney(row.metrics.recordedMarginMinor)}
+                        {row.metrics.marginVarianceMinor != null ? (
+                          <p className="mt-0.5 text-xs font-normal text-slate-500">
+                            {formatSignedMinorMoney(row.metrics.marginVarianceMinor)} vs estimate
+                          </p>
+                        ) : null}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-700">
                         {row.entriesCount}
                       </td>
                     </tr>
@@ -360,7 +382,7 @@ export default function SalesControlAdminPage() {
                 })}
                 {summary && summary.employees.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-sm text-slate-500">
+                    <td colSpan={7} className="px-4 py-12 text-center text-sm text-slate-500">
                       No targets or shipment records for {formatSalesMonth(month)} yet.
                     </td>
                   </tr>
@@ -369,16 +391,18 @@ export default function SalesControlAdminPage() {
             </table>
           </div>
         </section>
-
-        <TargetAssignmentPanel
-          month={month}
-          employees={assignableEmployees}
-          onSaved={(message) => refresh(message)}
-        />
       </div>
 
-      <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)]">
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="mt-5 grid items-stretch gap-5 xl:grid-cols-[minmax(340px,1fr)_minmax(0,1.55fr)]">
+        <div className="order-1 h-full xl:col-start-1 xl:row-start-1">
+          <TargetAssignmentPanel
+            month={month}
+            employees={assignableEmployees}
+            onSaved={(message) => refresh(message)}
+          />
+        </div>
+
+        <section className="order-3 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:col-span-2 xl:row-start-2">
           <div className="border-b border-slate-200 px-4 py-4 sm:px-5">
             <h2 className="text-lg font-semibold text-slate-900">Target change history</h2>
             <p className="mt-1 text-sm text-slate-500">
@@ -431,7 +455,7 @@ export default function SalesControlAdminPage() {
           </div>
         </section>
 
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <section className="order-2 flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:col-start-2 xl:row-start-1">
           <div className="border-b border-slate-200 px-4 py-4 sm:px-5">
             <h2 className="text-lg font-semibold text-slate-900">Daily totals</h2>
             <p className="mt-1 text-sm text-slate-500">
@@ -439,36 +463,63 @@ export default function SalesControlAdminPage() {
               {formatSalesMonth(month)}
             </p>
           </div>
-          <div className="max-h-80 overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto">
             <table className="min-w-full text-left text-sm">
               <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Date (IST)</th>
                   <th className="px-4 py-3 text-right font-semibold">Boxes</th>
                   <th className="px-4 py-3 text-right font-semibold">Payments</th>
+                  <th className="px-4 py-3 text-right font-semibold">Recorded margin</th>
                   <th className="px-4 py-3 text-right font-semibold">Records</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {(summary?.dailyTotals ?? []).map((day) => (
+                {pagedDailyTotals.map((day) => (
                   <tr key={day.businessDate} className="hover:bg-slate-50/70">
                     <td className="whitespace-nowrap px-4 py-3 text-slate-700">{formatSalesDate(day.businessDate)}</td>
                     <td className="px-4 py-3 text-right tabular-nums font-semibold text-slate-900">{day.boxes}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">
                       {formatMinorMoney(day.paymentMinor)}
                     </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">
+                      {day.recordedMarginMinor == null ? "—" : formatMinorMoney(day.recordedMarginMinor)}
+                    </td>
                     <td className="px-4 py-3 text-right tabular-nums text-slate-700">{day.entriesCount}</td>
                   </tr>
                 ))}
                 {summary && summary.dailyTotals.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-4 py-10 text-center text-sm text-slate-500">
+                    <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-500">
                       No shipments recorded.
                     </td>
                   </tr>
                 ) : null}
               </tbody>
             </table>
+          </div>
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
+            <span>
+              Page {currentDailyPage} of {dailyTotalPages} · {summary?.dailyTotals.length ?? 0} days
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setDailyPage(currentDailyPage - 1)}
+                disabled={currentDailyPage <= 1}
+                className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                onClick={() => setDailyPage(currentDailyPage + 1)}
+                disabled={currentDailyPage >= dailyTotalPages}
+                className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
           </div>
         </section>
       </div>
@@ -496,6 +547,7 @@ export default function SalesControlAdminPage() {
                 <th className="px-4 py-3 font-semibold">Client</th>
                 <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Boxes</th>
                 <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Payment</th>
+                <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Total margin achieved</th>
                 <th className="whitespace-nowrap px-4 py-3 font-semibold">Status</th>
                 <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Action</th>
               </tr>
@@ -512,6 +564,9 @@ export default function SalesControlAdminPage() {
                   <td className="px-4 py-3 text-right tabular-nums text-slate-700">{entry.boxes}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums font-semibold text-slate-900">
                     {formatMinorMoney(entry.paymentMinor)}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">
+                    {entry.totalMarginMinor == null ? "—" : formatMinorMoney(entry.totalMarginMinor)}
                   </td>
                   <td className="px-4 py-3">
                     {entry.corrected ? (
@@ -541,7 +596,7 @@ export default function SalesControlAdminPage() {
               ))}
               {!busy && entries.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center">
+                  <td colSpan={8} className="px-4 py-12 text-center">
                     <FiPackage className="mx-auto size-8 text-slate-300" />
                     <p className="mt-2 text-sm font-semibold text-slate-700">No shipment records found.</p>
                     <p className="mt-1 text-xs text-slate-500">Try a different month, employee, or client search.</p>
@@ -588,11 +643,17 @@ export default function SalesControlAdminPage() {
                     <p className="mt-0.5">
                       {correction.original.boxes} boxes · {formatMinorMoney(correction.original.paymentMinor)}
                     </p>
+                    <p className="mt-0.5">
+                      Margin: {correction.original.totalMarginMinor == null ? "—" : formatMinorMoney(correction.original.totalMarginMinor)}
+                    </p>
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-600">
                     <p className="font-semibold text-slate-900">{correction.corrected.clientName}</p>
                     <p className="mt-0.5">
                       {correction.corrected.boxes} boxes · {formatMinorMoney(correction.corrected.paymentMinor)}
+                    </p>
+                    <p className="mt-0.5">
+                      Margin: {correction.corrected.totalMarginMinor == null ? "—" : formatMinorMoney(correction.corrected.totalMarginMinor)}
                     </p>
                   </td>
                   <td className="max-w-xs px-4 py-3 text-xs leading-5 text-slate-600">{correction.reason}</td>

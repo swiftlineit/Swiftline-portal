@@ -9,6 +9,7 @@ export interface ISalesEntry extends mongoose.Document, TenantOwnedFields {
   clientName: string;
   boxes: number;
   paymentMinor: number;
+  totalMarginMinor: number;
   businessDate: string;
   month: string;
   recordedAt: Date;
@@ -35,6 +36,15 @@ const salesEntrySchema = new mongoose.Schema<ISalesEntry>(
       required: true,
       min: [0, "Payment received cannot be negative."],
       validate: { validator: Number.isInteger, message: "Payment must be stored in paise." }
+    },
+    // Employee-recorded total margin for this shipment. New entries are
+    // required to provide it (0 is valid); legacy documents may not have it.
+    totalMarginMinor: {
+      type: Number,
+      required: true,
+      min: [0, "Total margin achieved cannot be negative."],
+      max: [1_000_000_000_000, "Total margin achieved is too large."],
+      validate: { validator: Number.isInteger, message: "Total margin achieved must be stored in paise." }
     },
     businessDate: {
       type: String,

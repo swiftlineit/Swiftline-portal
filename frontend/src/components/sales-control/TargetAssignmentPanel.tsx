@@ -98,7 +98,7 @@ export function TargetAssignmentPanel({
   }
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+    <section className="h-full rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex items-start gap-3">
         {/* <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-800">
           <FiTarget className="size-5" />
@@ -106,7 +106,7 @@ export function TargetAssignmentPanel({
         <div>
           <h2 className="text-lg font-semibold text-slate-900">Assign monthly target</h2>
           <p className="mt-1 text-sm leading-5 text-slate-500">
-            Set the box target and admin margin for one employee. Every revision is recorded with its previous values.
+            Set the box target and admin margin for one employee. This admin margin is used for estimates; employees record the actual total margin on each shipment. Every revision is recorded with its previous values.
           </p>
         </div>
       </div>

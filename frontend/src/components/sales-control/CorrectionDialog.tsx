@@ -28,6 +28,9 @@ export function CorrectionDialog({
   const [clientName, setClientName] = useState(entry.clientName);
   const [boxes, setBoxes] = useState(String(entry.boxes));
   const [payment, setPayment] = useState(minorToRupeesInput(entry.paymentMinor));
+  const [totalMargin, setTotalMargin] = useState(
+    entry.totalMarginMinor == null ? "" : minorToRupeesInput(entry.totalMarginMinor)
+  );
   const [reason, setReason] = useState("");
   const [history, setHistory] = useState<SalesCorrection[]>([]);
   const [loading, setLoading] = useState(true);
@@ -82,6 +85,7 @@ export function CorrectionDialog({
     const trimmedClient = clientName.trim();
     const parsedBoxes = Number(boxes);
     const paymentMinor = rupeesToMinor(payment);
+    const totalMarginMinor = totalMargin.trim() === "" ? null : rupeesToMinor(totalMargin);
     if (!trimmedClient) {
       toast.error("Client name is required.");
       return;
@@ -92,6 +96,14 @@ export function CorrectionDialog({
     }
     if (paymentMinor == null) {
       toast.error("Enter a valid corrected payment with up to two decimal places.");
+      return;
+    }
+    if (totalMargin.trim() !== "" && totalMarginMinor == null) {
+      toast.error("Enter a valid corrected total margin achieved with up to two decimal places.");
+      return;
+    }
+    if (entry.totalMarginMinor != null && totalMarginMinor == null) {
+      toast.error("Enter the corrected total margin achieved. Use 0 if there is no margin.");
       return;
     }
     if (reason.trim().length < 3) {
@@ -108,6 +120,7 @@ export function CorrectionDialog({
           clientName: trimmedClient,
           boxes: parsedBoxes,
           paymentMinor,
+          totalMarginMinor,
           reason: reason.trim()
         },
         idempotencyKey.current
@@ -195,6 +208,22 @@ export function CorrectionDialog({
             </label>
 
             <label className="block text-sm font-semibold text-slate-700">
+              Corrected total margin achieved (INR)
+              <input
+                inputMode="decimal"
+                value={totalMargin}
+                onChange={(event) => changeField(setTotalMargin, event.target.value)}
+                placeholder="e.g. 1000.00"
+                className="mt-2 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-normal outline-none focus:border-teal-700"
+              />
+              {entry.totalMarginMinor == null ? (
+                <span className="mt-1 block text-xs font-normal leading-5 text-slate-500">
+                  Leave blank if this shipment has no recorded margin.
+                </span>
+              ) : null}
+            </label>
+
+            <label className="block text-sm font-semibold text-slate-700">
               Reason for correction
               <textarea
                 value={reason}
@@ -246,7 +275,8 @@ export function CorrectionDialog({
                   <li key={correction.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-slate-900">
-                        {correction.boxes} boxes · {formatMinorMoney(correction.paymentMinor)}
+                        {correction.boxes} boxes · {formatMinorMoney(correction.paymentMinor)} · Margin{" "}
+                        {correction.totalMarginMinor == null ? "—" : formatMinorMoney(correction.totalMarginMinor)}
                       </span>
                       <span className="text-[11px] text-slate-500">{formatSalesDateTime(correction.correctedAt)}</span>
                     </div>

@@ -25,6 +25,10 @@ export type SalesMetrics = {
   remainingBoxes: number | null;
   contributionTargetMinor: number | null;
   estimatedContributionMinor: number | null;
+  recordedMarginMinor: number | null;
+  marginVarianceMinor: number | null;
+  recordedMarginEntriesCount: number;
+  missingMarginEntriesCount: number;
 };
 
 export type SalesEntry = {
@@ -34,6 +38,7 @@ export type SalesEntry = {
   clientName: string;
   boxes: number;
   paymentMinor: number;
+  totalMarginMinor: number | null;
   businessDate: string;
   month: string;
   recordedAt: string;
@@ -66,6 +71,9 @@ export type SalesDailyTotal = {
   businessDate: string;
   boxes: number;
   paymentMinor: number;
+  recordedMarginMinor: number | null;
+  recordedMarginEntriesCount: number;
+  missingMarginEntriesCount: number;
   entriesCount: number;
 };
 
@@ -82,6 +90,10 @@ export type SalesTotals = {
   targetBoxes: number;
   contributionTargetMinor: number;
   estimatedContributionMinor: number;
+  recordedMarginMinor: number | null;
+  marginVarianceMinor: number | null;
+  recordedMarginEntriesCount: number;
+  missingMarginEntriesCount: number;
   employeesWithTarget: number;
   employeesWithoutTarget: number;
   achievementPercent: number | null;
@@ -123,6 +135,7 @@ export type SalesCorrection = {
   clientName: string;
   boxes: number;
   paymentMinor: number;
+  totalMarginMinor: number | null;
   reason: string;
   correctedAt: string;
   correctedBy: SalesEmployee;
@@ -133,8 +146,8 @@ export type SalesCorrectionHistoryItem = {
   entryId: string;
   employee: SalesEmployee;
   businessDate: string;
-  original: { clientName: string; boxes: number; paymentMinor: number };
-  corrected: { clientName: string; boxes: number; paymentMinor: number };
+  original: { clientName: string; boxes: number; paymentMinor: number; totalMarginMinor: number | null };
+  corrected: { clientName: string; boxes: number; paymentMinor: number; totalMarginMinor: number | null };
   reason: string;
   correctedAt: string;
   correctedBy: SalesEmployee;
@@ -203,7 +216,7 @@ export async function listMySalesEntries(input: {
 }
 
 export async function createMySalesEntry(
-  input: { clientName: string; boxes: number; paymentMinor: number },
+  input: { clientName: string; boxes: number; paymentMinor: number; totalMarginMinor: number },
   idempotencyKey: string
 ) {
   const response = await fetchWithAuth(
@@ -314,7 +327,7 @@ export async function listEntryCorrections(entryId: string) {
 
 export async function createEntryCorrection(
   entryId: string,
-  input: { clientName: string; boxes: number; paymentMinor: number; reason: string },
+  input: { clientName: string; boxes: number; paymentMinor: number; totalMarginMinor: number | null; reason: string },
   idempotencyKey: string
 ) {
   const response = await fetchWithAuth(
@@ -399,6 +412,12 @@ export function formatMinorMoney(minor: number | null | undefined) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   }).format((minor ?? 0) / 100);
+}
+
+export function formatSignedMinorMoney(minor: number | null | undefined) {
+  if (minor == null) return "—";
+  const formatted = formatMinorMoney(Math.abs(minor));
+  return minor > 0 ? `+${formatted}` : minor < 0 ? `-${formatted}` : formatted;
 }
 
 export function formatAchievement(value: number | null | undefined) {

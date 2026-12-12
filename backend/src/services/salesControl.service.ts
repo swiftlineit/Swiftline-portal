@@ -17,6 +17,16 @@ export interface SalesMetrics {
   remainingBoxes: number | null;
   contributionTargetMinor: number | null;
   estimatedContributionMinor: number | null;
+  recordedMarginMinor: number | null;
+  marginVarianceMinor: number | null;
+  recordedMarginEntriesCount: number;
+  missingMarginEntriesCount: number;
+}
+
+export interface RecordedMarginSnapshot {
+  recordedMarginMinor?: number | null;
+  recordedMarginEntriesCount?: number;
+  missingMarginEntriesCount?: number;
 }
 
 export interface SalesCorrectionTimelineItem {
@@ -32,6 +42,7 @@ export interface SalesCsvRow {
   clientName: string;
   boxes: number;
   paymentMinor: number;
+  totalMarginMinor: number | null;
   corrected: boolean;
 }
 
@@ -72,10 +83,16 @@ export function roundAchievementPercent(value: number): number {
 export function calculateSalesMetrics(
   boxesReceived: number,
   paymentReceivedMinor: number,
-  target?: SalesTargetSnapshot | null
+  target?: SalesTargetSnapshot | null,
+  recorded: RecordedMarginSnapshot = {}
 ): SalesMetrics {
   const boxes = Math.max(0, Math.trunc(boxesReceived));
   const payment = Math.max(0, Math.trunc(paymentReceivedMinor));
+  const recordedMarginMinor =
+    recorded.recordedMarginMinor == null ? null : Math.max(0, Math.trunc(recorded.recordedMarginMinor));
+  const recordedMarginEntriesCount = Math.max(0, Math.trunc(recorded.recordedMarginEntriesCount ?? 0));
+  const missingMarginEntriesCount = Math.max(0, Math.trunc(recorded.missingMarginEntriesCount ?? 0));
+
   if (!target) {
     return {
       targetBoxes: null,
@@ -85,10 +102,15 @@ export function calculateSalesMetrics(
       achievementPercent: null,
       remainingBoxes: null,
       contributionTargetMinor: null,
-      estimatedContributionMinor: null
+      estimatedContributionMinor: null,
+      recordedMarginMinor,
+      marginVarianceMinor: null,
+      recordedMarginEntriesCount,
+      missingMarginEntriesCount
     };
   }
 
+  const estimatedContributionMinor = boxes * target.marginPerBoxMinor;
   return {
     targetBoxes: target.targetBoxes,
     marginPerBoxMinor: target.marginPerBoxMinor,
@@ -98,7 +120,11 @@ export function calculateSalesMetrics(
       target.targetBoxes > 0 ? roundAchievementPercent((boxes / target.targetBoxes) * 100) : null,
     remainingBoxes: Math.max(target.targetBoxes - boxes, 0),
     contributionTargetMinor: target.targetBoxes * target.marginPerBoxMinor,
-    estimatedContributionMinor: boxes * target.marginPerBoxMinor
+    estimatedContributionMinor,
+    recordedMarginMinor,
+    marginVarianceMinor: recordedMarginMinor == null ? null : recordedMarginMinor - estimatedContributionMinor,
+    recordedMarginEntriesCount,
+    missingMarginEntriesCount
   };
 }
 
@@ -157,6 +183,7 @@ export function buildSalesCsv(rows: SalesCsvRow[]): string {
     "Client",
     "Boxes",
     "Payment received (INR)",
+    "Total margin achieved (INR)",
     "Admin corrected"
   ];
   const lines = rows.map((row) =>
@@ -168,6 +195,7 @@ export function buildSalesCsv(rows: SalesCsvRow[]): string {
       row.clientName,
       row.boxes,
       (row.paymentMinor / 100).toFixed(2),
+      row.totalMarginMinor == null ? "" : (row.totalMarginMinor / 100).toFixed(2),
       row.corrected ? "Yes" : "No"
     ]
       .map(csvCell)

@@ -121,7 +121,8 @@ export function SalesHistoryPanel({ employees }: { employees: AdminSalesEmployee
               <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Boxes / target</th>
               <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Achievement</th>
               <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Payments</th>
-              <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Est. contribution</th>
+              <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Est. contribution (admin margin)</th>
+              <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Recorded margin</th>
               <th className="whitespace-nowrap px-4 py-3 text-right font-semibold">Records</th>
             </tr>
           </thead>
@@ -141,12 +142,15 @@ export function SalesHistoryPanel({ employees }: { employees: AdminSalesEmployee
                 <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">
                   {formatMinorMoney(month.totals.estimatedContributionMinor)}
                 </td>
+                <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">
+                  {month.totals.recordedMarginMinor == null ? "—" : formatMinorMoney(month.totals.recordedMarginMinor)}
+                </td>
                 <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums text-slate-700">{month.entriesCount}</td>
               </tr>
             ))}
             {!loading && visibleMonths.length === 0 && !rangeError ? (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-sm text-slate-500">
+                <td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">
                   No sales history for this range.
                 </td>
               </tr>

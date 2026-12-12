@@ -37,6 +37,41 @@ describe("sales control calculations", () => {
     assert.equal(metrics.achievementPercent, null);
     assert.equal(metrics.remainingBoxes, null);
     assert.equal(metrics.estimatedContributionMinor, null);
+    assert.equal(metrics.recordedMarginMinor, null);
+    assert.equal(metrics.marginVarianceMinor, null);
+  });
+
+  test("keeps employee-recorded margin separate from admin-margin estimate", () => {
+    const metrics = calculateSalesMetrics(
+      4,
+      500_000,
+      { targetBoxes: 500, marginPerBoxMinor: 20_000 },
+      {
+        recordedMarginMinor: 100_000,
+        recordedMarginEntriesCount: 1,
+        missingMarginEntriesCount: 0
+      }
+    );
+
+    assert.equal(metrics.estimatedContributionMinor, 80_000);
+    assert.equal(metrics.recordedMarginMinor, 100_000);
+    assert.equal(metrics.marginVarianceMinor, 20_000);
+    assert.equal(metrics.recordedMarginEntriesCount, 1);
+    assert.equal(metrics.missingMarginEntriesCount, 0);
+  });
+
+  test("retains recorded margin when no admin target exists", () => {
+    const metrics = calculateSalesMetrics(2, 250_000, null, {
+      recordedMarginMinor: 30_000,
+      recordedMarginEntriesCount: 1,
+      missingMarginEntriesCount: 1
+    });
+
+    assert.equal(metrics.estimatedContributionMinor, null);
+    assert.equal(metrics.recordedMarginMinor, 30_000);
+    assert.equal(metrics.marginVarianceMinor, null);
+    assert.equal(metrics.recordedMarginEntriesCount, 1);
+    assert.equal(metrics.missingMarginEntriesCount, 1);
   });
 
   test("caps remaining boxes at zero but reports achievement above 100 percent", () => {
@@ -98,13 +133,26 @@ describe("sales control month and CSV helpers", () => {
         clientName: 'Client "One"',
         boxes: 4,
         paymentMinor: 500_000,
+        totalMarginMinor: 125_000,
         corrected: true
+      },
+      {
+        employeeName: "Legacy User",
+        employeeEmail: "legacy@example.com",
+        businessDate: "2026-08-10",
+        recordedAt: "2026-08-10T10:00:00.000Z",
+        clientName: "Legacy Client",
+        boxes: 1,
+        paymentMinor: 100_000,
+        totalMarginMinor: null,
+        corrected: false
       }
     ]);
 
     assert.match(csv, /"Asha, Rao"/);
     assert.match(csv, /"Client ""One"""/);
-    assert.match(csv, /,4,5000\.00,Yes/);
+    assert.match(csv, /,4,5000\.00,1250\.00,Yes/);
+    assert.match(csv, /,1,1000\.00,,No/);
   });
 });
 

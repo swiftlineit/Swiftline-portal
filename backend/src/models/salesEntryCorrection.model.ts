@@ -11,6 +11,7 @@ export interface ISalesEntryCorrection extends mongoose.Document, TenantOwnedFie
   correctedClientName: string;
   correctedBoxes: number;
   correctedPaymentMinor: number;
+  correctedTotalMarginMinor?: number | null;
   reason: string;
   correctedBy: mongoose.Types.ObjectId;
   correctedAt: Date;
@@ -54,6 +55,18 @@ const salesEntryCorrectionSchema = new mongoose.Schema<ISalesEntryCorrection>(
       required: true,
       min: [0, "Corrected payment cannot be negative."],
       validate: { validator: Number.isInteger, message: "Corrected payment must be stored in paise." }
+    },
+    // Optional only so legacy entries without a recorded margin can be
+    // corrected without inventing one; when present it must be valid paise.
+    correctedTotalMarginMinor: {
+      type: Number,
+      required: false,
+      default: null,
+      validate: {
+        validator: (value: number | null | undefined) =>
+          value == null || (Number.isInteger(value) && value >= 0 && value <= 1_000_000_000_000),
+        message: "Corrected total margin achieved must be stored in paise."
+      }
     },
     reason: { type: String, required: true, trim: true, maxlength: 500 },
     correctedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },

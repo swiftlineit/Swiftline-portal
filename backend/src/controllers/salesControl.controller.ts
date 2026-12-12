@@ -34,13 +34,26 @@ const targetBodySchema = z.object({
 const entryBodySchema = z.object({
   clientName: z.string().trim().min(1, "Client name is required.").max(150),
   boxes: z.number().int().min(1, "Boxes received must be at least 1.").max(10_000_000),
-  paymentMinor: z.number().int().min(0, "Payment received cannot be negative.").max(1_000_000_000_000)
+  paymentMinor: z.number().int().min(0, "Payment received cannot be negative.").max(1_000_000_000_000),
+  totalMarginMinor: z
+    .number()
+    .int("Total margin achieved must be a whole amount in paise.")
+    .min(0, "Total margin achieved cannot be negative.")
+    .max(1_000_000_000_000)
 });
 
 const correctionBodySchema = z.object({
   clientName: z.string().trim().min(1, "Client name is required.").max(150),
   boxes: z.number().int().min(0, "Corrected boxes cannot be negative.").max(10_000_000),
   paymentMinor: z.number().int().min(0, "Corrected payment cannot be negative.").max(1_000_000_000_000),
+  // Null/omitted preserves a legacy entry's missing margin; a number sets it.
+  totalMarginMinor: z
+    .number()
+    .int("Corrected total margin achieved must be a whole amount in paise.")
+    .min(0, "Corrected total margin achieved cannot be negative.")
+    .max(1_000_000_000_000)
+    .nullable()
+    .optional(),
   reason: z.string().trim().min(3, "Enter a reason for the correction.").max(500)
 });
 
@@ -71,6 +84,7 @@ interface LeanEntry {
   clientName: string;
   boxes: number;
   paymentMinor: number;
+  totalMarginMinor?: number | null;
   businessDate: string;
   month: string;
   recordedAt: Date;
@@ -86,6 +100,7 @@ interface LeanCorrection {
   correctedClientName: string;
   correctedBoxes: number;
   correctedPaymentMinor: number;
+  correctedTotalMarginMinor?: number | null;
   reason: string;
   correctedBy: mongoose.Types.ObjectId;
   correctedAt: Date;
@@ -128,6 +143,7 @@ interface EffectiveEntryView {
   clientName: string;
   boxes: number;
   paymentMinor: number;
+  totalMarginMinor: number | null;
   businessDate: string;
   month: string;
   recordedAt: string;
@@ -198,7 +214,7 @@ async function loadUsers(ids: unknown[]): Promise<Map<string, LeanUser>> {
   return new Map(users.map((user) => [String(user._id), user]));
 }
 
-async function loadMonthData(month: string): Promise<MonthData> {
+async function loadMonthData(month: string, extraUserIds: unknown[] = []): Promise<MonthData> {
   const [targets, entries] = await Promise.all([
     SalesTarget.find({ month }).lean<LeanTarget[]>().exec(),
     SalesEntry.find({ month }).sort({ recordedAt: -1 }).lean<LeanEntry[]>().exec()
@@ -209,8 +225,9 @@ async function loadMonthData(month: string): Promise<MonthData> {
         .sort({ correctedAt: 1 })
         .lean<LeanCorrection[]>()
         .exec()
-    : [];
+        : [];
   const users = await loadUsers([
+    ...extraUserIds,
     ...targets.map((target) => target.employeeId),
     ...entries.map((entry) => entry.employeeId),
     ...corrections.map((correction) => correction.correctedBy)
@@ -239,6 +256,10 @@ function effectiveEntries(
       clientName: correction?.correctedClientName ?? entry.clientName,
       boxes: correction?.correctedBoxes ?? entry.boxes,
       paymentMinor: correction?.correctedPaymentMinor ?? entry.paymentMinor,
+      totalMarginMinor:
+        correction?.correctedTotalMarginMinor != null
+          ? correction.correctedTotalMarginMinor
+          : entry.totalMarginMinor ?? null,
       businessDate: entry.businessDate,
       month: entry.month,
       recordedAt: entry.recordedAt.toISOString(),
@@ -261,12 +282,35 @@ function effectiveEntries(
 function performanceRows(data: MonthData): EmployeePerformanceRow[] {
   const entries = effectiveEntries(data.entries, data.latest, data.users);
   const targetByEmployee = new Map(data.targets.map((target) => [String(target.employeeId), target]));
-  const aggregates = new Map<string, { boxes: number; paymentMinor: number; entriesCount: number }>();
+  const aggregates = new Map<
+    string,
+    {
+      boxes: number;
+      paymentMinor: number;
+      recordedMarginMinor: number | null;
+      recordedMarginEntriesCount: number;
+      missingMarginEntriesCount: number;
+      entriesCount: number;
+    }
+  >();
 
   for (const entry of entries) {
-    const current = aggregates.get(entry.employeeId) ?? { boxes: 0, paymentMinor: 0, entriesCount: 0 };
+    const current = aggregates.get(entry.employeeId) ?? {
+      boxes: 0,
+      paymentMinor: 0,
+      recordedMarginMinor: null,
+      recordedMarginEntriesCount: 0,
+      missingMarginEntriesCount: 0,
+      entriesCount: 0
+    };
     current.boxes += entry.boxes;
     current.paymentMinor += entry.paymentMinor;
+    if (entry.totalMarginMinor == null) {
+      current.missingMarginEntriesCount += 1;
+    } else {
+      current.recordedMarginMinor = (current.recordedMarginMinor ?? 0) + entry.totalMarginMinor;
+      current.recordedMarginEntriesCount += 1;
+    }
     current.entriesCount += 1;
     aggregates.set(entry.employeeId, current);
   }
@@ -279,7 +323,14 @@ function performanceRows(data: MonthData): EmployeePerformanceRow[] {
   return [...employeeIds]
     .map((employeeId) => {
       const target = targetByEmployee.get(employeeId) ?? null;
-      const aggregate = aggregates.get(employeeId) ?? { boxes: 0, paymentMinor: 0, entriesCount: 0 };
+      const aggregate = aggregates.get(employeeId) ?? {
+        boxes: 0,
+        paymentMinor: 0,
+        recordedMarginMinor: null,
+        recordedMarginEntriesCount: 0,
+        missingMarginEntriesCount: 0,
+        entriesCount: 0
+      };
       const targetSnapshot: SalesTargetSnapshot | null = target
         ? { targetBoxes: target.targetBoxes, marginPerBoxMinor: target.marginPerBoxMinor }
         : null;
@@ -293,7 +344,11 @@ function performanceRows(data: MonthData): EmployeePerformanceRow[] {
               updatedAt: target.updatedAt.toISOString()
             }
           : null,
-        metrics: calculateSalesMetrics(aggregate.boxes, aggregate.paymentMinor, targetSnapshot),
+        metrics: calculateSalesMetrics(aggregate.boxes, aggregate.paymentMinor, targetSnapshot, {
+          recordedMarginMinor: aggregate.recordedMarginMinor,
+          recordedMarginEntriesCount: aggregate.recordedMarginEntriesCount,
+          missingMarginEntriesCount: aggregate.missingMarginEntriesCount
+        }),
         entriesCount: aggregate.entriesCount
       };
     })
@@ -308,6 +363,11 @@ function totalsFor(rows: EmployeePerformanceRow[]) {
       sum.targetBoxes += row.metrics.targetBoxes ?? 0;
       sum.contributionTargetMinor += row.metrics.contributionTargetMinor ?? 0;
       sum.estimatedContributionMinor += row.metrics.estimatedContributionMinor ?? 0;
+      if (row.metrics.recordedMarginMinor != null) {
+        sum.recordedMarginMinor = (sum.recordedMarginMinor ?? 0) + row.metrics.recordedMarginMinor;
+      }
+      sum.recordedMarginEntriesCount += row.metrics.recordedMarginEntriesCount;
+      sum.missingMarginEntriesCount += row.metrics.missingMarginEntriesCount;
       if (row.metrics.targetBoxes === null) sum.employeesWithoutTarget += 1;
       else sum.employeesWithTarget += 1;
       return sum;
@@ -318,10 +378,22 @@ function totalsFor(rows: EmployeePerformanceRow[]) {
       targetBoxes: 0,
       contributionTargetMinor: 0,
       estimatedContributionMinor: 0,
+      recordedMarginMinor: null as number | null,
+      recordedMarginEntriesCount: 0,
+      missingMarginEntriesCount: 0,
       employeesWithTarget: 0,
       employeesWithoutTarget: 0
     }
   );
+
+  const comparableVariance =
+    total.recordedMarginMinor != null &&
+    rows.length > 0 &&
+    rows.every(
+      (row) => row.metrics.estimatedContributionMinor != null && row.metrics.recordedMarginMinor != null
+    )
+      ? total.recordedMarginMinor - total.estimatedContributionMinor
+      : null;
 
   return {
     ...total,
@@ -329,21 +401,42 @@ function totalsFor(rows: EmployeePerformanceRow[]) {
       total.targetBoxes > 0
         ? Math.round(((total.boxesReceived / total.targetBoxes) * 100 + Number.EPSILON) * 100) / 100
         : null,
+    marginVarianceMinor: comparableVariance,
     entriesCount: rows.reduce((sum, row) => sum + row.entriesCount, 0)
   };
 }
 
 function dailyTotals(entries: EffectiveEntryView[]) {
-  const byDate = new Map<string, { businessDate: string; boxes: number; paymentMinor: number; entriesCount: number }>();
+  const byDate = new Map<
+    string,
+    {
+      businessDate: string;
+      boxes: number;
+      paymentMinor: number;
+      recordedMarginMinor: number | null;
+      recordedMarginEntriesCount: number;
+      missingMarginEntriesCount: number;
+      entriesCount: number;
+    }
+  >();
   for (const entry of entries) {
     const current = byDate.get(entry.businessDate) ?? {
       businessDate: entry.businessDate,
       boxes: 0,
       paymentMinor: 0,
+      recordedMarginMinor: null,
+      recordedMarginEntriesCount: 0,
+      missingMarginEntriesCount: 0,
       entriesCount: 0
     };
     current.boxes += entry.boxes;
     current.paymentMinor += entry.paymentMinor;
+    if (entry.totalMarginMinor == null) {
+      current.missingMarginEntriesCount += 1;
+    } else {
+      current.recordedMarginMinor = (current.recordedMarginMinor ?? 0) + entry.totalMarginMinor;
+      current.recordedMarginEntriesCount += 1;
+    }
     current.entriesCount += 1;
     byDate.set(entry.businessDate, current);
   }
@@ -425,6 +518,7 @@ function serializedEntry(entry: LeanEntry) {
     clientName: entry.clientName,
     boxes: entry.boxes,
     paymentMinor: entry.paymentMinor,
+    totalMarginMinor: entry.totalMarginMinor ?? null,
     businessDate: entry.businessDate,
     month: entry.month,
     recordedAt: entry.recordedAt.toISOString()
@@ -439,6 +533,7 @@ function serializedCorrection(correction: LeanCorrection) {
     clientName: correction.correctedClientName,
     boxes: correction.correctedBoxes,
     paymentMinor: correction.correctedPaymentMinor,
+    totalMarginMinor: correction.correctedTotalMarginMinor ?? null,
     reason: correction.reason,
     correctedAt: correction.correctedAt.toISOString(),
     correctedBy: String(correction.correctedBy)
@@ -451,17 +546,30 @@ async function employeeSummary(request: Request, response: Response) {
   const month = parseMonth(request, response);
   if (!month) return response;
 
-  const data = await loadMonthData(month);
+  const data = await loadMonthData(month, [userId]);
   const target = data.targets.find((item) => String(item.employeeId) === String(userId)) ?? null;
   const entries = effectiveEntries(
     data.entries.filter((entry) => String(entry.employeeId) === String(userId)),
     data.latest,
     data.users
   );
+  const recordedMargins = entries.reduce<{ recordedMarginMinor: number | null; recordedMarginEntriesCount: number; missingMarginEntriesCount: number }>(
+    (sum, entry) => {
+      if (entry.totalMarginMinor == null) {
+        sum.missingMarginEntriesCount += 1;
+      } else {
+        sum.recordedMarginMinor = (sum.recordedMarginMinor ?? 0) + entry.totalMarginMinor;
+        sum.recordedMarginEntriesCount += 1;
+      }
+      return sum;
+    },
+    { recordedMarginMinor: null, recordedMarginEntriesCount: 0, missingMarginEntriesCount: 0 }
+  );
   const metrics = calculateSalesMetrics(
     entries.reduce((sum, entry) => sum + entry.boxes, 0),
     entries.reduce((sum, entry) => sum + entry.paymentMinor, 0),
-    target ? { targetBoxes: target.targetBoxes, marginPerBoxMinor: target.marginPerBoxMinor } : null
+    target ? { targetBoxes: target.targetBoxes, marginPerBoxMinor: target.marginPerBoxMinor } : null,
+    recordedMargins
   );
   const employee = formatEmployee(data.users.get(String(userId)), String(userId));
 
@@ -551,6 +659,7 @@ async function createEmployeeEntry(request: Request, response: Response) {
         clientName: parsed.data.clientName,
         boxes: parsed.data.boxes,
         paymentMinor: parsed.data.paymentMinor,
+        totalMarginMinor: parsed.data.totalMarginMinor,
         businessDate,
         month,
         recordedAt,
@@ -579,6 +688,7 @@ async function createEmployeeEntry(request: Request, response: Response) {
             clientName: parsed.data.clientName,
             boxes: parsed.data.boxes,
             paymentMinor: parsed.data.paymentMinor,
+            totalMarginMinor: parsed.data.totalMarginMinor,
             businessDate,
             month
           }
@@ -920,6 +1030,7 @@ async function exportReport(request: Request, response: Response) {
       clientName: entry.clientName,
       boxes: entry.boxes,
       paymentMinor: entry.paymentMinor,
+      totalMarginMinor: entry.totalMarginMinor,
       corrected: entry.corrected
     }))
   );
@@ -1062,12 +1173,14 @@ async function adminCorrections(request: Request, response: Response) {
         original: {
           clientName: entry.clientName,
           boxes: entry.boxes,
-          paymentMinor: entry.paymentMinor
+          paymentMinor: entry.paymentMinor,
+          totalMarginMinor: entry.totalMarginMinor ?? null
         },
         corrected: {
           clientName: correction.correctedClientName,
           boxes: correction.correctedBoxes,
-          paymentMinor: correction.correctedPaymentMinor
+          paymentMinor: correction.correctedPaymentMinor,
+          totalMarginMinor: correction.correctedTotalMarginMinor ?? null
         },
         reason: correction.reason,
         correctedAt: correction.correctedAt.toISOString(),
@@ -1135,6 +1248,7 @@ async function createCorrection(request: Request, response: Response) {
         correctedClientName: parsed.data.clientName,
         correctedBoxes: parsed.data.boxes,
         correctedPaymentMinor: parsed.data.paymentMinor,
+        correctedTotalMarginMinor: parsed.data.totalMarginMinor ?? null,
         reason: parsed.data.reason,
         correctedBy: userId,
         correctedAt
@@ -1167,12 +1281,14 @@ async function createCorrection(request: Request, response: Response) {
             previous: {
               clientName: entry.clientName,
               boxes: entry.boxes,
-              paymentMinor: entry.paymentMinor
+              paymentMinor: entry.paymentMinor,
+              totalMarginMinor: entry.totalMarginMinor ?? null
             },
             corrected: {
               clientName: parsed.data.clientName,
               boxes: parsed.data.boxes,
-              paymentMinor: parsed.data.paymentMinor
+              paymentMinor: parsed.data.paymentMinor,
+              totalMarginMinor: parsed.data.totalMarginMinor ?? null
             },
             reason: parsed.data.reason
           }
