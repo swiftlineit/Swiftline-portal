@@ -12,6 +12,7 @@ import {
 } from "../services/shipmentPricing.service.js";
 import { buildPricingHash } from "../services/shipmentCostEstimate.service.js";
 import { normalizeUserPhone } from "../services/userIdentity.service.js";
+import { emptyRouteCharges } from "../services/countryRouteCharge.service.js";
 
 const originalAccountFindById = BusinessAccount.findById;
 const originalRateFind = CountryRateCard.find;
@@ -23,7 +24,7 @@ afterEach(() => {
   CountryRouteCharge.findOne = originalRouteFindOne;
 });
 
-function mockAccount(account: { rateCardBand?: "BAND_A" | "BAND_B" | "BAND_C" | "BAND_D" | null; accountKind?: string } | null) {
+function mockAccount(account: { rateCardBand?: "BAND_A" | "BAND_B" | "BAND_C" | "BAND_D" | null; accountKind?: string; volumetricDiscountPercent?: number } | null) {
   BusinessAccount.findById = (() => ({
     select: () => ({
       lean: () => ({ session() { return this; }, exec: async () => account })
@@ -154,6 +155,67 @@ describe("band-aware pricing", () => {
     assert.equal(pricing.pricingBasis.rateCardBand, "BAND_D");
     assert.equal(pricing.totalAmount, 450);
     assert.equal(pricing.gstAmount, 68.64);
+  });
+});
+
+describe("whole-kilogram freight pricing", () => {
+  for (const serviceType of ["COURIER", "CARGO"] as const) {
+    for (const volumetricDiscountPercent of [0, 50, 100]) {
+      test(`${serviceType} prices actual weight in whole kilograms with ${volumetricDiscountPercent}% volumetric discount`, async () => {
+        mockCommercialData();
+        mockAccount({ rateCardBand: "BAND_C", accountKind: "BUSINESS", volumetricDiscountPercent });
+        for (const [weightKg, billedKg, amount] of [[5, 5, 500], [5.1, 6, 600], [5.2, 6, 600], [7.9, 8, 800], [22.8, 23, 2300]] as const) {
+          const pricing = await calculateShipmentPricingEstimate({
+            businessAccountId: "507f1f77bcf86cd799439011", countryCode: "GB", serviceType,
+            parcels: [{ weightKg }], routeCharges: emptyRouteCharges
+          });
+          assert.equal(pricing.parcels[0]?.actualWeightKg, weightKg);
+          assert.equal(pricing.parcels[0]?.chargeableWeightKg, billedKg);
+          assert.equal(pricing.parcels[0]?.inclusiveBaseAmount, amount);
+          assert.equal(pricing.totalAmount, amount);
+          assert.equal(Math.round((pricing.baseAmount + pricing.gstAmount) * 100), amount * 100);
+        }
+      });
+    }
+
+    test(`${serviceType} rounds the greater volumetric weight and each parcel separately`, async () => {
+      mockCommercialData();
+      const divisor = serviceType === "CARGO" ? 6000 : 5000;
+      const pricing = await calculateShipmentPricingEstimate({
+        rateCardBand: "BAND_C", countryCode: "GB", serviceType,
+        parcels: [
+          { weightKg: 2, lengthCm: divisor / 100, widthCm: 100, heightCm: 7.9 },
+          { weightKg: 5.1 }
+        ], routeCharges: emptyRouteCharges
+      });
+      assert.equal(pricing.parcels[0]?.volumetricWeightKg, 7.9);
+      assert.deepEqual(pricing.parcels.map((parcel) => parcel.chargeableWeightKg), [8, 6]);
+      assert.equal(pricing.inclusiveAmounts?.freightAmount, 1400);
+      assert.equal(pricing.totalAmount, 1400);
+    });
+  }
+
+  test("discounted volumetric weight rounds up before selecting the slab and checking the box limit", async () => {
+    mockAccount({ rateCardBand: "BAND_C", accountKind: "BUSINESS", volumetricDiscountPercent: 50 });
+    CountryRateCard.find = (() => ({
+      sort: () => ({ lean: () => ({ exec: async () => [
+        { _id: "low", fromKg: 0, toKg: 5, chargesPerKg: 100, maxBoxKg: 5.5 },
+        { _id: "high", fromKg: 6, toKg: 10, chargesPerKg: 90, maxBoxKg: 5.5 }
+      ] }) })
+    })) as unknown as typeof CountryRateCard.find;
+    const pricing = await calculateShipmentPricingEstimate({
+      businessAccountId: "507f1f77bcf86cd799439011", countryCode: "GB", serviceType: "COURIER",
+      parcels: [{ weightKg: 5, lengthCm: 50, widthCm: 100, heightCm: 5.2 }],
+      routeCharges: emptyRouteCharges
+    });
+    const parcel = pricing.parcels[0]!;
+    assert.equal(parcel.volumetricDiscountKg, 0.1);
+    assert.equal(parcel.chargeableWeightKg, 6);
+    assert.equal(parcel.rateCardId, "high");
+    assert.equal(parcel.inclusiveBaseAmount, 540);
+    assert.equal(pricing.totalAmount, 540);
+    assert.equal(pricing.missingRate, false);
+    assert.equal(pricing.exceedsMaxBoxKg, true);
   });
 });
 

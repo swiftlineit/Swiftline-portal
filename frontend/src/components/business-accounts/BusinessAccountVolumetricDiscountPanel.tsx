@@ -39,7 +39,7 @@ export default function BusinessAccountVolumetricDiscountPanel({
   const volumeExcessKg = Math.max(volumetricKg - actualKg, 0);
   const discountedExcessKg = Number((volumeExcessKg * previewPercent / 100).toFixed(3));
   const unroundedWeight = Math.max(actualKg, volumetricKg - discountedExcessKg);
-  const previewWeight = previewPercent > 0 ? Number(unroundedWeight.toFixed(3)) : Math.ceil(Number(unroundedWeight.toFixed(3)));
+  const previewWeight = Math.ceil(Number(unroundedWeight.toFixed(3)));
   const validPercent = percent.trim() !== "" && Number.isFinite(enteredPercent) && enteredPercent >= 0 && enteredPercent <= 100;
 
   function changePercent(value: string) {

@@ -253,8 +253,8 @@ export function billableWeightKg(weightKg: number) {
 
 /**
  * Discounts only the portion of volumetric weight that exceeds actual weight.
- * Fractional kilograms are retained when a discount is active. Accounts without
- * a discount keep the existing whole-kilogram billing rule.
+ * Round the adjusted weight up to whole kilograms for billing, including when
+ * a discount is active or actual weight is greater than volumetric weight.
  */
 export function discountedChargeableWeightKg(actualWeightKg: number, volumetricWeightKg: number, discountPercent: number) {
   const actual = Math.max(0, numeric(actualWeightKg));
@@ -266,9 +266,7 @@ export function discountedChargeableWeightKg(actualWeightKg: number, volumetricW
 
   return {
     discountKg,
-    chargeableWeightKg: percent > 0
-      ? Number(discountedWeight.toFixed(3))
-      : billableWeightKg(Math.max(actual, volumetric))
+    chargeableWeightKg: billableWeightKg(discountedWeight)
   };
 }
 

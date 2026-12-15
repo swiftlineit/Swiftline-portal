@@ -165,12 +165,24 @@ test("business account volumetric discount previews the rule and saves through t
   await page.getByRole("tab", { name: "Volumetric Discount", exact: true }).click();
 
   await page.getByRole("spinbutton", { name: "Volumetric excess discount percentage" }).fill("50");
-  await expect(page.getByText("22.5 kg", { exact: true })).toBeVisible();
+  await expect(page.getByText("23 kg", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Save discount", exact: true }).click();
 
   await expect.poll(() => submitted).toMatchObject({ volumetricDiscountPercent: 50, expectedVersion: 0 });
   await expect(page.getByText("Volumetric discount saved.")).toBeVisible();
   await expect(page.getByRole("spinbutton", { name: "Volumetric excess discount percentage" })).toHaveValue("50");
+
+  const actualWeight = page.getByRole("spinbutton", { name: "Actual weight", exact: true });
+  const volumetricWeight = page.getByRole("spinbutton", { name: "Volumetric weight", exact: true });
+  await volumetricWeight.fill("1");
+  for (const [weight, expected] of [["5", "5 kg"], ["5.1", "6 kg"], ["7.9", "8 kg"], ["22.8", "23 kg"]]) {
+    await actualWeight.fill(weight);
+    await expect(page.getByText(expected, { exact: true })).toBeVisible();
+  }
+  await page.getByRole("spinbutton", { name: "Volumetric excess discount percentage" }).fill("0");
+  await actualWeight.fill("1");
+  await volumetricWeight.fill("22.8");
+  await expect(page.getByText("23 kg", { exact: true })).toBeVisible();
 });
 
 test("business account payments ledger shows online, cash and refund activity", async ({ page }) => {
