@@ -55,6 +55,9 @@ export function renderCashReceiptPdf(receipt: ICashReceipt) {
   const businessMobileNumber = receipt.businessMobileNumberSnapshot?.trim() || "";
   const gstin = receipt.gstinSnapshot?.trim().toUpperCase() || "";
   const receiptDate = receipt.receiptDate ?? receipt.issuedAt ?? receipt.updatedAt ?? receipt.createdAt;
+  const documentTitle = receipt.receiptType === "STANDALONE" && receipt.documentLabel === "RECEIVING_RECEIPT"
+    ? "Receiving Receipt"
+    : "Cash Receipt";
 
   const amountInWords = amountMinorToWords(receipt.totalReceivedMinor, receipt.currency || "INR");
 
@@ -108,15 +111,17 @@ export function renderCashReceiptPdf(receipt: ICashReceipt) {
   let detailsBottomY = detailsY;
   for (const row of detailRows) detailsBottomY += row.height;
 
-  const signatureRuleY = detailsBottomY + 34;
-  const signatureTextY = signatureRuleY + 6;
-  const signatureWidth = 120;
+  const signatureWidth = 200;
   const signatureX = contentRight - signatureWidth;
+  const signatureCompany = "Swiftline Cargo and Express Pvt. Ltd.";
+  const signatureCompanyY = detailsBottomY + 24;
+  const signatureCompanyHeight = measureHeight(signatureCompany, "Helvetica-Bold", 8.5, signatureWidth);
+  const signatureRuleY = signatureCompanyY + signatureCompanyHeight + 6;
+  const signatureTextY = signatureRuleY + 6;
 
   const footerRuleY = signatureTextY + 28;
   const footerCompanyY = footerRuleY + 10;
-  const footerPhoneY = footerCompanyY + 11;
-  const footerNoteY = footerPhoneY + 11;
+  const footerNoteY = footerCompanyY + 13;
   const pageHeight = Math.ceil(footerNoteY + 28);
 
   measureDocument.end();
@@ -124,7 +129,7 @@ export function renderCashReceiptPdf(receipt: ICashReceipt) {
   const document = new PDFDocument({
     size: [pageWidth, pageHeight],
     margin: 0,
-    info: { Title: `${receipt.status === "DRAFT" ? "Draft " : ""}Cash Receipt ${receipt.receiptNumber}` }
+    info: { Title: `${receipt.status === "DRAFT" ? "Draft " : ""}${documentTitle} ${receipt.receiptNumber}` }
   });
   const logoPath = path.resolve(process.cwd(), "assets", "swiftline-invoice-logo.png");
   document.rect(0, 0, pageWidth, pageHeight).fill("#FFFFFF");
@@ -147,7 +152,7 @@ export function renderCashReceiptPdf(receipt: ICashReceipt) {
 
   // Header right
   document.fillColor(NAVY).font("Helvetica-Bold").fontSize(15)
-    .text("CASH RECEIPT", headerX, 32, { width: headerWidth, align: "right", characterSpacing: 1.1 });
+    .text(documentTitle.toUpperCase(), headerX, 32, { width: headerWidth, align: "right", characterSpacing: 1.1 });
   document.fillColor(INK).font("Helvetica").fontSize(9)
     .text(receipt.receiptNumber, headerX, 53, { width: headerWidth, align: "right" });
 
@@ -230,6 +235,8 @@ export function renderCashReceiptPdf(receipt: ICashReceipt) {
   }
 
   // Authorised Signatory (right side)
+  document.fillColor(INK).font("Helvetica-Bold").fontSize(8.5)
+    .text(signatureCompany, signatureX, signatureCompanyY, { width: signatureWidth, align: "center", lineGap: 2 });
   document.moveTo(signatureX, signatureRuleY).lineTo(contentRight, signatureRuleY).lineWidth(0.8).strokeColor(INK).stroke();
   document.fillColor(INK).font("Helvetica").fontSize(8.5)
     .text("Authorised Signatory", signatureX, signatureTextY, { width: signatureWidth, align: "center" });
@@ -238,9 +245,8 @@ export function renderCashReceiptPdf(receipt: ICashReceipt) {
   document.moveTo(contentX, footerRuleY).lineTo(contentRight, footerRuleY)
     .lineWidth(0.8).strokeColor(BORDER).stroke();
   document.fillColor(MUTED).font("Helvetica").fontSize(7.5)
-    .text(`${SWIFTLINE_LEGAL_NAME}  |  GSTIN: ${SWIFTLINE_GSTIN}`, contentX, footerCompanyY, { width: contentWidth, align: "center" })
-    .text(`Phone: ${SWIFTLINE_PHONE}`, contentX, footerPhoneY, { width: contentWidth, align: "center" })
-    .text("System generated receipt", contentX, footerNoteY, { width: contentWidth, align: "center" });
+    .text(`${SWIFTLINE_LEGAL_NAME} | GSTIN: ${SWIFTLINE_GSTIN} Phone: ${SWIFTLINE_PHONE}`, contentX, footerCompanyY, { width: contentWidth, align: "center" })
+    .text("This is a computer-generated receipt and does not require a signature.", contentX, footerNoteY, { width: contentWidth, align: "center" });
 
   if (receipt.status === "DRAFT") {
     document.save();

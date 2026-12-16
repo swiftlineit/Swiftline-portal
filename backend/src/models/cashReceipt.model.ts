@@ -10,6 +10,8 @@ export const cashReceiptPurposeValues = ["SHIPMENT_BOOKING", "SHIPMENT_AMENDMENT
 export type CashReceiptPurpose = (typeof cashReceiptPurposeValues)[number];
 export const cashReceiptTypeValues = ["SHIPMENT", "STANDALONE"] as const;
 export type CashReceiptType = (typeof cashReceiptTypeValues)[number];
+export const cashReceiptDocumentLabelValues = ["CASH_RECEIPT", "RECEIVING_RECEIPT"] as const;
+export type CashReceiptDocumentLabel = (typeof cashReceiptDocumentLabelValues)[number];
 
 export type CashReceiptAllocation = {
   allocationType: CashReceiptAllocationType;
@@ -21,6 +23,7 @@ export type CashReceiptAllocation = {
 export interface ICashReceipt extends mongoose.Document, TenantOwnedFields {
   receiptNumber: string;
   receiptType: CashReceiptType;
+  documentLabel?: CashReceiptDocumentLabel;
   standaloneIdempotencyKey?: string | null;
   status: CashReceiptStatus;
   customerType: "BUSINESS" | "INDIVIDUAL";
@@ -79,6 +82,17 @@ const cashReceiptAllocationSchema = new mongoose.Schema<CashReceiptAllocation>({
 const cashReceiptSchema = new mongoose.Schema<ICashReceipt>({
   receiptNumber: { type: String, required: true, trim: true, maxlength: 80 },
   receiptType: { type: String, enum: cashReceiptTypeValues, default: "SHIPMENT", required: true, index: true },
+  documentLabel: {
+    type: String,
+    enum: cashReceiptDocumentLabelValues,
+    default: "CASH_RECEIPT",
+    validate: {
+      validator: function (this: ICashReceipt, value: string) {
+        return this.receiptType === "STANDALONE" || value === "CASH_RECEIPT";
+      },
+      message: "Receiving receipts are only available for standalone receipts."
+    }
+  },
   standaloneIdempotencyKey: { type: String, trim: true, maxlength: 128, default: null },
   status: { type: String, enum: cashReceiptStatusValues, required: true, default: "DRAFT", index: true },
   customerType: { type: String, enum: ["BUSINESS", "INDIVIDUAL"], required: true, index: true },

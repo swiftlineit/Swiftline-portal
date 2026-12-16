@@ -11,6 +11,7 @@ import {
   downloadStandaloneCashReceipt,
   exportStandaloneCashReceipts,
   listStandaloneCashReceipts,
+  type CashReceiptDocumentLabel,
   type StandaloneCashReceipt
 } from "@/lib/cashReceipts";
 import { formatDashboardDate } from "@/lib/dateFormat";
@@ -63,6 +64,7 @@ export default function StandaloneCashReceiptsPage() {
   const [addressOverride, setAddressOverride] = useState<string | null>(null);
   const [mobileNumberOverride, setMobileNumberOverride] = useState<string | null>(null);
   const [receiptDate, setReceiptDate] = useState(todayInIndia);
+  const [documentLabel, setDocumentLabel] = useState<CashReceiptDocumentLabel>("CASH_RECEIPT");
   const [amount, setAmount] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
   const [customerReference, setCustomerReference] = useState("");
@@ -188,6 +190,7 @@ export default function StandaloneCashReceiptsPage() {
     try {
       const result = await createStandaloneCashReceipt({
         idempotencyKey: currentKey,
+        documentLabel,
         ...(selectedAccount ? { businessAccountId: selectedAccount._id } : {}),
         branchId: effectiveBranchId,
         customerName,
@@ -202,7 +205,7 @@ export default function StandaloneCashReceiptsPage() {
         ...(parsedPieces !== undefined ? { pieces: parsedPieces } : {}),
         ...(parsedWeight !== undefined ? { weightKg: parsedWeight } : {})
       });
-      toast.success(result.duplicate ? "The existing receipt was loaded." : "Cash receipt recorded and shared with Swiftline staff.");
+      toast.success(result.duplicate ? "The existing receipt was loaded." : "Receipt recorded and shared with Swiftline staff.");
       setRequestKey(crypto.randomUUID());
       setAmount("");
       setPaymentReference("");
@@ -266,6 +269,16 @@ export default function StandaloneCashReceiptsPage() {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
+            <label className="sm:col-span-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Receipt label</span>
+              <div className="relative mt-1.5">
+                <select value={documentLabel} onChange={(event) => setDocumentLabel(event.target.value as CashReceiptDocumentLabel)} className="h-11 w-full appearance-none rounded-lg border border-slate-300 bg-white px-3 pr-10 text-sm text-slate-950">
+                  <option value="CASH_RECEIPT">Cash Receipt</option>
+                  <option value="RECEIVING_RECEIPT">Receiving Receipt</option>
+                </select>
+                <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              </div>
+            </label>
             <label className="sm:col-span-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Business account</span>
               <div className="relative mt-1.5">
@@ -363,7 +376,7 @@ export default function StandaloneCashReceiptsPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
             <p className="text-xs text-slate-500">Recorded by {user.name || "signed-in staff"}{branchName ? ` at ${branchName}` : ""}</p>
             <button type="submit" disabled={saving || !effectiveBranchId} className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-900 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400">
-              <FiPlus aria-hidden="true" className="h-4 w-4" /> {saving ? "Recording receipt..." : "Generate cash receipt"}
+              <FiPlus aria-hidden="true" className="h-4 w-4" /> {saving ? "Recording receipt..." : documentLabel === "RECEIVING_RECEIPT" ? "Generate receiving receipt" : "Generate cash receipt"}
             </button>
           </div>
         </form>
@@ -394,7 +407,7 @@ export default function StandaloneCashReceiptsPage() {
               <tbody className="divide-y divide-slate-100">
                 {receipts.map((receipt) => (
                   <tr key={receipt.id}>
-                    <td className="whitespace-nowrap px-5 py-3"><p className="font-semibold text-slate-900">{receipt.receiptNumber}</p><p className="mt-1 text-xs text-slate-500">{formatDashboardDate(receipt.receiptDate)}</p></td>
+                    <td className="whitespace-nowrap px-5 py-3"><p className="font-semibold text-slate-900">{receipt.receiptNumber}</p><p className="mt-1 text-xs text-slate-500">{receipt.documentLabel === "RECEIVING_RECEIPT" ? "Receiving Receipt" : "Cash Receipt"}</p><p className="mt-1 text-xs text-slate-500">{formatDashboardDate(receipt.receiptDate)}</p></td>
                     <td className="px-5 py-3 font-medium text-slate-900">{receipt.customerName}</td>
                     <td className="px-5 py-3 text-right"><button type="button" onClick={() => void handleDownload(receipt)} disabled={downloadingId === receipt.id} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 text-xs font-semibold text-slate-700 hover:border-blue-900 hover:text-blue-900 disabled:opacity-60"><FiDownload aria-hidden="true" className="h-3.5 w-3.5" />{downloadingId === receipt.id ? "Loading" : "Download"}</button></td>
                   </tr>

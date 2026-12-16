@@ -2,13 +2,14 @@ import mongoose from "mongoose";
 import { AuditLog } from "../../models/auditLog.model.js";
 import { Branch } from "../../models/branch.model.js";
 import { BusinessAccount } from "../../models/businessAccount.model.js";
-import { CashReceipt } from "../../models/cashReceipt.model.js";
+import { CashReceipt, cashReceiptDocumentLabelValues, type CashReceiptDocumentLabel } from "../../models/cashReceipt.model.js";
 import { User } from "../../models/user.model.js";
 import { notifyActiveAdmins, notifyOperationsStaff } from "../portalNotification.service.js";
 import { getTenantContext, getTenantIdForWrite } from "../tenantScope.service.js";
 
 export type StandaloneCashReceiptInput = {
   idempotencyKey: string;
+  documentLabel?: CashReceiptDocumentLabel;
   // Omitted for walk-in/manual receipts. Account-based receipts keep the id so
   // the receipt remains linked to the customer's ledger identity.
   businessAccountId?: mongoose.Types.ObjectId | null;
@@ -47,6 +48,7 @@ function sameReceiptRequest(
   resolved: ResolvedStandaloneDetails
 ) {
   return (receipt.businessAccountId ? String(receipt.businessAccountId) : "") === resolved.businessAccountId
+    && (receipt.documentLabel ?? "CASH_RECEIPT") === (input.documentLabel ?? "CASH_RECEIPT")
     && String(receipt.branchId) === resolved.branchId
     && receipt.customerNameSnapshot === input.customerName.trim()
     && receipt.gstinSnapshot === resolved.gstin
@@ -63,6 +65,8 @@ function sameReceiptRequest(
 }
 
 export async function createStandaloneCashReceipt(input: StandaloneCashReceiptInput) {
+  const documentLabel = input.documentLabel ?? "CASH_RECEIPT";
+  if (!cashReceiptDocumentLabelValues.includes(documentLabel)) throw new Error("Choose a valid receipt label.");
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) throw new Error("Enter a valid amount received.");
   if (input.pieces !== undefined && (!Number.isSafeInteger(input.pieces) || input.pieces < 1)) throw new Error("Enter a valid shipment pieces count.");
   if (input.weightKg !== undefined && (!Number.isFinite(input.weightKg) || input.weightKg < 0)) throw new Error("Enter a valid shipment weight.");
@@ -151,6 +155,7 @@ export async function createStandaloneCashReceipt(input: StandaloneCashReceiptIn
         tenantId,
         receiptNumber: `CR-${receiptDateKey.replaceAll("-", "")}-${receiptId.toString().slice(-8).toUpperCase()}`,
         receiptType: "STANDALONE",
+        documentLabel,
         standaloneIdempotencyKey: input.idempotencyKey.trim(),
         status: "FINALIZED",
         customerType: input.businessAccountId ? "BUSINESS" : "INDIVIDUAL",
@@ -201,7 +206,8 @@ export async function createStandaloneCashReceipt(input: StandaloneCashReceiptIn
           businessAccountId: input.businessAccountId ?? null,
           branchId: input.branchId,
           amountMinor: input.amountMinor,
-          standalone: true
+          standalone: true,
+          documentLabel
         }
       }], { session });
     });
@@ -221,18 +227,20 @@ export async function createStandaloneCashReceipt(input: StandaloneCashReceiptIn
   const finalizedReceipt = receipt as unknown as InstanceType<typeof CashReceipt> | null;
   if (!finalizedReceipt) throw new Error("Cash receipt could not be created.");
 
+  const receivingReceipt = finalizedReceipt.documentLabel === "RECEIVING_RECEIPT";
+  const documentTitle = receivingReceipt ? "Receiving receipt" : "Cash receipt";
   const attachmentRefs = [{
     kind: "CASH_RECEIPT_PDF" as const,
     refId: finalizedReceipt._id as mongoose.Types.ObjectId,
-    filename: `CASH-RECEIPT-${finalizedReceipt.receiptNumber}.pdf`
+    filename: `${receivingReceipt ? "RECEIVING-RECEIPT" : "CASH-RECEIPT"}-${finalizedReceipt.receiptNumber}.pdf`
   }];
   const notice = {
     type: "CASH_RECEIPT_AVAILABLE" as const,
-    title: "Standalone cash receipt recorded",
-    message: `Cash receipt ${finalizedReceipt.receiptNumber} for INR ${(finalizedReceipt.totalReceivedMinor / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} was recorded by ${staffName}.`,
+    title: `Standalone ${documentTitle.toLowerCase()} recorded`,
+    message: `${documentTitle} ${finalizedReceipt.receiptNumber} for INR ${(finalizedReceipt.totalReceivedMinor / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} was recorded by ${staffName}.`,
     href: "/dashboard/cash-receipts",
     businessAccountId: finalizedReceipt.businessAccountId ?? null,
-    metadata: { cashReceiptId: String(finalizedReceipt._id), receiptNumber: finalizedReceipt.receiptNumber, standalone: true }
+    metadata: { cashReceiptId: String(finalizedReceipt._id), receiptNumber: finalizedReceipt.receiptNumber, standalone: true, documentLabel }
   };
   await Promise.allSettled([
     notifyOperationsStaff({ ...notice, idempotencyKey: `STANDALONE_CASH_RECEIPT:${String(finalizedReceipt._id)}:OPS`, email: { attachmentRefs } }),

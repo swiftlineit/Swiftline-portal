@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import mongoose, { type QueryFilter } from "mongoose";
 import { z } from "zod";
 import { canAccessBranch, allowedBranchIds } from "../middleware/branchAccess.middleware.js";
-import { CashReceipt } from "../models/cashReceipt.model.js";
+import { CashReceipt, cashReceiptDocumentLabelValues } from "../models/cashReceipt.model.js";
 import type { ICashReceipt } from "../models/cashReceipt.model.js";
 import { BusinessAccount } from "../models/businessAccount.model.js";
 import { renderCashReceiptPdf } from "../services/cashReceiptPdf.service.js";
@@ -13,6 +13,7 @@ import { serializeCashReceipt } from "./cashReceipt.controller.js";
 type CashReceiptFilter = QueryFilter<ICashReceipt>;
 
 const createSchema = z.object({
+  documentLabel: z.enum(cashReceiptDocumentLabelValues).default("CASH_RECEIPT"),
   // Manual receipts omit the account; the branch is still required because
   // every standalone receipt is scoped to the branch that collected the cash.
   businessAccountId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value), "Select a valid business account.").optional(),
@@ -114,6 +115,7 @@ export async function createStandaloneCashReceiptHandler(request: Request, respo
   try {
     const result = await createStandaloneCashReceipt({
       idempotencyKey,
+      documentLabel: parsed.data.documentLabel,
       ...(businessAccountId ? { businessAccountId } : {}),
       branchId,
       staffUserId,
@@ -154,7 +156,8 @@ export async function downloadStandaloneCashReceiptPdf(request: Request, respons
   if (!receipt || !canAccessBranch(request, receipt.branchId)) return response.status(404).json({ success: false, message: "Cash receipt not found." });
   const pdf = await renderCashReceiptPdf(receipt);
   response.setHeader("Content-Type", "application/pdf");
-  response.setHeader("Content-Disposition", `inline; filename="cash-receipt-${receipt.receiptNumber}.pdf"`);
+  const filenamePrefix = receipt.documentLabel === "RECEIVING_RECEIPT" ? "receiving-receipt" : "cash-receipt";
+  response.setHeader("Content-Disposition", `inline; filename="${filenamePrefix}-${receipt.receiptNumber}.pdf"`);
   response.setHeader("Cache-Control", "private, no-store");
   return response.status(200).send(pdf);
 }
@@ -171,7 +174,7 @@ export async function exportStandaloneCashReceipts(request: Request, response: R
     ...(Object.keys(dateRange).length ? { receiptDate: dateRange as CashReceiptFilter["receiptDate"] } : {})
   };
   const receipts = await CashReceipt.find(filters).sort({ receiptDate: -1, createdAt: -1 }).limit(10_000).lean().exec();
-  const fields = ["Receipt", "Date", "Business account", "Received from", "Phone", "Amount INR", "Payment reference", "Destination", "Service", "Pieces", "Weight kg", "Recorded by"];
+  const fields = ["Receipt", "Date", "Business account", "Received from", "Phone", "Amount INR", "Payment reference", "Destination", "Service", "Pieces", "Weight kg", "Recorded by", "Receipt label"];
   const escape = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
   const rows = receipts.map((receipt) => [
     receipt.receiptNumber,
@@ -185,7 +188,8 @@ export async function exportStandaloneCashReceipts(request: Request, response: R
     receipt.serviceSnapshot,
     receipt.piecesSnapshot,
     receipt.weightKgSnapshot,
-    receipt.createdByNameSnapshot
+    receipt.createdByNameSnapshot,
+    receipt.documentLabel === "RECEIVING_RECEIPT" ? "Receiving Receipt" : "Cash Receipt"
   ]);
   const csv = [fields, ...rows].map((row) => row.map(escape).join(",")).join("\r\n");
   response.setHeader("Content-Type", "text/csv; charset=utf-8");

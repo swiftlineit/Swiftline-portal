@@ -1,10 +1,13 @@
 import { apiUrl } from "@/lib/api";
 import { getAccessToken, refreshAccessToken } from "@/lib/auth";
 
+export type CashReceiptDocumentLabel = "CASH_RECEIPT" | "RECEIVING_RECEIPT";
+
 export type StandaloneCashReceipt = {
   id: string;
   receiptNumber: string;
   receiptType: "STANDALONE";
+  documentLabel?: CashReceiptDocumentLabel;
   status: "FINALIZED";
   businessAccountId: string | null;
   branchId: string;
@@ -74,6 +77,7 @@ export async function listStandaloneCashReceipts(input: { from?: string; to?: st
 
 export async function createStandaloneCashReceipt(input: {
   idempotencyKey: string;
+  documentLabel?: CashReceiptDocumentLabel;
   businessAccountId?: string;
   branchId: string;
   customerName: string;
@@ -115,7 +119,8 @@ async function download(path: string, filename: string) {
 }
 
 export function downloadStandaloneCashReceipt(receipt: StandaloneCashReceipt) {
-  return download(`/api/v1/cash-receipts/${encodeURIComponent(receipt.id)}/pdf`, `CASH-RECEIPT-${receipt.receiptNumber}.pdf`);
+  const prefix = receipt.documentLabel === "RECEIVING_RECEIPT" ? "RECEIVING-RECEIPT" : "CASH-RECEIPT";
+  return download(`/api/v1/cash-receipts/${encodeURIComponent(receipt.id)}/pdf`, `${prefix}-${receipt.receiptNumber}.pdf`);
 }
 
 export function exportStandaloneCashReceipts(input: { from?: string; to?: string }) {

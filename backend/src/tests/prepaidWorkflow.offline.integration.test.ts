@@ -52,6 +52,8 @@ import { reserveShipmentBookingCharge } from "../services/shipmentBookingBilling
 import { createLabelForShipmentDraft } from "../services/dpdShipment.service.js";
 import { saveCashReceiptDraft, finalizeCashReceiptForBooking } from "../services/prepaid/cashReceipts.service.js";
 import { createStandaloneCashReceipt } from "../services/prepaid/standaloneCashReceipts.service.js";
+import { serializeCashReceipt } from "../controllers/cashReceipt.controller.js";
+import { createStandaloneCashReceiptHandler, downloadStandaloneCashReceiptPdf, exportStandaloneCashReceipts, listStandaloneCashReceipts } from "../controllers/standaloneCashReceipt.controller.js";
 import { buildPricingHash } from "../services/shipmentCostEstimate.service.js";
 import { buildPricingInputFromDraft, calculateShipmentPricingEstimate } from "../services/shipmentPricing.service.js";
 import type { ShipmentPricingEstimate } from "../services/shipmentPricing.service.js";
@@ -802,6 +804,7 @@ test("standalone cash receipts support manual entry with an editable phone numbe
   assert.equal(first.receipt.businessAccountId ?? null, null);
   assert.equal(first.receipt.accountIdSnapshot, "");
   assert.equal(first.receipt.businessMobileNumberSnapshot, "+91 98765 43210");
+  assert.equal(first.receipt.documentLabel, "CASH_RECEIPT");
 
   const duplicate = await createStandaloneCashReceipt(input);
   assert.equal(duplicate.created, false);
@@ -813,6 +816,70 @@ test("standalone cash receipts support manual entry with an editable phone numbe
     () => createStandaloneCashReceipt({ ...input, mobileNumber: "+91 11111 11111" }),
     /already used for different details/
   );
+  await assert.rejects(
+    () => createStandaloneCashReceipt({ ...input, documentLabel: "RECEIVING_RECEIPT" }),
+    /already used for different details/
+  );
+  const explicitCashRetry = await createStandaloneCashReceipt({ ...input, documentLabel: "CASH_RECEIPT" });
+  assert.equal(explicitCashRetry.created, false);
+  await CashReceipt.collection.updateOne({ _id: first.receipt._id }, { $unset: { documentLabel: "" } });
+  const legacyRetry = await createStandaloneCashReceipt(input);
+  assert.equal(legacyRetry.created, false);
+  assert.equal(serializeCashReceipt(legacyRetry.receipt).documentLabel, "CASH_RECEIPT");
+}));
+
+test("standalone receiving receipts persist their label across retries, listing, export and PDF downloads", () => root(async () => {
+  await bookingFixture();
+  const input = {
+    idempotencyKey: `receiving-receipt-${crypto.randomUUID()}`,
+    documentLabel: "RECEIVING_RECEIPT" as const,
+    branchId, staffUserId: staffId, customerName: "Receiving Customer",
+    receiptDate: new Date("2026-12-16T12:00:00+05:30"),
+    amountMinor: 12_345, paymentReference: "CASH-RECEIVING-1"
+  };
+  const request = {
+    user: { _id: staffId, role: "admin" }, query: { from: "2026-12-16", to: "2026-12-16" },
+    body: { documentLabel: input.documentLabel, branchId: String(branchId), customerName: input.customerName,
+      receiptDate: "2026-12-16", amountMinor: input.amountMinor, paymentReference: input.paymentReference },
+    header: (name: string) => name === "Idempotency-Key" ? input.idempotencyKey : undefined,
+    params: {}
+  } as unknown as Request;
+  const created = responseRecorder();
+  await createStandaloneCashReceiptHandler(request, created.response);
+  assert.equal(created.status(), 201);
+  const stored = await CashReceipt.findById(created.body().receipt.id).orFail().exec();
+  assert.equal(stored.documentLabel, "RECEIVING_RECEIPT");
+  assert.equal(serializeCashReceipt(stored).documentLabel, "RECEIVING_RECEIPT");
+  const duplicate = await createStandaloneCashReceipt(input);
+  assert.equal(duplicate.created, false);
+  assert.equal(String(duplicate.receipt._id), String(stored._id));
+  await assert.rejects(() => createStandaloneCashReceipt({ ...input, documentLabel: "CASH_RECEIPT" }), /already used for different details/);
+
+  const audit = await AuditLog.findOne({ entityId: stored._id, action: "STANDALONE_CASH_RECEIPT_CREATED" }).lean().exec();
+  assert.equal(audit?.metadata?.documentLabel, "RECEIVING_RECEIPT");
+  request.params.receiptId = String(stored._id);
+  const listed = responseRecorder();
+  await listStandaloneCashReceipts(request, listed.response);
+  assert.ok(listed.body().receipts.some((item: { id: string; documentLabel: string }) => item.id === String(stored._id) && item.documentLabel === "RECEIVING_RECEIPT"));
+  const exported = responseRecorder();
+  await exportStandaloneCashReceipts(request, exported.response);
+  assert.match(exported.body(), /Receiving Receipt/);
+  const downloaded = responseRecorder();
+  await downloadStandaloneCashReceiptPdf(request, downloaded.response);
+  assert.equal(downloaded.status(), 200);
+  assert.equal(downloaded.body().subarray(0, 5).toString(), "%PDF-");
+
+  const branchDenied = responseRecorder();
+  await downloadStandaloneCashReceiptPdf({ ...request, user: { _id: staffId, role: "operations", assignedBranches: [] } } as unknown as Request, branchDenied.response);
+  assert.equal(branchDenied.status(), 404);
+  const tenantDenied = responseRecorder();
+  await runWithTenantContext({ tenantId: new mongoose.Types.ObjectId(), kind: "SWIFTLINE" }, () => downloadStandaloneCashReceiptPdf(request, tenantDenied.response));
+  assert.equal(tenantDenied.status(), 404);
+
+  const rejected = responseRecorder();
+  await createStandaloneCashReceiptHandler({ ...request, body: { ...request.body, documentLabel: "INVALID" } } as Request, rejected.response);
+  assert.equal(rejected.status(), 400);
+  assert.ok(rejected.body().errors.documentLabel);
 }));
 
 test("direct payment refunds are cumulative, idempotent and reject over-refunds", () => root(async () => {

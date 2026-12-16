@@ -38,6 +38,7 @@ export function serializeCashReceipt(receipt: InstanceType<typeof CashReceipt>) 
     id: String(receipt._id),
     receiptNumber: receipt.receiptNumber,
     receiptType: receipt.receiptType ?? "SHIPMENT",
+    documentLabel: receipt.documentLabel ?? "CASH_RECEIPT",
     status: receipt.status,
     customerType: receipt.customerType,
     // Manual standalone receipts have no linked account.
