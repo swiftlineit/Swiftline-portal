@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { isHistoricalWalletBooking, HistoricalRefundReviewError } from "./walletCutover.service.js";
 import { PublicShipmentPayment } from "../../models/publicShipmentPayment.model.js";
 import { ShipmentAmendment } from "../../models/shipmentAmendment.model.js";
 import { ShipmentCancellation, type CancellationGatewayRefundPlan } from "../../models/shipmentCancellation.model.js";
@@ -171,6 +172,7 @@ async function ensureDirectAllocationRefund(input: {
   shipmentDraftId: mongoose.Types.ObjectId;
   cancellationId: mongoose.Types.ObjectId;
   allocation: RefundAllocation;
+  reconcileOnly?: boolean;
 }) {
   const payment = await ShipmentDirectPayment.findOne({
     _id: input.allocation.paymentId,
@@ -193,6 +195,7 @@ async function ensureDirectAllocationRefund(input: {
   if (payment.status === "REFUND_PENDING" && payment.razorpayRefundAmountMinor !== input.allocation.amountMinor) {
     throw new Error("A different refund amount is already processing for a cancellation payment.");
   }
+  if (input.reconcileOnly && !payment.razorpayRefundId) throw new HistoricalRefundReviewError("The earlier refund has no gateway refund reference. Reconcile its outcome before any further payout; no new gateway refund was requested.");
   const baseStatus = payment.paymentPurpose === "SHIPMENT_AMENDMENT" ? "SETTLED" : "ALLOCATED";
   if (![baseStatus, "REFUND_PENDING"].includes(payment.status)) {
     throw new Error("A shipment payment is not in a refundable cancellation state.");
@@ -265,6 +268,7 @@ async function ensurePublicAllocationRefund(input: {
   shipmentDraftId: mongoose.Types.ObjectId;
   cancellationId: mongoose.Types.ObjectId;
   allocation: RefundAllocation;
+  reconcileOnly?: boolean;
 }) {
   const payment = await PublicShipmentPayment.findOne({
     _id: input.allocation.paymentId,
@@ -286,6 +290,7 @@ async function ensurePublicAllocationRefund(input: {
     throw new Error("The public payment is not in a refundable cancellation state.");
   }
 
+  if (input.reconcileOnly && !payment.razorpayRefundId) throw new HistoricalRefundReviewError("The earlier public refund has no gateway refund reference. Reconcile its outcome before any further payout.");
   const claim = await PublicShipmentPayment.updateOne(
     {
       _id: payment._id,
@@ -357,6 +362,11 @@ export async function ensureCancellationGatewayRefund(input: {
     throw new Error("The cancellation refund amount must be a non-negative integer minor-unit value.");
   }
   if (input.amountMinor === 0) return "COMPLETED";
+  const historical = await isHistoricalWalletBooking(input.shipmentDraftId);
+  if (historical) {
+    const cancellation = await ShipmentCancellation.findOne({ _id: input.cancellationId, shipmentDraftId: input.shipmentDraftId }).select("gatewayRefundPlan").lean().exec();
+    if (!cancellation?.gatewayRefundPlan) throw new HistoricalRefundReviewError("Historical booking refunds use recorded UPI/bank payouts and staff verification. No new gateway refund will be started.");
+  }
 
   const funding = await ShipmentFunding.findOne({
     shipmentDraftId: input.shipmentDraftId,
@@ -374,8 +384,8 @@ export async function ensureCancellationGatewayRefund(input: {
   });
   for (const allocation of plan.allocations) {
     const result = allocation.source === "DIRECT_RAZORPAY"
-      ? await ensureDirectAllocationRefund({ ...input, allocation })
-      : await ensurePublicAllocationRefund({ ...input, allocation });
+      ? await ensureDirectAllocationRefund({ ...input, allocation, reconcileOnly: historical })
+      : await ensurePublicAllocationRefund({ ...input, allocation, reconcileOnly: historical });
     if (result === "PENDING") return "PENDING";
   }
   return "COMPLETED";

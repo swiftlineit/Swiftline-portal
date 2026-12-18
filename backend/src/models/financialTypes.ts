@@ -4,6 +4,7 @@ export type PrepaidCurrency = (typeof prepaidCurrencyValues)[number];
 export const paymentSourceValues = [
   "BUSINESS_ACCOUNT",
   "BUSINESS_WALLET",
+  "BUSINESS_WALLET_QR",
   "DIRECT_RAZORPAY",
   "CASH_RECEIPT",
   "STATIC_QR",

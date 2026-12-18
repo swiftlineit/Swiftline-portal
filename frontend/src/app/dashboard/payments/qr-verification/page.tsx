@@ -5,14 +5,22 @@ type SearchParams = {
 };
 
 export default async function QrPaymentVerificationPage({
-  searchParams
+  searchParams,
 }: {
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
   return (
     <QrPaymentVerificationClient
-      initialQueue={params.queue === "refunds" ? "refunds" : "qr"}
+      initialQueue={
+        params.queue === "wallet"
+          ? "wallet"
+          : params.queue === "refunds"
+            ? "refunds"
+            : params.queue === "recoveries"
+              ? "recoveries"
+              : "qr"
+      }
     />
   );
 }

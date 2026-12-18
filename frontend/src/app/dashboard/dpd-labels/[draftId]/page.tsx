@@ -152,6 +152,7 @@ import {
   type CashReceiptDraft,
   type ShipmentQrPayment,
 } from "@/lib/shipmentPayments";
+import ShipmentPaymentSelector from "@/components/payments/ShipmentPaymentSelector";
 import { StaticQrPaymentDialog } from "@/components/payments/StaticQrPaymentDialog";
 
 type DpdShipmentResult = Awaited<ReturnType<typeof createShipment>>;
@@ -533,8 +534,9 @@ export default function DpdLabelDraftPage() {
     useState(false);
   const [result, setResult] = useState<DpdShipmentResult | null>(null);
   const [staffPaymentSource, setStaffPaymentSource] = useState<
-    "CASH_RECEIPT" | "STATIC_QR"
+    "CASH_RECEIPT" | "STATIC_QR" | "BUSINESS_WALLET" | "BUSINESS_WALLET_QR"
   >("STATIC_QR");
+  const [walletPaymentBlocked, setWalletPaymentBlocked] = useState(true);
   const [staffQrPayment, setStaffQrPayment] = useState<ShipmentQrPayment | null>(null);
   const [staffQrDialogOpen, setStaffQrDialogOpen] = useState(false);
   const [staffQrSkipDpdLabel, setStaffQrSkipDpdLabel] = useState(false);
@@ -1768,7 +1770,7 @@ export default function DpdLabelDraftPage() {
           return;
         }
         fundingReferenceId = submitted.id;
-      } else {
+      } else if (paymentSource === "CASH_RECEIPT") {
         if (isIndividual) {
           throw new Error(
             "Individual shipments must be paid by static QR before booking.",
@@ -1925,6 +1927,7 @@ export default function DpdLabelDraftPage() {
 
     setPendingAction("ADDRESS");
     try {
+      await flushDraftChanges();
       const data = await confirmAddress({
         shipmentDraftId: draft._id,
         decision: "KEEP_ENTERED",
@@ -2576,47 +2579,8 @@ export default function DpdLabelDraftPage() {
 
           <aside className="space-y-4 no-scrollbar xl:min-h-0 xl:overflow-y-auto xl:pr-2">
             <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              {draft ? (
-                <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-3">
-                  <div className="flex items-start gap-2">
-                    <div>
-                      <h3 className="text-xs font-semibold uppercase tracking-wide text-blue-950">
-                        Payment method
-                      </h3>
-                    </div>
-                  </div>
-
-                  <div
-                    className="mt-3 space-y-2"
-                    role="radiogroup"
-                    aria-label="Shipment payment method"
-                  >
-                    <label className={`flex cursor-pointer items-start gap-2 rounded-lg border bg-white px-3 py-2.5 ${staffPaymentSource === "STATIC_QR" ? "border-blue-700 ring-1 ring-blue-700" : "border-slate-200"}`}>
-                      <input type="radio" name="staff-shipment-payment" value="STATIC_QR" checked={staffPaymentSource === "STATIC_QR"} onChange={() => setStaffPaymentSource("STATIC_QR")} disabled={busy} className="mt-0.5 accent-blue-800" />
-                      <span>
-                        <span className="block text-xs font-semibold text-slate-950">UPI QR</span>
-                        <span className="mt-0.5 block text-[11px] text-slate-600">Show the branch QR, record the UTR, and book now</span>
-                      </span>
-                    </label>
-                    <label className={`flex cursor-pointer items-start gap-2 rounded-lg border bg-white px-3 py-2.5 ${staffPaymentSource === "CASH_RECEIPT" ? "border-blue-700 ring-1 ring-blue-700" : "border-slate-200"}`}>
-                      <input type="radio" name="staff-shipment-payment" value="CASH_RECEIPT" checked={staffPaymentSource === "CASH_RECEIPT"} onChange={() => void openCashReceiptModal()} disabled={busy} className="mt-0.5 accent-blue-800" />
-                      <span>
-                        <span className="block text-xs font-semibold text-slate-950">Cash received by Swiftline</span>
-                        <span className="mt-0.5 block text-[11px] text-slate-600">Use only after an offline payment has reached staff</span>
-                      </span>
-                    </label>
-                    {staffPaymentSource === "CASH_RECEIPT" ? (
-                      <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-950">
-                        The receipt form opens before booking. Cash receipts can only be recorded after staff has received the full shipment amount.
-                      </p>
-                    ) : null}
-                    {staffPaymentSource === "STATIC_QR" ? (
-                      <p className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs leading-5 text-blue-900">
-                        Customer pays INR {((costEstimate?.funding.totalPayableMinor ?? 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} to the branch QR. The shipment books immediately and waits for UTR verification.
-                      </p>
-                    ) : null}
-                  </div>
-                </div>
+              {draft && costEstimate ? (
+                <ShipmentPaymentSelector draftId={draft._id} business={draft.customerType === "BUSINESS"} amountMinor={costEstimate.funding.totalPayableMinor} value={staffPaymentSource} disabled={busy || Boolean(result)} allowCash onChange={(value) => { if (value === "CASH_RECEIPT") void openCashReceiptModal(); else setStaffPaymentSource(value); }} onWalletBlockedChange={setWalletPaymentBlocked} />
               ) : null}
               {isCurrentCountryPaused ? (
                 <div className="mb-3 rounded-xl border border-[#D71313]/20 bg-[#FFF1F1] px-3 py-2 text-xs font-semibold text-[#991B1B]">
@@ -2632,7 +2596,7 @@ export default function DpdLabelDraftPage() {
                     ? void openCashReceiptModal()
                     : void handleCreateLabel()
                 }
-                disabled={busy || isCurrentCountryPaused || Boolean(result)}
+                disabled={busy || isCurrentCountryPaused || Boolean(result) || (staffPaymentSource === "BUSINESS_WALLET" && walletPaymentBlocked)}
                 title={
                   isCurrentCountryPaused
                     ? "Booking paused for this destination"
@@ -2645,11 +2609,7 @@ export default function DpdLabelDraftPage() {
                   ? "Confirming payment..."
                   : pendingAction === "BOOKING"
                     ? "Creating..."
-                    : staffPaymentSource === "CASH_RECEIPT"
-                      ? "Book Using Cash Receipt"
-                      : staffPaymentSource === "STATIC_QR"
-                        ? "Pay by UPI QR & Book"
-                        : "Pay & Book Shipment"}
+                    : dpdLabelDestination ? "Book with DPD label" : "Book Shipment"}
               </button>
               {/* Staff-only by virtue of the page: admin and operations are the only
                   roles that reach it, and the server guards the booking route with the
@@ -2664,7 +2624,7 @@ export default function DpdLabelDraftPage() {
                       ? void openCashReceiptModal()
                       : void handleCreateLabel(undefined, true)
                   }
-                  disabled={busy || isCurrentCountryPaused || Boolean(result)}
+                  disabled={busy || isCurrentCountryPaused || Boolean(result) || (staffPaymentSource === "BUSINESS_WALLET" && walletPaymentBlocked)}
                   title={
                     isCurrentCountryPaused
                       ? "Booking paused for this destination"
@@ -2674,7 +2634,7 @@ export default function DpdLabelDraftPage() {
                 >
                   {pendingAction === "BOOKING_NO_DPD"
                     ? "Creating..."
-                    : "Book Without DPD Label"}
+                    : "Book without DPD label"}
                 </button>
               ) : null}
               {!result ? (

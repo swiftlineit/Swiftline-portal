@@ -27,6 +27,11 @@ const databaseName = `sl_shipment_cancellation_${Date.now()}`;
 before(async () => {
   await mongoose.connect(env.MONGODB_URI, { dbName: databaseName, family: 4, retryWrites: false });
   assert.equal(mongoose.connection.name, databaseName);
+  // Legacy-context tests still need a real tenant for the explicit wallet
+  // cutover lookup. No cutover marker is installed in these regression cases.
+  await mongoose.connection.collection("tenants").insertOne({
+    kind: "SWIFTLINE", status: "ACTIVE", companyName: "Cancellation test tenant", slug: "cancellation-test",
+  });
   await Promise.all([
     AuditLog.init(), BusinessAccount.init(), BusinessCreditAccount.init(), CancellationDocumentCounter.init(),
     CancellationFeeInvoice.init(), CreditBillingAdjustment.init(), CreditBillingStatement.init(),

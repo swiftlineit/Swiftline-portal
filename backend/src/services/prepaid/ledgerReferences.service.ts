@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { WalletTopUp } from "../../models/walletTopUp.model.js";
 import { ShipmentFunding } from "../../models/shipmentFunding.model.js";
 import { ShipmentAmendment } from "../../models/shipmentAmendment.model.js";
 import { ShipmentCancellation } from "../../models/shipmentCancellation.model.js";
@@ -11,6 +12,7 @@ import { CashReceipt } from "../../models/cashReceipt.model.js";
 
 export type LedgerDocument =
   | { kind: "INVOICE"; draftId: string; invoiceNumber?: string }
+  | { kind: "WALLET_TOP_UP"; receiptId: string; receiptNumber?: string }
   | { kind: "CASH_RECEIPT"; receiptId: string; receiptNumber?: string };
 
 type ReferenceRow = { referenceType?: string; referenceId?: unknown; shipmentDraftId?: unknown; cashReceiptId?: unknown };
@@ -64,11 +66,14 @@ export async function attachLedgerShipments<T extends ReferenceRow>(rows: T[], b
   const invoiceByDraft = new Map(invoices.map((invoice) => [String(invoice.shipmentDraftId), invoice.invoiceNumber]));
   const receiptById = new Map(receipts.map((receipt) => [String(receipt._id), receipt.receiptNumber]));
 
+  const topUps = await WalletTopUp.find({ businessAccountId, status: "APPROVED", _id: { $in: rows.filter(row => row.referenceType === "WALLET_TOP_UP" && mongoose.isValidObjectId(row.referenceId)).map(row => new mongoose.Types.ObjectId(String(row.referenceId))) } }).select("_id utr").lean().exec();
+  const topUpById = new Map(topUps.map(row => [String(row._id), row.utr]));
   return rows.map((row) => {
     const draftId = row.shipmentDraftId ? String(row.shipmentDraftId) : resolved.get(`${row.referenceType}:${String(row.referenceId)}`);
     // Link only to a shipment confirmed to belong to this account.
     const verifiedDraftId = draftId && numbers.has(draftId) ? draftId : null;
     const documents: LedgerDocument[] = [];
+    if (row.referenceType === "WALLET_TOP_UP" && topUpById.has(String(row.referenceId))) documents.push({ kind: "WALLET_TOP_UP", receiptId: String(row.referenceId), receiptNumber: topUpById.get(String(row.referenceId)) });
     if (verifiedDraftId && invoiceByDraft.has(verifiedDraftId)) documents.push({ kind: "INVOICE", draftId: verifiedDraftId, invoiceNumber: invoiceByDraft.get(verifiedDraftId) });
     const receiptId = row.cashReceiptId ? String(row.cashReceiptId) : "";
     if (receiptId && receiptById.has(receiptId)) documents.push({ kind: "CASH_RECEIPT", receiptId, receiptNumber: receiptById.get(receiptId) });

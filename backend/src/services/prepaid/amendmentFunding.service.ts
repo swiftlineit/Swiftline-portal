@@ -1,4 +1,7 @@
 import mongoose from "mongoose";
+import { isHistoricalWalletBooking, assertHistoricalRefundNotStarted } from "./walletCutover.service.js";
+import { WalletReservation } from "../../models/walletReservation.model.js";
+import { settleWalletReservation, walletRefundSplit, refundWallet } from "./wallet.service.js";
 import { ShipmentDirectPayment } from "../../models/shipmentDirectPayment.model.js";
 import { ShipmentAmendment } from "../../models/shipmentAmendment.model.js";
 import { ShipmentQrPayment } from "../../models/shipmentQrPayment.model.js";
@@ -157,6 +160,10 @@ export async function prepareAmendmentRefund(input: {
   if (!amendment) throw new AmendmentPaymentError(404, "Amendment not found.");
   if (input.amountMinor <= 0) return amendment;
   if (["REFUNDED", "CASH_REFUND_RECORDED"].includes(amendment.refundStatus)) return amendment;
+  if (await isHistoricalWalletBooking(amendment.shipmentDraftId)) {
+    await assertHistoricalRefundNotStarted(amendment.shipmentDraftId);
+    throw new AmendmentPaymentError(409, "Record the outgoing UPI/bank refund and verify it in Payment verification before approving this historical shipment reduction.", "MANUAL_REFUND_REQUIRED");
+  }
 
   const payment = await ShipmentDirectPayment.findOne({
     shipmentDraftId: amendment.shipmentDraftId,
@@ -299,7 +306,7 @@ export async function recordManualAmendmentRefund(input: {
 
 /**
  * Settles a secured increase or verifies that a reduction has already been
- * refunded. Approved amendments never create or consume wallet funds.
+ * refunded. Wallet holds and refunds settle in the amendment transaction.
  */
 export async function applyAmendmentPaymentMovement(input: {
   amendmentId: mongoose.Types.ObjectId;
@@ -319,7 +326,13 @@ export async function applyAmendmentPaymentMovement(input: {
       || !amendment.paymentReferenceId
     ) throw new AmendmentPaymentError(402, "A verified amendment payment is required before approval.");
 
-    if (amendment.paymentSource === "DIRECT_RAZORPAY") {
+    if (amendment.paymentSource === "BUSINESS_WALLET") {
+      const hold = await WalletReservation.findOne({ _id: amendment.paymentReferenceId,
+        businessAccountId: amendment.businessAccountId, shipmentDraftId: amendment.shipmentDraftId,
+        amendmentId: amendment._id, amountMinor: delta, status: "HELD" }).session(input.session).exec();
+      if (!hold) throw new AmendmentPaymentError(402, "The amendment wallet reservation could not be verified.");
+      await settleWalletReservation(hold._id as mongoose.Types.ObjectId, "COMPLETE", input.createdBy, input.session);
+    } else if (amendment.paymentSource === "DIRECT_RAZORPAY") {
       const payment = await ShipmentDirectPayment.findOne({
         _id: amendment.paymentReferenceId,
         shipmentDraftId: amendment.shipmentDraftId,
@@ -392,6 +405,17 @@ export async function applyAmendmentPaymentMovement(input: {
   }
 
   if (delta < 0) {
+    if (amendment.refundStatus === "CREDITED_TO_WALLET") return { paymentStatus: amendment.paymentStatus, refundStatus: amendment.refundStatus };
+    const split = await walletRefundSplit(amendment.shipmentDraftId, -delta, input.session);
+    if (split.externalMinor === 0 || amendment.refundStatus === "REFUND_VERIFIED") {
+      await refundWallet({ businessAccountId: amendment.businessAccountId, branchId: amendment.branchId,
+        shipmentDraftId: amendment.shipmentDraftId, amountMinor: split.walletMinor,
+        referenceId: amendment._id as mongoose.Types.ObjectId, purpose: "AMENDMENT", actor: input.createdBy, session: input.session });
+      if (split.externalMinor === 0 && split.walletMinor > 0) {
+        await ShipmentAmendment.updateOne({ _id: amendment._id }, { $set: { refundStatus: "CREDITED_TO_WALLET", refundCompletedAt: new Date() } }, { session: input.session }).exec();
+        return { paymentStatus: amendment.paymentStatus, refundStatus: "CREDITED_TO_WALLET" as const };
+      }
+    }
     if (amendment.refundStatus === "REFUND_PENDING" || amendment.refundStatus === "PENDING_VERIFICATION") {
       throw new AmendmentPaymentError(409, "The amendment refund is still processing. Approval will reopen after it completes.");
     }

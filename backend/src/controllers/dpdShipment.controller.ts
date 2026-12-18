@@ -1,3 +1,4 @@
+import { WalletError } from "../services/prepaid/wallet.service.js";
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
@@ -186,7 +187,7 @@ const operationsScanSchema = z.object({
 // accepted price to check against.
 const acceptedPricingSchema = z.object({
   acceptedPricingHash: z.string().trim().min(1).max(128).optional(),
-  paymentSource: z.enum(["DIRECT_RAZORPAY", "CASH_RECEIPT", "STATIC_QR"]).optional(),
+  paymentSource: z.enum(["BUSINESS_WALLET", "BUSINESS_WALLET_QR", "DIRECT_RAZORPAY", "CASH_RECEIPT", "STATIC_QR"]).optional(),
   fundingReferenceId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value), "Select a valid payment.").optional(),
   // Set only after the booker has been shown a DPD failure and chosen to go
   // ahead without the carrier label. Never defaulted true.
@@ -918,6 +919,7 @@ export async function createShipment(
       });
     }
 
+    if (error instanceof WalletError) return response.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
     if (error instanceof DpdShipmentServiceError) {
       return response.status(error.statusCode).json({
         success: false,

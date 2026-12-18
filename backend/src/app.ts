@@ -1,3 +1,4 @@
+import { walletRouter } from "./routes/wallet.routes.js";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
@@ -173,6 +174,7 @@ app.use("/api/v1/dpd-shipments", dpdShipmentRouter);
 app.use("/api/v1/shipment-imports", shipmentImportRouter);
 app.use("/api/v1/shipment-drafts", shipmentDraftRouter);
 app.use("/api/v1/payment-verification", paymentVerificationRouter);
+app.use("/api/v1/wallet", walletRouter);
 app.use("/api/v1/refund-verification", refundPayoutRouter);
 app.use("/api/v1/shipment-amendments", shipmentAmendmentRouter);
 app.use("/api/v1/shipment-cancellations", shipmentCancellationRouter);

@@ -6,7 +6,7 @@ import { FiCheckCircle, FiClock, FiFileText, FiMapPin, FiPackage, FiTruck, FiChe
 import { BsArrowCounterclockwise } from "react-icons/bs";
 import { toast } from "react-toastify";
 import { DashboardLoading } from "@/components/DashboardShell";
-import ShipmentAmendmentPanel from "@/components/shipments/ShipmentAmendmentPanel";
+import ShipmentAmendmentPanel, { type AmendmentPaymentResult } from "@/components/shipments/ShipmentAmendmentPanel";
 import ShipmentCancellationPanel from "@/components/shipments/ShipmentCancellationPanel";
 import CashReceiptCard from "@/components/shipments/CashReceiptCard";
 import ShipmentChargeVerificationPanel from "@/components/shipments/ShipmentChargeVerificationPanel";
@@ -258,7 +258,7 @@ export default function AdminShipmentDetailsPage() {
   const [actionAt, setActionAt] = useState("");
   const [amendmentBusy, setAmendmentBusy] = useState(false);
   const [amendmentQr, setAmendmentQr] = useState<ShipmentAmendment | null>(null);
-  const amendmentQrResult = useRef<((submitted: boolean) => void) | null>(null);
+  const amendmentQrResult = useRef<((submitted: AmendmentPaymentResult) => void) | null>(null);
   const [chargeVerified, setChargeVerified] = useState(false);
   const [cancellationBusy, setCancellationBusy] = useState(false);
   const [cancellationError, setCancellationError] = useState("");
@@ -547,7 +547,7 @@ export default function AdminShipmentDetailsPage() {
     };
   }
 
-  function handleSecureAmendmentPayment(amendment: ShipmentAmendment): Promise<boolean> {
+  function handleSecureAmendmentPayment(amendment: ShipmentAmendment): Promise<AmendmentPaymentResult> {
     setActionFeedback(null);
     setAmendmentQr(amendment);
     return new Promise((resolve) => {
@@ -555,7 +555,7 @@ export default function AdminShipmentDetailsPage() {
     });
   }
 
-  function finishAmendmentQr(submitted: boolean) {
+  function finishAmendmentQr(submitted: AmendmentPaymentResult) {
     setAmendmentQr(null);
     const resolve = amendmentQrResult.current;
     amendmentQrResult.current = null;
@@ -1347,13 +1347,18 @@ export default function AdminShipmentDetailsPage() {
       </div>
       <StaticQrPaymentDialog
         open={Boolean(amendmentQr)}
-        onClose={() => finishAmendmentQr(false)}
+        onClose={() => finishAmendmentQr("CANCELLED")}
         audience="staff"
         shipmentDraftId={params.draftId}
         pricingHash=""
         amendmentId={amendmentQr?.id}
+        amendmentAmountMinor={amendmentQr?.paymentAmountMinor}
+        onWalletSecured={() => {
+          finishAmendmentQr("WALLET_SECURED");
+          void loadShipment();
+        }}
         onSubmitted={() => {
-          finishAmendmentQr(true);
+          finishAmendmentQr("REFERENCE_SUBMITTED");
           void loadShipment();
         }}
       />

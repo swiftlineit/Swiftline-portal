@@ -1,4 +1,6 @@
 import mongoose from "mongoose";
+import { WalletReservation } from "../../models/walletReservation.model.js";
+import { reserveWallet, settleWalletReservation, assertWalletSpendingEnabled, WalletError } from "./wallet.service.js";
 import { CashAllocationEvent } from "../../models/cashAllocationEvent.model.js";
 import { CashReceipt } from "../../models/cashReceipt.model.js";
 import { PublicShipmentPayment } from "../../models/publicShipmentPayment.model.js";
@@ -76,11 +78,17 @@ async function createFundingAndCharge(input: {
   createdBy: mongoose.Types.ObjectId;
   session: mongoose.ClientSession;
   pendingVerification?: boolean;
+  walletPolicyVersion?: number;
+  walletAmountMinor?: number;
+  qrPaymentId?: mongoose.Types.ObjectId | null;
+  qrAmountMinor?: number;
+  chargePaymentSource?: string;
 }) {
   const amountMinor = toMinor(input.pricing);
   const fundingStatus = input.pendingVerification ? "PENDING_VERIFICATION" as const : "SECURED" as const;
   const chargeStatus = input.pendingVerification ? "PENDING_VERIFICATION" as const : "RESERVED" as const;
   const fundingFields = {
+    walletPolicyVersion: input.walletPolicyVersion ?? 0,
     businessAccountId: input.draft.businessAccountId,
     branchId: input.draft.branchId,
     shipmentDraftId: input.draft._id,
@@ -88,6 +96,9 @@ async function createFundingAndCharge(input: {
     currency: "INR" as const,
     source: input.source,
     sourceReferenceId: input.sourceReferenceId ?? null,
+    walletAmountMinor: input.walletAmountMinor ?? (input.source === "BUSINESS_WALLET" ? amountMinor : 0),
+    qrPaymentId: input.qrPaymentId ?? null,
+    qrAmountMinor: input.qrAmountMinor ?? 0,
     pricingHash: input.pricingHash,
     pricingRevision: pricingRevision(input.draft),
     status: fundingStatus,
@@ -133,7 +144,7 @@ async function createFundingAndCharge(input: {
         dpdShipmentId: null,
         balanceReservationId: null,
         parcelCount: Math.max(input.draft.parcelList.length || input.draft.parcelCount || 1, 1),
-        paymentSource: sourcePaymentSource(input.source),
+        paymentSource: input.chargePaymentSource ?? sourcePaymentSource(input.source),
         customerChargeMinor: amountMinor,
         customerCurrency: "INR",
         customerChargeStatus: chargeStatus,
@@ -150,6 +161,112 @@ async function createFundingAndCharge(input: {
   ).exec();
 
   return funding;
+}
+
+/** Reserve a business-wallet portion and secure the exact QR remainder for one shipment. */
+export async function secureMixedWalletQrShipmentFunding(input: {
+  draft: ShipmentDraftDocument;
+  pricing: ShipmentPricingEstimate;
+  pricingHash: string;
+  qrPaymentId: mongoose.Types.ObjectId;
+  bookingAttemptId: string;
+  createdBy: mongoose.Types.ObjectId;
+}) {
+  assertWalletSpendingEnabled();
+  if (input.draft.customerType !== "BUSINESS") throw new WalletError("Wallet and QR split payments are available only for business accounts.", 400);
+  if (buildPricingHash(input.pricing) !== input.pricingHash) throw new WalletError("The shipment price changed. Review the current price.");
+  const amountMinor = toMinor(input.pricing);
+  const session = await mongoose.startSession();
+  try {
+    let funding: InstanceType<typeof ShipmentFunding> | null = null;
+    await session.withTransaction(async () => {
+      const payment = await ShipmentQrPayment.findOne({
+        _id: input.qrPaymentId,
+        shipmentDraftId: input.draft._id,
+        businessAccountId: input.draft.businessAccountId,
+        amountMinor: { $gt: 0 },
+        walletAmountMinor: { $gt: 0 },
+        shipmentTotalMinor: amountMinor,
+        status: "SUBMITTED",
+        isActive: true,
+        currency: "INR",
+        pricingHash: input.pricingHash,
+      }).session(session).exec();
+      if (!payment || payment.amountMinor + payment.walletAmountMinor !== amountMinor || payment.amountPaidMinor !== payment.amountMinor) {
+        throw new WalletError("The QR payment does not match the wallet and shipment total. Refresh payment details and retry.", 409, "MIXED_PAYMENT_AMOUNT_MISMATCH");
+      }
+      const existing = await ShipmentFunding.findOne({ shipmentDraftId: input.draft._id }).session(session).exec();
+      if (existing && existing.status !== "RELEASED") {
+        if (existing.source !== "BUSINESS_WALLET" || String(existing.qrPaymentId ?? "") !== String(payment._id) || existing.walletAmountMinor !== payment.walletAmountMinor || existing.amountMinor !== amountMinor) {
+          throw new WalletError("A different payment is already attached to this shipment.");
+        }
+        funding = existing;
+        return;
+      }
+      const reservation = await reserveWallet({
+        businessAccountId: input.draft.businessAccountId,
+        branchId: input.draft.branchId,
+        shipmentDraftId: input.draft._id as mongoose.Types.ObjectId,
+        amountMinor: payment.walletAmountMinor,
+        actor: input.createdBy,
+        session,
+      });
+      funding = await createFundingAndCharge({
+        draft: input.draft,
+        pricing: input.pricing,
+        pricingHash: input.pricingHash,
+        bookingAttemptId: input.bookingAttemptId,
+        createdBy: input.createdBy,
+        source: "BUSINESS_WALLET",
+        sourceReferenceId: reservation._id as mongoose.Types.ObjectId,
+        walletPolicyVersion: 1,
+        walletAmountMinor: payment.walletAmountMinor,
+        qrPaymentId: payment._id as mongoose.Types.ObjectId,
+        qrAmountMinor: payment.amountMinor,
+        chargePaymentSource: "BUSINESS_WALLET_QR",
+        pendingVerification: true,
+        session,
+      });
+    });
+    if (!funding) throw new WalletError("Shipment funding could not be secured.");
+    return funding;
+  } finally {
+    await session.endSession();
+  }
+}
+
+/** Reserve approved wallet funds inside the same transaction as funding and charge creation. */
+export async function secureWalletShipmentFunding(input: {
+  draft: ShipmentDraftDocument;
+  pricing: ShipmentPricingEstimate;
+  pricingHash: string;
+  bookingAttemptId: string;
+  createdBy: mongoose.Types.ObjectId;
+}) {
+  assertWalletSpendingEnabled();
+  if (input.draft.customerType !== "BUSINESS") throw new WalletError("Wallet payments are available only to business accounts.", 400);
+  if (buildPricingHash(input.pricing) !== input.pricingHash) throw new WalletError("The shipment price changed. Review the current price.");
+  const session = await mongoose.startSession();
+  try {
+    return await session.withTransaction(async () => {
+      const existing = await ShipmentFunding.findOne({ shipmentDraftId: input.draft._id }).session(session).exec();
+      if (existing && existing.status !== "RELEASED") {
+        if (existing.source !== "BUSINESS_WALLET" || existing.walletPolicyVersion !== 1) throw new WalletError("A different payment is already attached to this shipment.");
+        assertFundingMatches(existing, { ...input, amountMinor: toMinor(input.pricing), source: "BUSINESS_WALLET", sourceReferenceId: existing.sourceReferenceId });
+        return existing;
+      }
+      const reservation = await reserveWallet({
+        businessAccountId: input.draft.businessAccountId,
+        branchId: input.draft.branchId,
+        shipmentDraftId: input.draft._id as mongoose.Types.ObjectId,
+        amountMinor: toMinor(input.pricing), actor: input.createdBy, session
+      });
+      return createFundingAndCharge({
+        ...input, source: "BUSINESS_WALLET", walletPolicyVersion: 1,
+        sourceReferenceId: reservation._id as mongoose.Types.ObjectId, session
+      });
+    });
+  } finally { await session.endSession(); }
 }
 
 export async function securePaidShipmentFunding(input: {
@@ -279,7 +396,18 @@ export async function completeShipmentFunding(input: {
       // Booking a QR payment must not mark it paid. Attach the shipment so the
       // verification queue and invoice can find it, then leave the funding
       // pending until Operations approve the bank reference.
-      if (funding.status === "PENDING_VERIFICATION" || funding.source === "STATIC_QR") {
+      const hasPendingQr = funding.status === "PENDING_VERIFICATION" || funding.source === "STATIC_QR" || Boolean(funding.qrPaymentId);
+      if (funding.source === "BUSINESS_WALLET" && funding.walletPolicyVersion === 1) {
+        const walletAmountMinor = funding.walletAmountMinor || funding.amountMinor;
+        const hold = await WalletReservation.findOne({
+          _id: funding.sourceReferenceId, shipmentDraftId: funding.shipmentDraftId,
+          businessAccountId: funding.businessAccountId, branchId: funding.branchId,
+          amountMinor: walletAmountMinor, status: { $in: ["HELD", "COMPLETED"] }
+        }).session(session).exec();
+        if (!hold || !funding.sourceReferenceId) throw new WalletError("The booking wallet reservation could not be verified.");
+        if (hold.status === "HELD") await settleWalletReservation(funding.sourceReferenceId, "COMPLETE", input.createdBy, session);
+      }
+      if (hasPendingQr) {
         await ShipmentCharge.updateOne(
           { shipmentDraftId: input.shipmentDraftId },
           { $set: { dpdShipmentId: input.dpdShipmentId, customerChargeStatus: "PENDING_VERIFICATION" } },
@@ -330,7 +458,10 @@ export async function releaseShipmentFunding(input: {
         throw new Error("Completed or uncertain shipment funding requires an explicit reconciliation action.");
       }
 
-      if (funding.source === "CASH_RECEIPT" && funding.sourceReferenceId) {
+      if (funding.source === "BUSINESS_WALLET" && funding.walletPolicyVersion === 1) {
+        if (!funding.sourceReferenceId) throw new WalletError("The booking wallet reservation is missing. Review its funding before retrying.");
+        await settleWalletReservation(funding.sourceReferenceId, "RELEASE", input.createdBy, session);
+      } else if (funding.source === "CASH_RECEIPT" && funding.sourceReferenceId) {
         await CashAllocationEvent.create([{
           cashReceiptId: funding.sourceReferenceId,
           businessAccountId: funding.businessAccountId,
@@ -417,21 +548,34 @@ export async function completedShipmentDraftIds(
   const ids = [...new Set(shipmentDraftIds.map(String))].map((id) => new mongoose.Types.ObjectId(id));
   if (!ids.length) return completed;
   const [fundings, shipments] = await Promise.all([
-    ShipmentFunding.find({ shipmentDraftId: { $in: ids } }).select("shipmentDraftId status").session(session ?? null).lean().exec(),
+    ShipmentFunding.find({ shipmentDraftId: { $in: ids } }).select("shipmentDraftId status source sourceReferenceId qrPaymentId").session(session ?? null).lean().exec(),
     DpdShipment.find({ shipmentDraftId: { $in: ids } })
       .select("shipmentDraftId paymentSource labelPaymentPolicy")
       .session(session ?? null)
       .lean()
       .exec()
   ]);
-  const fundingByDraft = new Map(fundings.map((funding) => [String(funding.shipmentDraftId), funding.status]));
+  const submittedQrPayments = await ShipmentQrPayment.find({
+    shipmentDraftId: { $in: ids },
+    paymentPurpose: "SHIPMENT_BOOKING",
+    status: "SUBMITTED",
+    isActive: true
+  }).select("_id").session(session ?? null).lean().exec();
+  const submittedQrPaymentIds = new Set(submittedQrPayments.map((payment) => String(payment._id)));
+  const fundingByDraft = new Map(fundings.map((funding) => [String(funding.shipmentDraftId), funding]));
   const shipmentByDraft = new Map(shipments.map((shipment) => [String(shipment.shipmentDraftId), shipment]));
   const legacyCandidateIds = ids.filter((id) => {
     const key = String(id);
     if (fundingByDraft.has(key)) {
-      // Pending verification is allowed to move through operations with a
-      // visible flag; it is not treated as settled for reporting.
-      if (["COMPLETED", "PENDING_VERIFICATION"].includes(fundingByDraft.get(key) ?? "")) completed.add(key);
+      // A submitted booking QR lets operations proceed while it is visibly
+      // awaiting staff verification. It is not treated as financially settled.
+      const funding = fundingByDraft.get(key);
+      if (funding?.status === "COMPLETED" || (
+        funding?.status === "PENDING_VERIFICATION" &&
+        submittedQrPaymentIds.has(String(
+          funding.source === "STATIC_QR" ? funding.sourceReferenceId : funding.qrPaymentId
+        ))
+      )) completed.add(key);
       return false;
     }
     const shipment = shipmentByDraft.get(key);
@@ -476,20 +620,32 @@ export async function isShipmentPaymentCompleted(shipmentDraftId: mongoose.Types
 }
 
 /**
- * Label access under the prepaid policy must be backed by the canonical
- * completed funding record. Unlike completedShipmentDraftIds, this deliberately
- * does not accept legacy invoice settlement as a fallback.
+ * Label/progress access must be backed by canonical funding. A linked, active
+ * booking QR submission is the sole pending-payment exception so operations
+ * can proceed before staff review; rejected payments move to REVIEW_REQUIRED.
+ * This never falls back to legacy invoice settlement.
  */
 export async function isShipmentFundingRecordCompleted(shipmentDraftId: mongoose.Types.ObjectId) {
   const funding = await ShipmentFunding.findOne({ shipmentDraftId })
-    .select("status source")
+    .select("status source sourceReferenceId qrPaymentId")
     .lean()
     .exec();
-  if (
-    !funding
-    || !["COMPLETED", "PENDING_VERIFICATION"].includes(funding.status)
-    || !RECOGNISED_FUNDING_SOURCES.includes(funding.source)
-  ) return false;
+  if (!funding || !RECOGNISED_FUNDING_SOURCES.includes(funding.source)) return false;
+  if (funding.status !== "COMPLETED") {
+    if (funding.status !== "PENDING_VERIFICATION") return false;
+    const qrPaymentId = funding.source === "STATIC_QR" ? funding.sourceReferenceId
+      : funding.source === "BUSINESS_WALLET" ? funding.qrPaymentId
+        : null;
+    if (!qrPaymentId) return false;
+    const submittedQrPayment = await ShipmentQrPayment.findOne({
+      _id: qrPaymentId,
+      shipmentDraftId,
+      paymentPurpose: "SHIPMENT_BOOKING",
+      status: "SUBMITTED",
+      isActive: true
+    }).select("_id").lean().exec();
+    if (!submittedQrPayment) return false;
+  }
 
   const pendingIncrease = await ShipmentAmendment.findOne({
     shipmentDraftId,

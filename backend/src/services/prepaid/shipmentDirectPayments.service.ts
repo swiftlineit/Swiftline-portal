@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { isHistoricalWalletBooking, HistoricalRefundReviewError } from "./walletCutover.service.js";
 import { DpdShipment } from "../../models/dpdShipment.model.js";
 import { ShipmentDirectPayment } from "../../models/shipmentDirectPayment.model.js";
 import type { ShipmentDirectPaymentPurpose } from "../../models/shipmentDirectPayment.model.js";
@@ -383,6 +384,9 @@ export async function refundCapturedShipmentDirectPayment(input: {
 }) {
   const intent = await ShipmentDirectPayment.findById(input.paymentIntentId).exec();
   if (!intent) throw new Error("Shipment payment intent was not found.");
+  if (await isHistoricalWalletBooking(intent.shipmentDraftId)) {
+    throw new HistoricalRefundReviewError("Use the recorded UPI/bank refund verification workflow for this historical booking. Reconcile an earlier gateway refund before recording a replacement payout.");
+  }
   const amountMinor = input.amountMinor ?? intent.amountMinor;
   assertPositiveMinor(amountMinor);
 

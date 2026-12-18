@@ -3,7 +3,12 @@ import { addTenantOwnership, type TenantOwnedFields } from "./plugins/tenantOwne
 import { User } from "./user.model.js";
 
 export type AuditAction =
+  | "WALLET_TOPUP_APPROVED"
+  | "WALLET_TOPUP_REJECTED"
+  | "WALLET_RECOVERY_RECORDED"
+  | "WALLET_RECOVERY_SETTLED"
   | "PREPAID_ZERO_OPENING_APPLIED"
+  | "STATIC_QR_WALLET_FRESH_START_APPLIED"
   | "OPERATOR_DRAFT_CREATED"
   | "OPERATOR_DRAFT_DELETED"
   | "OPERATOR_SLUG_CHANGED"
@@ -288,6 +293,8 @@ export type AuditAction =
   | "SALES_ENTRY_CREATED"
   | "SALES_ENTRY_CORRECTED";
 export type AuditEntityType =
+  | "WALLET_TOP_UP"
+  | "WALLET_RECOVERY"
   | "TENANT"
   | "TENANT_MEMBERSHIP"
   | "BRANCH"

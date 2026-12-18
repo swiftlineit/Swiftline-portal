@@ -3,6 +3,7 @@ import { setDateRangeParams, type DateRange } from "@/lib/dateRange";
 import { getAccessToken, refreshAccessToken } from "@/lib/auth";
 
 export type ShipmentCancellation = {
+  walletRefundableMinor?: number;
   id: string;
   shipmentDraftId: string;
   dpdShipmentId: string;
@@ -47,7 +48,7 @@ export type ShipmentCancellation = {
   shipmentReference?: string;
   consignee?: string;
   customerType?: "BUSINESS" | "INDIVIDUAL";
-  paymentSource?: "BUSINESS_ACCOUNT" | "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "CLIENT_PREPAID" | "ADMIN_DIRECT" | "PUBLIC_RAZORPAY" | "STATIC_QR" | "TEST" | "";
+  paymentSource?: "BUSINESS_WALLET" | "BUSINESS_ACCOUNT" | "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "CLIENT_PREPAID" | "ADMIN_DIRECT" | "PUBLIC_RAZORPAY" | "STATIC_QR" | "TEST" | "";
   branch?: { id: string; name: string; code: string } | null;
   businessAccount?: { id: string; accountId: string; companyName: string } | null;
 };
@@ -59,7 +60,7 @@ export function cancellationRefundLabel(status: ShipmentCancellation["paymentRef
       case "REJECTED":
         return "Refund record rejected - correction needed";
       case "CREDITED_TO_WALLET":
-      return "Historical wallet credit recorded";
+      return "Returned to business wallet";
     case "RAZORPAY_REFUNDED":
       return "Refunded to original payment method";
     case "CASH_REFUNDED":
@@ -72,6 +73,7 @@ export function cancellationRefundLabel(status: ShipmentCancellation["paymentRef
 }
 
 export type AdminShipmentCancellationPreview = {
+  walletRefundableMinor?: number;
   originalAmountMinor: number;
   taxTreatment: "GST_APPLICABLE" | "NO_GST";
   feeBaseMinor: number;

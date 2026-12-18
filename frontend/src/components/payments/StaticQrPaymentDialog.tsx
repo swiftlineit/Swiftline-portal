@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import WalletAmendmentOption from "./WalletAmendmentOption";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   FiCheckCircle,
   FiCopy,
@@ -40,10 +41,14 @@ export function StaticQrPaymentDialog(input: {
   shipmentDraftId: string;
   pricingHash: string;
   amendmentId?: string;
+  amendmentAmountMinor?: number;
+  useWallet?: boolean;
+  onWalletSecured?: () => void;
   onSubmitted: (payment: ShipmentQrPayment) => Promise<void> | void;
 }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [amountMinor, setAmountMinor] = useState(0);
+  const [walletAmountMinor, setWalletAmountMinor] = useState(0);
   const [serverPricingHash, setServerPricingHash] = useState(input.pricingHash);
   const [utr, setUtr] = useState("");
   const [amountPaid, setAmountPaid] = useState("");
@@ -65,12 +70,18 @@ export function StaticQrPaymentDialog(input: {
         : getShipmentQrPaymentOptions({
             audience: input.audience,
             shipmentDraftId: input.shipmentDraftId,
+            useWallet: input.useWallet,
           });
       load
         .then((data) => {
           if (!active) return;
           setAccounts(data.qrAccounts);
           setAmountMinor(data.amountMinor);
+          setWalletAmountMinor(
+            "walletAmountMinor" in data && typeof data.walletAmountMinor === "number"
+              ? data.walletAmountMinor
+              : 0,
+          );
           setServerPricingHash(data.pricingHash);
           setAmountPaid(
             String((data.payment?.amountPaidMinor ?? data.amountMinor) / 100),
@@ -92,14 +103,16 @@ export function StaticQrPaymentDialog(input: {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [input.open, input.audience, input.shipmentDraftId, input.amendmentId]);
+  }, [input.open, input.audience, input.shipmentDraftId, input.amendmentId, input.useWallet]);
 
   if (!input.open) return null;
 
   return (
     <QrSheet
+      alternative={input.amendmentId && input.onWalletSecured ? <WalletAmendmentOption draftId={input.shipmentDraftId} amendmentId={input.amendmentId} amountMinor={input.amendmentAmountMinor ?? amountMinor} onSecured={input.onWalletSecured} /> : undefined}
       accounts={accounts}
       amountMinor={amountMinor}
+      walletAmountMinor={walletAmountMinor}
       utr={utr}
       amountPaid={amountPaid}
       loading={loading}
@@ -126,6 +139,7 @@ export function StaticQrPaymentDialog(input: {
                 acceptedPricingHash: serverPricingHash,
                 utr,
                 amountPaidMinor: Math.round(Number(amountPaid) * 100),
+                useWallet: input.useWallet,
               });
           await input.onSubmitted(result.payment);
         } catch (caught) {
@@ -225,8 +239,10 @@ export function PublicStaticQrPaymentDialog(input: {
 }
 
 function QrSheet(input: {
+  alternative?: ReactNode;
   accounts: Account[];
   amountMinor: number;
+  walletAmountMinor?: number;
   utr: string;
   amountPaid: string;
   loading: boolean;
@@ -289,11 +305,10 @@ function QrSheet(input: {
               id="qr-payment-title"
               className="text-lg font-bold uppercase tracking-wide text-slate-950"
             >
-              Scan and pay
+              {input.alternative ? "Complete amendment payment" : "Scan and pay"}
             </h2>
             <p className="mt-1 text-sm leading-5 text-slate-600">
-              Scan with any UPI app, then enter the reference to confirm the
-              shipment.
+              {input.alternative ? "Complete payment below to send this amendment for staff review." : "Scan with any UPI app, then enter the reference to confirm the shipment."}
             </p>
           </div>
           <button
@@ -307,6 +322,7 @@ function QrSheet(input: {
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-6">
+          {input.alternative ? <div className="mb-4">{input.alternative}</div> : null}
           {input.loading ? (
             <div className="grid min-h-64 place-items-center text-sm font-semibold text-slate-500">
               <span className="inline-flex items-center gap-2">
@@ -354,6 +370,11 @@ function QrSheet(input: {
                         {money(input.amountMinor)}
                       </span>
                     </p>
+                    {input.walletAmountMinor ? (
+                      <p className="mt-1 text-xs font-medium text-slate-600">
+                        Wallet {money(input.walletAmountMinor)} + QR {money(input.amountMinor)}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               </div>

@@ -8,6 +8,7 @@ import { ShipmentAmendment } from "../models/shipmentAmendment.model.js";
 import { ShipmentDraft } from "../models/shipmentDraft.model.js";
 import { ShipmentFunding } from "../models/shipmentFunding.model.js";
 import { ShipmentInvoice } from "../models/shipmentInvoice.model.js";
+import { ShipmentQrPayment } from "../models/shipmentQrPayment.model.js";
 import { ShipmentManifest, type IShipmentManifest, type ShipmentManifestLineSnapshot } from "../models/shipmentManifest.model.js";
 import { ShipmentManifestCounter } from "../models/shipmentManifestCounter.model.js";
 import { classifyShipmentManifestIndexes } from "../scripts/migrateShipmentManifestReuseIndexes.js";
@@ -999,7 +1000,8 @@ function fundingQuery<T>(value: T) {
 }
 
 type ManifestFundingFixture = {
-  fundings?: Array<{ shipmentDraftId: mongoose.Types.ObjectId; status: string }>;
+  fundings?: Array<{ shipmentDraftId: mongoose.Types.ObjectId; status: string; source?: string; sourceReferenceId?: mongoose.Types.ObjectId | null; qrPaymentId?: mongoose.Types.ObjectId | null }>;
+  qrPayments?: Array<{ _id: mongoose.Types.ObjectId; shipmentDraftId: mongoose.Types.ObjectId }>;
   shipments?: Array<{ shipmentDraftId: mongoose.Types.ObjectId; paymentSource: string; labelPaymentPolicy?: string }>;
   invoices?: Array<{ shipmentDraftId: mongoose.Types.ObjectId; paymentStatus: string; creditOutstandingMinor: number }> | (() => never);
   amendments?: Array<{ shipmentDraftId: mongoose.Types.ObjectId }>;
@@ -1008,11 +1010,13 @@ type ManifestFundingFixture = {
 function stubManifestFunding(fixture: ManifestFundingFixture) {
   const originals = {
     fundingFind: ShipmentFunding.find,
+    qrPaymentFind: ShipmentQrPayment.find,
     shipmentFind: DpdShipment.find,
     invoiceFind: ShipmentInvoice.find,
     amendmentFind: ShipmentAmendment.find
   };
   (ShipmentFunding as any).find = () => fundingQuery(fixture.fundings ?? []);
+  (ShipmentQrPayment as any).find = () => fundingQuery(fixture.qrPayments ?? []);
   (DpdShipment as any).find = () => fundingQuery(fixture.shipments ?? []);
   (ShipmentInvoice as any).find = () => typeof fixture.invoices === "function"
     ? fixture.invoices()
@@ -1020,6 +1024,7 @@ function stubManifestFunding(fixture: ManifestFundingFixture) {
   (ShipmentAmendment as any).find = () => fundingQuery(fixture.amendments ?? []);
   return () => {
     (ShipmentFunding as any).find = originals.fundingFind;
+    (ShipmentQrPayment as any).find = originals.qrPaymentFind;
     (DpdShipment as any).find = originals.shipmentFind;
     (ShipmentInvoice as any).find = originals.invoiceFind;
     (ShipmentAmendment as any).find = originals.amendmentFind;
@@ -1171,6 +1176,42 @@ describe("manifest funding policy for pre-policy bookings", () => {
       await runWithTenantContext(context, async () => {
         const completed = await completedShipmentDraftIds([shipmentDraftId]);
         assert.equal(completed.has(String(shipmentDraftId)), true);
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("allows submitted mixed wallet and QR payment to progress before verification", async () => {
+    const shipmentDraftId = new mongoose.Types.ObjectId();
+    const qrPaymentId = new mongoose.Types.ObjectId();
+    const restore = stubManifestFunding({
+      fundings: [{ shipmentDraftId, status: "PENDING_VERIFICATION", source: "BUSINESS_WALLET", qrPaymentId }],
+      qrPayments: [{ _id: qrPaymentId, shipmentDraftId }],
+      shipments: [{ shipmentDraftId, paymentSource: "BUSINESS_WALLET_QR", labelPaymentPolicy: "PAYMENT_REQUIRED" }],
+      invoices: [{ shipmentDraftId, paymentStatus: "PENDING_VERIFICATION", creditOutstandingMinor: 0 }]
+    });
+    try {
+      await runWithTenantContext(context, async () => {
+        const eligible = await completedShipmentDraftIds([shipmentDraftId]);
+        assert.equal(eligible.has(String(shipmentDraftId)), true);
+      });
+    } finally {
+      restore();
+    }
+  });
+
+  it("keeps rejected wallet and QR funding blocked until recovery is complete", async () => {
+    const shipmentDraftId = new mongoose.Types.ObjectId();
+    const restore = stubManifestFunding({
+      fundings: [{ shipmentDraftId, status: "REVIEW_REQUIRED", source: "BUSINESS_WALLET" }],
+      shipments: [{ shipmentDraftId, paymentSource: "BUSINESS_WALLET_QR", labelPaymentPolicy: "PAYMENT_REQUIRED" }],
+      invoices: [{ shipmentDraftId, paymentStatus: "PENDING_VERIFICATION", creditOutstandingMinor: 0 }]
+    });
+    try {
+      await runWithTenantContext(context, async () => {
+        const eligible = await completedShipmentDraftIds([shipmentDraftId]);
+        assert.equal(eligible.has(String(shipmentDraftId)), false);
       });
     } finally {
       restore();

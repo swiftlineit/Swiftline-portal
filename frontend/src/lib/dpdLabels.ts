@@ -1,4 +1,5 @@
 import { apiUrl } from "@/lib/api";
+import { notifyWalletBalanceChanged } from "@/lib/wallet";
 import { setDateRangeParams, type DateRange } from "@/lib/dateRange";
 import { getAccessToken, refreshAccessToken } from "@/lib/auth";
 import type { CsbType } from "@/lib/csbType";
@@ -338,6 +339,7 @@ export type ShipmentAmendmentBillingAdjustment = {
 };
 
 export type ShipmentAmendmentFundingPreview = {
+  walletRefundMinor?: number;
   billingMode: "BUSINESS_ACCOUNT" | "DIRECT" | "TEST";
   previousAmountMinor: number;
   amendedAmountMinor: number;
@@ -416,7 +418,7 @@ export type ShipmentAmendment = {
   } | null;
   status: "AWAITING_PAYMENT" | "PENDING_VERIFICATION" | "PAYMENT_SECURED" | "REQUESTED" | "APPROVED" | "REJECTED" | "APPLIED";
   paymentStatus?: "NOT_REQUIRED" | "AWAITING_PAYMENT" | "PENDING_VERIFICATION" | "SECURED" | "COMPLETED" | "RELEASED";
-  paymentSource?: "" | "CASH_RECEIPT" | "DIRECT_RAZORPAY" | "STATIC_QR";
+  paymentSource?: "" | "CASH_RECEIPT" | "DIRECT_RAZORPAY" | "STATIC_QR" | "BUSINESS_WALLET" | "BUSINESS_WALLET_QR";
   paymentAmountMinor?: number;
   refundStatus?: "NOT_REQUIRED" | "REFUND_PENDING" | "PENDING_VERIFICATION" | "REFUND_VERIFIED" | "REFUNDED" | "CREDITED_TO_WALLET" | "CASH_REFUND_RECORDED";
   refundPayoutId?: string | null;
@@ -969,7 +971,7 @@ export async function createShipment(
   acceptedPricingHash?: string,
   skipDpdLabel?: boolean,
   payment?: {
-    paymentSource: "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR";
+    paymentSource: "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR" | "BUSINESS_WALLET" | "BUSINESS_WALLET_QR";
     fundingReferenceId?: string;
   }
 ) {
@@ -999,7 +1001,7 @@ export async function createShipment(
     if (dpdUnavailable) throw dpdUnavailable;
   }
 
-  return parseApiResponse<{
+  const result = await parseApiResponse<{
     success: true;
     reused: boolean;
     dpdShipment: {
@@ -1032,6 +1034,10 @@ export async function createShipment(
       status: "DRAFT" | "ISSUED";
     } | null;
   }>(response);
+  if (payment?.paymentSource === "BUSINESS_WALLET" || payment?.paymentSource === "BUSINESS_WALLET_QR") {
+    notifyWalletBalanceChanged();
+  }
+  return result;
 }
 
 export async function reconcileDpdShipmentDocuments(dpdShipmentId: string) {

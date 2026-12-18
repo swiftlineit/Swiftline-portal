@@ -13,6 +13,9 @@ import {
 import { toast } from "react-toastify";
 import { DashboardLoading } from "@/components/DashboardShell";
 import Pagination from "@/components/ui/Pagination";
+import WalletTopUpVerificationPanel from "@/components/payments/WalletTopUpVerificationPanel";
+import WalletRecoveryVerificationPanel from "@/components/payments/WalletRecoveryVerificationPanel";
+import { listWalletRecoveries, listWalletTopUps, type WalletTopUpCounts } from "@/lib/wallet";
 import { formatDashboardDateTime } from "@/lib/dateFormat";
 import { formatPaymentMoney } from "@/lib/paymentPresentation";
 import { OPERATIONS_AREA } from "@/lib/roles";
@@ -92,10 +95,10 @@ function statusCountClass(active: boolean) {
 export default function QrPaymentVerificationPage({
   initialQueue,
 }: {
-  initialQueue: "qr" | "refunds";
+  initialQueue: "qr" | "refunds" | "wallet" | "recoveries";
 }) {
   const { user, loading: userLoading } = useAdminUser(OPERATIONS_AREA);
-  const [queue, setQueue] = useState<"qr" | "refunds">(initialQueue);
+  const [queue, setQueue] = useState<"qr" | "refunds" | "wallet" | "recoveries">(initialQueue);
   const [tab, setTab] = useState<(typeof tabs)[number]["key"]>("SUBMITTED");
   const [qrPage, setQrPage] = useState(1);
   const [payments, setPayments] = useState<QrVerificationPayment[]>([]);
@@ -104,6 +107,16 @@ export default function QrPaymentVerificationPage({
     APPROVED: 0,
     REJECTED: 0,
   });
+  const [walletTab, setWalletTab] =
+    useState<(typeof tabs)[number]["key"]>("SUBMITTED");
+  const [walletCounts, setWalletCounts] = useState<WalletTopUpCounts | null>(
+    null,
+  );
+  const [walletRevision, setWalletRevision] = useState(0);
+  const [walletLoading, setWalletLoading] = useState(true);
+  const [recoveryCount, setRecoveryCount] = useState(0);
+  const [recoveryRevision, setRecoveryRevision] = useState(0);
+  const [recoveryLoading, setRecoveryLoading] = useState(true);
   const [refundTab, setRefundTab] = useState<
     (typeof refundTabs)[number]["key"]
   >("PENDING_VERIFICATION");
@@ -200,18 +213,69 @@ export default function QrPaymentVerificationPage({
     }
   }, []);
 
+  const loadQrCounts = useCallback(async () => {
+    try {
+      const data = await listQrPaymentVerification("SUBMITTED", 1, 1);
+      setCounts(data.counts);
+    } catch {
+      // Queue badges are secondary; opening the queue reports load errors.
+    }
+  }, []);
+
+  const loadWalletCounts = useCallback(async () => {
+    try {
+      const data = await listWalletTopUps("SUBMITTED", 1);
+      if (data.counts) setWalletCounts(data.counts);
+    } catch {
+      // Keep the last known counts without hiding another queue's table.
+    }
+  }, []);
+
+  const loadRecoveryCount = useCallback(async () => {
+    try {
+      const data = await listWalletRecoveries(1);
+      setRecoveryCount(data.total);
+    } catch {
+      // Recoveries report their own load errors when the queue is opened.
+    }
+  }, []);
+
   useEffect(() => {
     if (userLoading || !user) return;
     const timer = window.setTimeout(() => {
       if (queue === "qr") {
         void load(tab);
         void loadRefundCounts();
-      } else {
+        void loadWalletCounts();
+      } else if (queue === "refunds") {
         void loadRefunds(refundTab);
+        void loadQrCounts();
+        void loadWalletCounts();
+        void loadRecoveryCount();
+      } else if (queue === "recoveries") {
+        void loadQrCounts();
+        void loadRefundCounts();
+        void loadWalletCounts();
+      } else {
+        void loadQrCounts();
+        void loadRefundCounts();
+        void loadRecoveryCount();
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [load, loadRefunds, loadRefundCounts, queue, refundTab, tab, user, userLoading]);
+  }, [
+    load,
+    loadRefunds,
+    loadRefundCounts,
+    loadQrCounts,
+    loadWalletCounts,
+    loadRecoveryCount,
+    queue,
+    refundTab,
+    tab,
+    user,
+    userLoading,
+  ]);
 
   const eligibleIds = payments
     .filter((payment) => payment.status === "SUBMITTED")
@@ -240,7 +304,8 @@ export default function QrPaymentVerificationPage({
     setSelectedRefundIds([]);
   }
 
-  function changeQueue(nextQueue: "qr" | "refunds") {
+  function changeQueue(nextQueue: "qr" | "refunds" | "wallet" | "recoveries") {
+    if (busy) return;
     setQueue(nextQueue);
     setQrPage(1);
     setRefundPage(1);
@@ -249,7 +314,7 @@ export default function QrPaymentVerificationPage({
     setReviewTarget(null);
     setRefundTarget(null);
     const url = new URL(window.location.href);
-    if (nextQueue === "refunds") url.searchParams.set("queue", "refunds");
+    if (nextQueue !== "qr") url.searchParams.set("queue", nextQueue);
     else url.searchParams.delete("queue");
     window.history.replaceState(
       window.history.state,
@@ -409,7 +474,7 @@ export default function QrPaymentVerificationPage({
             Payment verification
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Verify QR payments and offline refund payouts from one page.
+            Verify QR payments, wallet top-ups and refund payouts from one page.
           </p>
         </div>
         <button
@@ -418,45 +483,111 @@ export default function QrPaymentVerificationPage({
             if (queue === "qr") {
               void load(tab);
               void loadRefundCounts();
-            } else {
+              void loadWalletCounts();
+            } else if (queue === "refunds") {
               void loadRefunds(refundTab);
+              void loadQrCounts();
+              void loadWalletCounts();
+            } else if (queue === "recoveries") {
+              setRecoveryLoading(true);
+              setRecoveryRevision((value) => value + 1);
+              void loadRecoveryCount();
+              void loadQrCounts();
+              void loadRefundCounts();
+              void loadWalletCounts();
+            } else {
+              setWalletLoading(true);
+              setWalletRevision((value) => value + 1);
+              void loadQrCounts();
+              void loadRefundCounts();
             }
           }}
-          disabled={loading}
+          disabled={busy || (queue === "wallet" ? walletLoading : queue === "recoveries" ? recoveryLoading : loading)}
           className="inline-flex h-10 items-center gap-2 rounded-4xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
         >
-          <FiRefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          <FiRefreshCw
+            className={`h-4 w-4 ${(queue === "wallet" ? walletLoading : queue === "recoveries" ? recoveryLoading : loading) ? "animate-spin" : ""}`}
+          />
           Refresh
         </button>
       </header>
 
       <div className="flex flex-wrap items-center gap-3">
         <div
-          className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1"
+          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1"
           role="tablist"
           aria-label="Payment verification type"
         >
           <button
             type="button"
             role="tab"
+            disabled={busy}
             aria-selected={queue === "qr"}
+            aria-label="QR payments"
+            aria-describedby="qr-queue-count"
             onClick={() => changeQueue("qr")}
             className={queueToggleClass(queue === "qr")}
           >
             QR payments
+            <span
+              id="qr-queue-count"
+              className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${queue === "qr" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}
+            >
+              <span className="sr-only">Awaiting review: </span>
+              {counts.SUBMITTED}
+            </span>
           </button>
           <button
             type="button"
             role="tab"
+            disabled={busy}
+            aria-selected={queue === "wallet"}
+            aria-label="Wallet top-ups"
+            aria-describedby="wallet-queue-count"
+            onClick={() => changeQueue("wallet")}
+            className={queueToggleClass(queue === "wallet")}
+          >
+            Wallet top-ups
+            <span
+              id="wallet-queue-count"
+              className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${queue === "wallet" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}
+            >
+              <span className="sr-only">Awaiting review: </span>
+              {walletCounts?.SUBMITTED ?? "—"}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            disabled={busy}
             aria-selected={queue === "refunds"}
+            aria-label="Refunds"
+            aria-describedby="refund-queue-count"
             onClick={() => changeQueue("refunds")}
             className={queueToggleClass(queue === "refunds")}
           >
             Refunds
             <span
+              id="refund-queue-count"
               className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${queue === "refunds" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}
             >
+              <span className="sr-only">Awaiting verification: </span>
               {refundCounts.PENDING_VERIFICATION}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            disabled={busy}
+            aria-selected={queue === "recoveries"}
+            aria-label="Payment recoveries"
+            aria-describedby="recovery-queue-count"
+            onClick={() => changeQueue("recoveries")}
+            className={queueToggleClass(queue === "recoveries")}
+          >
+            Recoveries
+            <span id="recovery-queue-count" className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${queue === "recoveries" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}>
+              <span className="sr-only">Open recoveries: </span>{recoveryCount}
             </span>
           </button>
         </div>
@@ -464,39 +595,71 @@ export default function QrPaymentVerificationPage({
         <div
           className="ml-auto inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1"
           role="tablist"
-          aria-label={queue === "qr" ? "QR payment status" : "Refund status"}
+          aria-label={
+            queue === "qr"
+              ? "QR payment status"
+              : queue === "wallet"
+                ? "Wallet top-up status"
+                : queue === "refunds" ? "Refund status" : "Recovery status"
+          }
         >
-          {queue === "qr"
+          {queue === "qr" || queue === "wallet"
             ? tabs.map((item) => (
                 <button
                   key={item.key}
                   type="button"
                   role="tab"
-                  aria-selected={tab === item.key}
-                  onClick={() => changeTab(item.key)}
-                  className={statusTabClass(tab === item.key)}
+                  aria-selected={
+                    (queue === "wallet" ? walletTab : tab) === item.key
+                  }
+                  aria-label={item.label}
+                  aria-describedby={`${queue}-status-count-${item.key}`}
+                  disabled={busy}
+                  onClick={() =>
+                    queue === "wallet"
+                      ? setWalletTab(item.key)
+                      : changeTab(item.key)
+                  }
+                  className={statusTabClass(
+                    (queue === "wallet" ? walletTab : tab) === item.key,
+                  )}
                 >
                   {item.label}
-                  <span className={statusCountClass(tab === item.key)}>
-                    {counts[item.key]}
+                  <span
+                    id={`${queue}-status-count-${item.key}`}
+                    className={statusCountClass(
+                      (queue === "wallet" ? walletTab : tab) === item.key,
+                    )}
+                  >
+                    <span className="sr-only">Requests: </span>
+                    {queue === "wallet"
+                      ? (walletCounts?.[item.key] ?? "—")
+                      : counts[item.key]}
                   </span>
                 </button>
               ))
-            : refundTabs.map((item) => (
+            : queue === "refunds" ? refundTabs.map((item) => (
                 <button
                   key={item.key}
                   type="button"
                   role="tab"
                   aria-selected={refundTab === item.key}
+                  aria-label={item.label}
+                  aria-describedby={`refund-status-count-${item.key}`}
+                  disabled={busy}
                   onClick={() => changeRefundTab(item.key)}
                   className={statusTabClass(refundTab === item.key)}
                 >
                   {item.label}
-                  <span className={statusCountClass(refundTab === item.key)}>
+                  <span
+                    id={`refund-status-count-${item.key}`}
+                    className={statusCountClass(refundTab === item.key)}
+                  >
+                    <span className="sr-only">Requests: </span>
                     {refundCounts[item.key]}
                   </span>
                 </button>
-              ))}
+              )) : null}
         </div>
       </div>
 
@@ -567,321 +730,353 @@ export default function QrPaymentVerificationPage({
         </div>
       ) : null}
 
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        {loading ? (
-          <div className="grid min-h-52 place-items-center text-sm font-semibold text-slate-500">
-            <span className="inline-flex items-center gap-2">
-              <FiClock className="h-4 w-4 animate-pulse" /> Loading payments...
-            </span>
-          </div>
-        ) : queue === "qr" && payments.length === 0 ? (
-          <div className="grid min-h-52 place-items-center p-6 text-center">
-            <div>
-              <FiCheckCircle className="mx-auto h-8 w-8 text-emerald-500" />
-              <p className="mt-3 text-sm font-semibold text-slate-900">
-                {tab === "SUBMITTED"
-                  ? "Nothing waiting for review"
-                  : "No payments here yet"}
-              </p>
-              <p className="mt-1 text-sm text-slate-500">
-                {tab === "SUBMITTED"
-                  ? "New booking and amendment QR submissions appear here automatically."
-                  : "Switch tabs to check other payment states."}
-              </p>
+      {queue === "wallet" ? (
+        <WalletTopUpVerificationPanel
+          key={walletTab}
+          status={walletTab}
+          refreshRevision={walletRevision}
+          onCountsChange={setWalletCounts}
+          onLoadingChange={setWalletLoading}
+          onBusyChange={setBusy}
+        />
+      ) : null}
+      {queue === "recoveries" ? (
+        <WalletRecoveryVerificationPanel
+          refreshRevision={recoveryRevision}
+          onCountChange={setRecoveryCount}
+          onLoadingChange={setRecoveryLoading}
+          onBusyChange={setBusy}
+        />
+      ) : null}
+      {queue === "qr" || queue === "refunds" ? (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          {loading ? (
+            <div className="grid min-h-52 place-items-center text-sm font-semibold text-slate-500">
+              <span className="inline-flex items-center gap-2">
+                <FiClock className="h-4 w-4 animate-pulse" /> Loading
+                payments...
+              </span>
             </div>
-          </div>
-        ) : queue === "refunds" && refunds.length === 0 ? (
-          <div className="grid min-h-52 place-items-center p-6 text-center">
-            <div>
-              <FiCheckCircle className="mx-auto h-8 w-8 text-emerald-500" />
-              <p className="mt-3 text-sm font-semibold text-slate-900">
-                {refundTab === "PENDING_VERIFICATION"
-                  ? "Nothing awaiting verification"
-                  : "No refunds here yet"}
-              </p>
-              <p className="mt-1 text-sm text-slate-500">
-                Offline cancellation and amendment refund payouts appear in this
-                tab.
-              </p>
+          ) : queue === "qr" && payments.length === 0 ? (
+            <div className="grid min-h-52 place-items-center p-6 text-center">
+              <div>
+                <FiCheckCircle className="mx-auto h-8 w-8 text-emerald-500" />
+                <p className="mt-3 text-sm font-semibold text-slate-900">
+                  {tab === "SUBMITTED"
+                    ? "Nothing waiting for review"
+                    : "No payments here yet"}
+                </p>
+                <p className="mt-1 text-sm text-slate-500">
+                  {tab === "SUBMITTED"
+                    ? "New booking and amendment QR submissions appear here automatically."
+                    : "Switch tabs to check other payment states."}
+                </p>
+              </div>
             </div>
-          </div>
-        ) : queue === "qr" ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
-              <thead className="bg-slate-100 text-xs uppercase text-slate-600">
-                <tr>
-                  <th className="w-12 px-4 py-3">
-                    <input
-                      type="checkbox"
-                      aria-label="Select all payments awaiting review"
-                      checked={allSelected}
-                      disabled={eligibleIds.length === 0}
-                      onChange={toggleAll}
-                      className="h-4 w-4 rounded border-slate-300 accent-[#0D1282] disabled:opacity-40"
-                    />
-                  </th>
-                  <th className="px-4 py-3 font-semibold">Submitted</th>
-                  <th className="px-4 py-3 font-semibold">Payment type</th>
-                  <th className="px-4 py-3 font-semibold">Shipment</th>
-                  <th className="px-4 py-3 font-semibold">UTR</th>
-                  <th className="px-4 py-3 font-semibold">Amount</th>
-                  <th className="px-4 py-3 text-right font-semibold">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {payments.map((payment) => (
-                  <tr
-                    key={payment.id}
-                    className={`align-top ${selectedIds.includes(payment.id) ? "bg-[#0D1282]/5" : "hover:bg-slate-50"}`}
-                  >
-                    <td className="px-4 py-4">
+          ) : queue === "refunds" && refunds.length === 0 ? (
+            <div className="grid min-h-52 place-items-center p-6 text-center">
+              <div>
+                <FiCheckCircle className="mx-auto h-8 w-8 text-emerald-500" />
+                <p className="mt-3 text-sm font-semibold text-slate-900">
+                  {refundTab === "PENDING_VERIFICATION"
+                    ? "Nothing awaiting verification"
+                    : "No refunds here yet"}
+                </p>
+                <p className="mt-1 text-sm text-slate-500">
+                  Offline cancellation and amendment refund payouts appear in
+                  this tab.
+                </p>
+              </div>
+            </div>
+          ) : queue === "qr" ? (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className="bg-slate-100 text-xs uppercase text-slate-600">
+                  <tr>
+                    <th className="w-12 px-4 py-3">
                       <input
                         type="checkbox"
-                        aria-label={`Select payment ${payment.utr}`}
-                        checked={selectedIds.includes(payment.id)}
-                        disabled={payment.status !== "SUBMITTED"}
-                        onChange={() => togglePayment(payment.id)}
+                        aria-label="Select all payments awaiting review"
+                        checked={allSelected}
+                        disabled={eligibleIds.length === 0}
+                        onChange={toggleAll}
                         className="h-4 w-4 rounded border-slate-300 accent-[#0D1282] disabled:opacity-40"
                       />
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-4 text-xs text-slate-600">
-                      <p className="font-semibold text-slate-800">
-                        {formatDashboardDateTime(payment.submittedAt)}
-                      </p>
-                      <p className="mt-1 capitalize">
-                        {payment.audience.toLowerCase()} - attempt{" "}
-                        {payment.attemptNumber}
-                      </p>
-                    </td>
-                    <td className="px-4 py-4">
-                      {payment.paymentPurpose === "SHIPMENT_AMENDMENT" ? (
-                        <div className="space-y-1.5">
-                          {/* The pill's horizontal padding would otherwise
+                    </th>
+                    <th className="px-4 py-3 font-semibold">Submitted</th>
+                    <th className="px-4 py-3 font-semibold">Payment type</th>
+                    <th className="px-4 py-3 font-semibold">Shipment</th>
+                    <th className="px-4 py-3 font-semibold">UTR</th>
+                    <th className="px-4 py-3 font-semibold">Amount</th>
+                    <th className="px-4 py-3 text-right font-semibold">
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {payments.map((payment) => (
+                    <tr
+                      key={payment.id}
+                      className={`align-top ${selectedIds.includes(payment.id) ? "bg-[#0D1282]/5" : "hover:bg-slate-50"}`}
+                    >
+                      <td className="px-4 py-4">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select payment ${payment.utr}`}
+                          checked={selectedIds.includes(payment.id)}
+                          disabled={payment.status !== "SUBMITTED"}
+                          onChange={() => togglePayment(payment.id)}
+                          className="h-4 w-4 rounded border-slate-300 accent-[#0D1282] disabled:opacity-40"
+                        />
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-4 text-xs text-slate-600">
+                        <p className="font-semibold text-slate-800">
+                          {formatDashboardDateTime(payment.submittedAt)}
+                        </p>
+                        <p className="mt-1 capitalize">
+                          {payment.audience.toLowerCase()} - attempt{" "}
+                          {payment.attemptNumber}
+                        </p>
+                      </td>
+                      <td className="px-4 py-4">
+                        {payment.paymentPurpose === "SHIPMENT_AMENDMENT" ? (
+                          <div className="space-y-1.5">
+                            {/* The pill's horizontal padding would otherwise
                               indent its text from the "Review amendment" link
                               and the Payment type heading. Bleeding the pill
                               left by its padding aligns all three text edges. */}
+                            <span
+                              className={`${chipClass} -ml-2.5 border-amber-200 bg-amber-50 text-amber-800`}
+                            >
+                              Amendment payment
+                            </span>
+                            {payment.amendmentId ? (
+                              <Link
+                                href={`/dashboard/amendments#amendment-${payment.amendmentId}`}
+                                className="block text-xs font-semibold text-[#0D1282] hover:underline"
+                              >
+                                Review amendment
+                              </Link>
+                            ) : null}
+                          </div>
+                        ) : (
                           <span
-                            className={`${chipClass} -ml-2.5 border-amber-200 bg-amber-50 text-amber-800`}
+                            className={`${chipClass} -ml-2.5 border-slate-200 bg-slate-50 text-slate-700`}
                           >
-                            Amendment payment
+                            Shipment booking
                           </span>
-                          {payment.amendmentId ? (
+                        )}
+                      </td>
+                      <td className="px-4 py-4">
+                        <Link
+                          href={`/dashboard/shipments/${payment.shipmentDraftId}`}
+                          className="font-semibold text-[#0D1282] hover:underline"
+                        >
+                          {payment.trackingNumber ||
+                            payment.publicReference ||
+                            "Shipment"}
+                        </Link>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {payment.consigneeName ||
+                            payment.customerName ||
+                            payment.customerEmail ||
+                            "Consignee not recorded"}
+                        </p>
+                      </td>
+                      <td className="px-4 py-4 font-mono text-xs font-semibold text-slate-800">
+                        {payment.utr}
+                      </td>
+                      <td className="px-4 py-4">
+                        <p className="font-semibold text-slate-900">
+                          {formatPaymentMoney(
+                            payment.amountMinor,
+                            payment.currency,
+                          )}
+                        </p>
+                        {payment.amountPaidMinor !== payment.amountMinor ? (
+                          <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
+                            <FiAlertCircle className="h-3.5 w-3.5" /> Paid{" "}
+                            {formatPaymentMoney(
+                              payment.amountPaidMinor,
+                              payment.currency,
+                            )}
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-xs font-medium text-emerald-700">
+                            Amount matches
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-4 text-right">
+                        {payment.status === "SUBMITTED" ? (
+                          <div className="inline-flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openReview([payment.id], "REJECT")}
+                              className={rejectButtonClass}
+                            >
+                              <FiX className="h-3.5 w-3.5" /> Reject
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openReview([payment.id], "APPROVE")
+                              }
+                              className={verifyButtonClass}
+                            >
+                              <FiCheck className="h-3.5 w-3.5" /> Verify
+                            </button>
+                          </div>
+                        ) : (
+                          <span
+                            className={`${chipClass} ${payment.status === "APPROVED" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"}`}
+                          >
+                            {payment.status}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-sm">
+                <thead className="bg-slate-100 text-xs uppercase text-slate-600">
+                  <tr>
+                    <th className="w-12 px-4 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all refunds awaiting verification"
+                        checked={allRefundsSelected}
+                        disabled={eligibleRefundIds.length === 0}
+                        onChange={toggleAllRefunds}
+                        className="h-4 w-4 rounded border-slate-300 accent-[#0D1282] disabled:opacity-40"
+                      />
+                    </th>
+                    <th className="px-4 py-3 font-semibold">Refund</th>
+                    <th className="px-4 py-3 font-semibold">
+                      Business account
+                    </th>
+                    <th className="px-4 py-3 font-semibold">
+                      Amount and method
+                    </th>
+                    <th className="px-4 py-3 font-semibold">Recorded</th>
+                    <th className="px-4 py-3 text-right font-semibold">
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {refunds.map((payout) => (
+                    <tr
+                      key={payout.id}
+                      className={`align-top ${selectedRefundIds.includes(payout.id) ? "bg-[#0D1282]/5" : "hover:bg-slate-50"}`}
+                    >
+                      <td className="px-4 py-4">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select refund for ${payout.shipmentNumber || payout.shipmentDraftId}`}
+                          checked={selectedRefundIds.includes(payout.id)}
+                          disabled={payout.status !== "PENDING_VERIFICATION"}
+                          onChange={() => toggleRefund(payout.id)}
+                          className="h-4 w-4 rounded border-slate-300 accent-[#0D1282] disabled:opacity-40"
+                        />
+                      </td>
+                      <td className="px-4 py-4">
+                        <p className="font-semibold text-slate-900">
+                          {payout.purpose === "AMENDMENT"
+                            ? "Amendment refund"
+                            : "Cancellation refund"}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <Link
+                            href={`/dashboard/shipments/${payout.shipmentDraftId}`}
+                            className="text-xs font-semibold text-[#0D1282] hover:underline"
+                          >
+                            {payout.shipmentNumber || "number pending"}
+                          </Link>
+                          {payout.purpose === "AMENDMENT" &&
+                          payout.amendmentId ? (
                             <Link
-                              href={`/dashboard/amendments#amendment-${payment.amendmentId}`}
-                              className="block text-xs font-semibold text-[#0D1282] hover:underline"
+                              href={`/dashboard/amendments#amendment-${payout.amendmentId}`}
+                              className="text-xs font-semibold text-[#0D1282] hover:underline"
                             >
                               Review amendment
                             </Link>
                           ) : null}
                         </div>
-                      ) : (
-                        <span
-                          className={`${chipClass} -ml-2.5 border-slate-200 bg-slate-50 text-slate-700`}
-                        >
-                          Shipment booking
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-4">
-                      <Link
-                        href={`/dashboard/shipments/${payment.shipmentDraftId}`}
-                        className="font-semibold text-[#0D1282] hover:underline"
-                      >
-                        {payment.trackingNumber ||
-                          payment.publicReference ||
-                          "Shipment"}
-                      </Link>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {payment.consigneeName ||
-                          payment.customerName ||
-                          payment.customerEmail ||
-                          "Consignee not recorded"}
-                      </p>
-                    </td>
-                    <td className="px-4 py-4 font-mono text-xs font-semibold text-slate-800">
-                      {payment.utr}
-                    </td>
-                    <td className="px-4 py-4">
-                      <p className="font-semibold text-slate-900">
-                        {formatPaymentMoney(
-                          payment.amountMinor,
-                          payment.currency,
-                        )}
-                      </p>
-                      {payment.amountPaidMinor !== payment.amountMinor ? (
-                        <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
-                          <FiAlertCircle className="h-3.5 w-3.5" /> Paid{" "}
+                      </td>
+                      <td className="px-4 py-4 font-medium text-slate-800">
+                        {payout.businessAccountName || "—"}
+                      </td>
+                      <td className="px-4 py-4">
+                        <p className="font-semibold text-slate-900">
                           {formatPaymentMoney(
-                            payment.amountPaidMinor,
-                            payment.currency,
+                            payout.amountMinor,
+                            payout.currency,
                           )}
                         </p>
-                      ) : (
-                        <p className="mt-1 text-xs font-medium text-emerald-700">
-                          Amount matches
+                        <p className="mt-1 text-xs text-slate-600">
+                          {payout.method}
+                          {payout.reference ? ` - ${payout.reference}` : ""}
                         </p>
-                      )}
-                    </td>
-                    <td className="px-4 py-4 text-right">
-                      {payment.status === "SUBMITTED" ? (
-                        <div className="inline-flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openReview([payment.id], "REJECT")}
-                            className={rejectButtonClass}
-                          >
-                            <FiX className="h-3.5 w-3.5" /> Reject
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openReview([payment.id], "APPROVE")}
-                            className={verifyButtonClass}
-                          >
-                            <FiCheck className="h-3.5 w-3.5" /> Verify
-                          </button>
-                        </div>
-                      ) : (
-                        <span
-                          className={`${chipClass} ${payment.status === "APPROVED" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"}`}
-                        >
-                          {payment.status}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
-              <thead className="bg-slate-100 text-xs uppercase text-slate-600">
-                <tr>
-                  <th className="w-12 px-4 py-3">
-                    <input
-                      type="checkbox"
-                      aria-label="Select all refunds awaiting verification"
-                      checked={allRefundsSelected}
-                      disabled={eligibleRefundIds.length === 0}
-                      onChange={toggleAllRefunds}
-                      className="h-4 w-4 rounded border-slate-300 accent-[#0D1282] disabled:opacity-40"
-                    />
-                  </th>
-                  <th className="px-4 py-3 font-semibold">Refund</th>
-                  <th className="px-4 py-3 font-semibold">Business account</th>
-                  <th className="px-4 py-3 font-semibold">Amount and method</th>
-                  <th className="px-4 py-3 font-semibold">Recorded</th>
-                  <th className="px-4 py-3 text-right font-semibold">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {refunds.map((payout) => (
-                  <tr
-                    key={payout.id}
-                    className={`align-top ${selectedRefundIds.includes(payout.id) ? "bg-[#0D1282]/5" : "hover:bg-slate-50"}`}
-                  >
-                    <td className="px-4 py-4">
-                      <input
-                        type="checkbox"
-                        aria-label={`Select refund for ${payout.shipmentNumber || payout.shipmentDraftId}`}
-                        checked={selectedRefundIds.includes(payout.id)}
-                        disabled={payout.status !== "PENDING_VERIFICATION"}
-                        onChange={() => toggleRefund(payout.id)}
-                        className="h-4 w-4 rounded border-slate-300 accent-[#0D1282] disabled:opacity-40"
-                      />
-                    </td>
-                    <td className="px-4 py-4">
-                      <p className="font-semibold text-slate-900">
-                        {payout.purpose === "AMENDMENT"
-                          ? "Amendment refund"
-                          : "Cancellation refund"}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <Link
-                          href={`/dashboard/shipments/${payout.shipmentDraftId}`}
-                          className="text-xs font-semibold text-[#0D1282] hover:underline"
-                        >
-                          {payout.shipmentNumber || "number pending"}
-                        </Link>
-                        {payout.purpose === "AMENDMENT" && payout.amendmentId ? (
-                          <Link
-                            href={`/dashboard/amendments#amendment-${payout.amendmentId}`}
-                            className="text-xs font-semibold text-[#0D1282] hover:underline"
-                          >
-                            Review amendment
-                          </Link>
+                        {payout.note ? (
+                          <p className="mt-1 text-xs text-slate-500">
+                            {payout.note}
+                          </p>
                         ) : null}
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 font-medium text-slate-800">
-                      {payout.businessAccountName || "—"}
-                    </td>
-                    <td className="px-4 py-4">
-                      <p className="font-semibold text-slate-900">
-                        {formatPaymentMoney(
-                          payout.amountMinor,
-                          payout.currency,
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-4 text-xs text-slate-600">
+                        {formatDashboardDateTime(payout.recordedAt)}
+                      </td>
+                      <td className="px-4 py-4 text-right">
+                        {payout.status === "PENDING_VERIFICATION" ? (
+                          <div className="inline-flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRefundReason("");
+                                setRefundTarget({
+                                  ids: [payout.id],
+                                  decision: "REJECT",
+                                });
+                              }}
+                              className={rejectButtonClass}
+                            >
+                              <FiX className="h-3.5 w-3.5" /> Reject
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRefundReason("");
+                                setRefundTarget({
+                                  ids: [payout.id],
+                                  decision: "APPROVE",
+                                });
+                              }}
+                              className={verifyButtonClass}
+                            >
+                              <FiCheck className="h-3.5 w-3.5" /> Verify
+                            </button>
+                          </div>
+                        ) : (
+                          <span
+                            className={`${chipClass} ${payout.status === "VERIFIED" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"}`}
+                          >
+                            {payout.status}
+                          </span>
                         )}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-600">
-                        {payout.method}
-                        {payout.reference ? ` - ${payout.reference}` : ""}
-                      </p>
-                      {payout.note ? (
-                        <p className="mt-1 text-xs text-slate-500">
-                          {payout.note}
-                        </p>
-                      ) : null}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-4 text-xs text-slate-600">
-                      {formatDashboardDateTime(payout.recordedAt)}
-                    </td>
-                    <td className="px-4 py-4 text-right">
-                      {payout.status === "PENDING_VERIFICATION" ? (
-                        <div className="inline-flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRefundReason("");
-                              setRefundTarget({
-                                ids: [payout.id],
-                                decision: "REJECT",
-                              });
-                            }}
-                            className={rejectButtonClass}
-                          >
-                            <FiX className="h-3.5 w-3.5" /> Reject
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRefundReason("");
-                              setRefundTarget({
-                                ids: [payout.id],
-                                decision: "APPROVE",
-                              });
-                            }}
-                            className={verifyButtonClass}
-                          >
-                            <FiCheck className="h-3.5 w-3.5" /> Verify
-                          </button>
-                        </div>
-                      ) : (
-                        <span
-                          className={`${chipClass} ${payout.status === "VERIFIED" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"}`}
-                        >
-                          {payout.status}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : null}
 
       {!loading && queue === "qr" && payments.length > 0 ? (
         <Pagination

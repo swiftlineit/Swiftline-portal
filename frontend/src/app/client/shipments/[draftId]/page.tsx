@@ -9,7 +9,7 @@ import {
   ClientDashboardLoading,
   ClientShellUser
 } from "@/components/client/ClientDashboardShell";
-import ShipmentAmendmentPanel from "@/components/shipments/ShipmentAmendmentPanel";
+import ShipmentAmendmentPanel, { type AmendmentPaymentResult } from "@/components/shipments/ShipmentAmendmentPanel";
 import ShipmentInvoiceHistory from "@/components/shipments/ShipmentInvoiceHistory";
 import CustomsInvoiceCard from "@/components/shipments/CustomsInvoiceCard";
 import ShipmentManifestPanel from "@/components/shipments/ShipmentManifestPanel";
@@ -279,7 +279,7 @@ export default function ClientShipmentDetailsPage() {
   const [error, setError] = useState("");
   const [amendmentBusy, setAmendmentBusy] = useState(false);
   const [amendmentQr, setAmendmentQr] = useState<ShipmentAmendment | null>(null);
-  const amendmentQrResult = useRef<((submitted: boolean) => void) | null>(null);
+  const amendmentQrResult = useRef<((submitted: AmendmentPaymentResult) => void) | null>(null);
   const [cancellationBusy, setCancellationBusy] = useState(false);
   const [cancellationError, setCancellationError] = useState("");
 
@@ -396,7 +396,7 @@ export default function ClientShipmentDetailsPage() {
     }
   }
 
-  function handleSecureAmendmentPayment(amendment: ShipmentAmendment): Promise<boolean> {
+  function handleSecureAmendmentPayment(amendment: ShipmentAmendment): Promise<AmendmentPaymentResult> {
     setError("");
     setAmendmentQr(amendment);
     return new Promise((resolve) => {
@@ -404,7 +404,7 @@ export default function ClientShipmentDetailsPage() {
     });
   }
 
-  function finishAmendmentQr(submitted: boolean) {
+  function finishAmendmentQr(submitted: AmendmentPaymentResult) {
     setAmendmentQr(null);
     const resolve = amendmentQrResult.current;
     amendmentQrResult.current = null;
@@ -779,13 +779,18 @@ export default function ClientShipmentDetailsPage() {
       </div>
       <StaticQrPaymentDialog
         open={Boolean(amendmentQr)}
-        onClose={() => finishAmendmentQr(false)}
+        onClose={() => finishAmendmentQr("CANCELLED")}
         audience="client"
         shipmentDraftId={params.draftId}
         pricingHash=""
         amendmentId={amendmentQr?.id}
+        amendmentAmountMinor={amendmentQr?.paymentAmountMinor}
+        onWalletSecured={() => {
+          finishAmendmentQr("WALLET_SECURED");
+          void getClientShipmentDetails(params.draftId).then(data => setShipment(data.shipment)).catch(() => toast.error("Refresh the shipment to see its payment status."));
+        }}
         onSubmitted={() => {
-          finishAmendmentQr(true);
+          finishAmendmentQr("REFERENCE_SUBMITTED");
           void getClientShipmentDetails(params.draftId)
             .then((data) => setShipment(data.shipment))
             .catch((caughtError) => toast.error(caughtError instanceof Error ? caughtError.message : "Shipment payment status could not be refreshed."));

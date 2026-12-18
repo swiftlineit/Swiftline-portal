@@ -1,4 +1,6 @@
+import { env } from "../../config/env.js";
 import mongoose from "mongoose";
+import { claimQrReference, releaseQrReference } from "./qrPaymentReference.service.js";
 import { BranchPaymentQr, type BranchPaymentQrSlot } from "../../models/branchPaymentQr.model.js";
 import { DpdShipment } from "../../models/dpdShipment.model.js";
 import { ShipmentAmendment } from "../../models/shipmentAmendment.model.js";
@@ -6,6 +8,8 @@ import { PublicShipmentBooking } from "../../models/publicShipmentBooking.model.
 import { ShipmentCharge } from "../../models/shipmentCharge.model.js";
 import { ShipmentDraft } from "../../models/shipmentDraft.model.js";
 import { ShipmentFunding } from "../../models/shipmentFunding.model.js";
+import { WalletRecovery } from "../../models/walletRecovery.model.js";
+import { WalletReservation } from "../../models/walletReservation.model.js";
 import { ShipmentInvoice } from "../../models/shipmentInvoice.model.js";
 import {
   ShipmentQrPayment,
@@ -19,6 +23,8 @@ import { notifyBusinessShipmentMembers, notifyBranchOperationsStaff } from "../p
 import { getObjectBuffer } from "../storage/storage.service.js";
 import { StorageObjectNotFoundError } from "../storage/types.js";
 import { getTenantIdForWrite } from "../tenantScope.service.js";
+import { createQrPaymentRecovery, markShipmentPaymentReviewRequiredForRecovery } from "./walletRecovery.service.js";
+import { settleWalletReservation } from "./wallet.service.js";
 
 export class ShipmentQrPaymentError extends Error {
   constructor(
@@ -242,6 +248,8 @@ type ShipmentQrPaymentSubmissionInput = {
   customerEmail?: string;
   amountMinor: number;
   amountPaidMinor: number;
+  walletAmountMinor?: number;
+  shipmentTotalMinor?: number;
   pricingHash: string;
   pricingRevision?: number;
   utr: string;
@@ -260,6 +268,14 @@ async function createShipmentQrPaymentSubmissionInTransaction(
 ): Promise<{ payment: InstanceType<typeof ShipmentQrPayment>; created: boolean }> {
   minor(input.amountMinor);
   minor(input.amountPaidMinor);
+  const walletAmountMinor = input.walletAmountMinor ?? 0;
+  const shipmentTotalMinor = input.shipmentTotalMinor ?? input.amountMinor;
+  if (!Number.isSafeInteger(walletAmountMinor) || walletAmountMinor < 0 || !Number.isSafeInteger(shipmentTotalMinor) || shipmentTotalMinor <= 0) {
+    throw new ShipmentQrPaymentError("The wallet and QR payment amounts are invalid.", 400, "QR_PAYMENT_AMOUNT_INVALID");
+  }
+  if (walletAmountMinor > 0 && (walletAmountMinor + input.amountMinor !== shipmentTotalMinor || input.amountPaidMinor !== input.amountMinor)) {
+    throw new ShipmentQrPaymentError("The QR amount must exactly cover the remaining shipment balance after wallet funds.", 409, "QR_PAYMENT_AMOUNT_MISMATCH");
+  }
   const paymentPurpose: ShipmentQrPaymentPurpose = input.amendmentId ? "SHIPMENT_AMENDMENT" : "SHIPMENT_BOOKING";
   const targetKey = shipmentQrPaymentTargetKey(input.shipmentDraftId, input.amendmentId);
   const normalizedReference = normalizeQrPaymentReference(input.utr);
@@ -314,7 +330,12 @@ async function createShipmentQrPaymentSubmissionInTransaction(
     throw new ShipmentQrPaymentError("This payment is already verified.", 409, "QR_PAYMENT_ALREADY_PAID");
   }
   if (active?.status === "SUBMITTED") {
-    if (active.normalizedReference === normalizedReference) return { payment: active, created: false };
+    if (active.normalizedReference === normalizedReference) {
+      if (active.amountMinor !== input.amountMinor || active.walletAmountMinor !== walletAmountMinor || (active.shipmentTotalMinor || active.amountMinor) !== shipmentTotalMinor) {
+        throw new ShipmentQrPaymentError("An active QR request already exists for a different payment split. Use the displayed request or contact Swiftline.", 409, "QR_PAYMENT_SPLIT_MISMATCH");
+      }
+      return { payment: active, created: false };
+    }
     throw new ShipmentQrPaymentError("A payment reference is already awaiting verification for this payment.", 409, "QR_PAYMENT_ALREADY_SUBMITTED");
   }
 
@@ -336,6 +357,8 @@ async function createShipmentQrPaymentSubmissionInTransaction(
       customerEmail: input.customerEmail ?? "",
       amountMinor: input.amountMinor,
       amountPaidMinor: input.amountPaidMinor,
+      walletAmountMinor,
+      shipmentTotalMinor,
       currency: "INR",
       pricingHash: input.pricingHash,
       pricingRevision: input.pricingRevision ?? 0,
@@ -349,6 +372,7 @@ async function createShipmentQrPaymentSubmissionInTransaction(
       submittedAt: new Date()
     }], { session });
   if (!payment) throw new ShipmentQrPaymentError("The payment reference could not be saved.", 500);
+  if (env.WALLET_REFERENCE_REGISTRY_READY) await claimQrReference(payment.utr, `SHIPMENT_QR:${payment._id}`, session);
 
   if (amendment) {
     const previousReferenceId = amendment.paymentReferenceId;
@@ -559,6 +583,10 @@ export async function reviewShipmentQrPayment(input: {
     await session.withTransaction(async () => {
       const payment = await ShipmentQrPayment.findOne({ _id: input.paymentId, status: "SUBMITTED", ...branchFilter }).session(session).exec();
       if (!payment) throw new ShipmentQrPaymentError("This payment is no longer awaiting verification.", 409, "QR_PAYMENT_NOT_PENDING");
+      // Also protect approvals of submissions created before the registry was activated.
+      if (env.WALLET_REFERENCE_REGISTRY_READY && input.decision === "APPROVE") {
+        await claimQrReference(payment.utr, `SHIPMENT_QR:${payment._id}`, session);
+      }
 
       const reason = (input.rejectionReason ?? "").trim();
       if (input.decision === "REJECT" && reason.length < 3) {
@@ -622,36 +650,111 @@ export async function reviewShipmentQrPayment(input: {
         }
         const funding = await ShipmentFunding.findOne({
           shipmentDraftId: payment.shipmentDraftId,
-          source: "STATIC_QR",
-          sourceReferenceId: payment._id
+          $or: [
+            { source: "STATIC_QR", sourceReferenceId: payment._id },
+            { qrPaymentId: payment._id },
+          ]
         }).session(session).exec();
         if (!funding) {
+          throw new ShipmentQrPaymentError("The shipment funding does not reference this payment.", 409, "QR_PAYMENT_FUNDING_MISSING");
+        }
+        const mixedWalletQr = Boolean(funding.qrPaymentId);
+        if (mixedWalletQr) {
+          if (
+            funding.source !== "BUSINESS_WALLET" ||
+            !payment.businessAccountId ||
+            payment.walletAmountMinor <= 0 ||
+            payment.amountMinor + payment.walletAmountMinor !== funding.amountMinor ||
+            funding.qrAmountMinor !== payment.amountMinor ||
+            funding.walletAmountMinor !== payment.walletAmountMinor
+          ) {
+            throw new ShipmentQrPaymentError("The mixed wallet and QR amounts do not match the secured shipment total.", 409, "QR_PAYMENT_FUNDING_MISMATCH");
+          }
+          const reservation = await WalletReservation.findOne({
+            _id: funding.sourceReferenceId,
+            shipmentDraftId: payment.shipmentDraftId,
+            businessAccountId: payment.businessAccountId,
+            branchId: payment.branchId,
+            amountMinor: payment.walletAmountMinor,
+            status: { $in: ["HELD", "COMPLETED"] },
+          }).session(session).exec();
+          if (!reservation) throw new ShipmentQrPaymentError("The wallet portion is not fully secured for this shipment.", 409, "QR_PAYMENT_WALLET_FUNDING_MISSING");
+          // Older mixed bookings may have skipped the common booking-completion
+          // dispatcher. The exact funding link and payment amounts above make it
+          // safe to finalize that already-held wallet portion during review.
+          if (reservation.status === "HELD") {
+            await settleWalletReservation(reservation._id as mongoose.Types.ObjectId, "COMPLETE", input.userId, session);
+          }
+        } else if (funding.source !== "STATIC_QR" || String(funding.sourceReferenceId) !== String(payment._id)) {
           throw new ShipmentQrPaymentError("The shipment funding does not reference this payment.", 409, "QR_PAYMENT_FUNDING_MISSING");
         }
         if (funding.status === "COMPLETED") {
           throw new ShipmentQrPaymentError("This shipment is already marked paid.", 409, "QR_PAYMENT_ALREADY_PAID");
         }
-        await ShipmentFunding.updateOne(
-          { _id: funding._id },
-          { $set: { status: "COMPLETED", completedAt: new Date(), releaseReason: "" }, $inc: { version: 1 } },
-          { session, runValidators: true }
-        ).exec();
-        await ShipmentCharge.updateOne(
-          { shipmentDraftId: payment.shipmentDraftId },
-          { $set: { customerChargeStatus: "COMPLETED" } },
-          { session, runValidators: true }
-        ).exec();
-        await ShipmentInvoice.updateOne(
-          { shipmentDraftId: payment.shipmentDraftId, paymentStatus: "PENDING_VERIFICATION" },
-          { $set: { paymentStatus: "PAID" } },
-          { session, runValidators: true }
-        ).exec();
+        const openRecovery = mixedWalletQr
+          ? await WalletRecovery.exists({ shipmentDraftId: payment.shipmentDraftId, status: { $ne: "RESOLVED" } }).session(session)
+          : null;
+        if (openRecovery) {
+          await markShipmentPaymentReviewRequiredForRecovery({ shipmentDraftId: payment.shipmentDraftId, session });
+        } else {
+          const completed = await ShipmentFunding.updateOne(
+            { _id: funding._id, status: { $in: ["PENDING_VERIFICATION", "REVIEW_REQUIRED"] }, version: funding.version },
+            { $set: { status: "COMPLETED", completedAt: new Date(), releaseReason: "" }, $inc: { version: 1 } },
+            { session, runValidators: true }
+          ).exec();
+          if (completed.modifiedCount !== 1) throw new ShipmentQrPaymentError("The shipment funding state changed during verification.", 409, "QR_PAYMENT_REVIEW_CONFLICT");
+          await ShipmentCharge.updateOne(
+            { shipmentDraftId: payment.shipmentDraftId },
+            { $set: { customerChargeStatus: "COMPLETED" } },
+            { session, runValidators: true }
+          ).exec();
+          await ShipmentInvoice.updateOne(
+            { shipmentDraftId: payment.shipmentDraftId, paymentStatus: "PENDING_VERIFICATION" },
+            { $set: { paymentStatus: "PAID" } },
+            { session, runValidators: true }
+          ).exec();
+        }
       } else {
-        await ShipmentFunding.updateOne(
-          { shipmentDraftId: payment.shipmentDraftId, source: "STATIC_QR", sourceReferenceId: payment._id },
-          { $set: { releaseReason: `QR payment rejected: ${reason}` }, $inc: { version: 1 } },
-          { session, runValidators: true }
-        ).exec();
+        const mixedFunding = await ShipmentFunding.findOne({ shipmentDraftId: payment.shipmentDraftId, qrPaymentId: payment._id }).session(session).exec();
+        if (mixedFunding) {
+          if (
+            mixedFunding.source !== "BUSINESS_WALLET" ||
+            !payment.businessAccountId ||
+            payment.walletAmountMinor <= 0 ||
+            payment.amountMinor + payment.walletAmountMinor !== mixedFunding.amountMinor ||
+            mixedFunding.qrAmountMinor !== payment.amountMinor ||
+            mixedFunding.walletAmountMinor !== payment.walletAmountMinor
+          ) {
+            throw new ShipmentQrPaymentError("The rejected QR payment does not match its wallet-funded shipment.", 409, "QR_PAYMENT_FUNDING_MISMATCH");
+          }
+          const reservation = await WalletReservation.findOne({
+            _id: mixedFunding.sourceReferenceId,
+            shipmentDraftId: payment.shipmentDraftId,
+            businessAccountId: payment.businessAccountId,
+            branchId: payment.branchId,
+            amountMinor: payment.walletAmountMinor,
+            status: { $in: ["HELD", "COMPLETED"] },
+          }).session(session).exec();
+          if (!reservation) throw new ShipmentQrPaymentError("The wallet portion is not fully secured for this shipment.", 409, "QR_PAYMENT_WALLET_FUNDING_MISSING");
+          if (reservation.status === "HELD") {
+            await settleWalletReservation(reservation._id as mongoose.Types.ObjectId, "COMPLETE", input.userId, session);
+          }
+          await createQrPaymentRecovery({
+            businessAccountId: payment.businessAccountId,
+            branchId: payment.branchId,
+            shipmentDraftId: payment.shipmentDraftId,
+            paymentId: payment._id as mongoose.Types.ObjectId,
+            amountMinor: payment.amountMinor,
+            actor: input.userId,
+            session,
+          });
+        } else {
+          await ShipmentFunding.updateOne(
+            { shipmentDraftId: payment.shipmentDraftId, source: "STATIC_QR", sourceReferenceId: payment._id },
+            { $set: { releaseReason: `QR payment rejected: ${reason}` }, $inc: { version: 1 } },
+            { session, runValidators: true }
+          ).exec();
+        }
       }
 
       updated = await ShipmentQrPayment.findOneAndUpdate(
@@ -669,6 +772,7 @@ export async function reviewShipmentQrPayment(input: {
         { returnDocument: "after", runValidators: true, session }
       ).exec();
       if (!updated) throw new ShipmentQrPaymentError("This payment changed while it was being reviewed.", 409, "QR_PAYMENT_REVIEW_CONFLICT");
+      if (env.WALLET_REFERENCE_REGISTRY_READY && input.decision === "REJECT") await releaseQrReference(payment.utr, `SHIPMENT_QR:${payment._id}`, session);
       await PublicShipmentBooking.updateOne(
         { qrPaymentId: payment._id },
         {

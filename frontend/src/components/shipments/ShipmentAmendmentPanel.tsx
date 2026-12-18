@@ -21,6 +21,8 @@ import {
 } from "@/lib/parcelItems";
 import { findRestrictedCategories, isRestrictedDescription } from "@/lib/restrictedGoods";
 
+export type AmendmentPaymentResult = "WALLET_SECURED" | "REFERENCE_SUBMITTED" | "CANCELLED";
+
 type Props = {
   address: ShipmentAddress;
   parcelList: ShipmentDraft["parcelList"];
@@ -32,7 +34,7 @@ type Props = {
   paymentRequired?: boolean;
   onPreview: (input: ShipmentAmendmentInput) => Promise<ShipmentAmendmentPreview>;
   onSubmit: (input: ShipmentAmendmentInput) => Promise<ShipmentAmendment | void>;
-  onSecurePayment?: (amendment: ShipmentAmendment, preview: ShipmentAmendmentPreview) => Promise<boolean>;
+  onSecurePayment?: (amendment: ShipmentAmendment, preview: ShipmentAmendmentPreview) => Promise<AmendmentPaymentResult>;
   onLoadPendingAmendment?: () => Promise<ShipmentAmendment | null>;
 };
 
@@ -247,6 +249,21 @@ export default function ShipmentAmendmentPanel({
     }
   }
 
+  function applyPaymentResult(amendment: ShipmentAmendment, result: AmendmentPaymentResult) {
+    const walletSecured = result === "WALLET_SECURED";
+    const updated: ShipmentAmendment = {
+      ...amendment,
+      status: walletSecured ? "PAYMENT_SECURED" : amendment.status,
+      paymentStatus: walletSecured ? "SECURED" : "PENDING_VERIFICATION",
+      paymentSource: walletSecured ? "BUSINESS_WALLET" : "STATIC_QR"
+    };
+    setActiveAmendment(updated);
+    setPendingPaymentAmendment(walletSecured ? null : updated);
+    setOpen(false);
+    if (walletSecured) toast.success("Wallet funds secured. The amendment is ready for staff review.");
+    else toast.info("Payment reference submitted. The amendment is waiting for staff verification.");
+  }
+
   async function submitAmendment() {
     if (pendingPaymentAmendment) {
       if (!pendingPaymentPreview || !onSecurePayment) {
@@ -256,14 +273,11 @@ export default function ShipmentAmendmentPanel({
       setFormError("");
       try {
         const submitted = await onSecurePayment(pendingPaymentAmendment, pendingPaymentPreview);
-        if (!submitted) {
-          toast.info("The amendment is saved, but payment was not submitted. Enter the UTR to send it for verification.");
+        if (submitted === "CANCELLED") {
+          toast.info("The amendment is saved, but payment was not submitted. Complete payment to continue.");
           return;
         }
-        setActiveAmendment({ ...pendingPaymentAmendment, paymentStatus: "PENDING_VERIFICATION" });
-        setPendingPaymentAmendment({ ...pendingPaymentAmendment, paymentStatus: "PENDING_VERIFICATION" });
-        setOpen(false);
-        toast.info("Payment reference submitted. The amendment is waiting for staff verification.");
+        applyPaymentResult(pendingPaymentAmendment, submitted);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Amendment payment is still pending.";
         setFormError(message);
@@ -294,22 +308,21 @@ export default function ShipmentAmendmentPanel({
         setPendingPaymentAmendment(amendment);
         setPendingPaymentPreview(preview);
         const submitted = await onSecurePayment(amendment, preview);
-        if (!submitted) {
+        if (submitted === "CANCELLED") {
           setActiveAmendment(amendment);
-          toast.info("The amendment is saved, but payment was not submitted. Enter the UTR to send it for verification.");
+          toast.info("The amendment is saved, but payment was not submitted. Complete payment to continue.");
           return;
         }
-        const awaitingVerification = { ...amendment, paymentStatus: "PENDING_VERIFICATION" as const };
-        setActiveAmendment(awaitingVerification);
-        setPendingPaymentAmendment(awaitingVerification);
-        toast.info("Payment reference submitted. The amendment is waiting for staff verification.");
+        applyPaymentResult(amendment, submitted);
         return;
       }
       setOpen(false);
       setReason("");
       setPreview(null);
       if (paymentRequired && preview.fundingPreview.deltaAmountMinor < 0) {
-        toast.info("Amendment request submitted. Any refund must be recorded in Amendments review and verified before this reduction can be applied.");
+        toast.info((preview.fundingPreview.walletRefundMinor ?? 0) > 0
+          ? "Amendment request submitted. Wallet refunds are applied on approval; any external portion requires payout verification."
+          : "Amendment request submitted. Any refund must be recorded in Amendments review and verified before this reduction can be applied.");
       } else {
         toast.success("Amendment request submitted successfully.");
       }
@@ -342,7 +355,7 @@ export default function ShipmentAmendmentPanel({
           {pendingPaymentAmendment ? <FiCreditCard aria-hidden="true" className="h-4 w-4" /> : null}
           {activeAmendment?.paymentStatus === "PENDING_VERIFICATION"
             ? "Payment verification pending"
-            : pendingPaymentAmendment ? "Submit payment reference" : activeAmendment ? "Request in progress" : open ? "Close" : "Request Amendment"}
+            : pendingPaymentAmendment ? "Complete payment" : activeAmendment ? "Request in progress" : open ? "Close" : "Request Amendment"}
         </button>
       </div>
 

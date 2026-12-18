@@ -20,7 +20,8 @@ export const standaloneProductionTenantMigrationSteps = [
   "cash-receipt-active-indexes",
   "offline-payment-indexes",
   "activity-log-indexes",
-  "prepaid-release-indexes"
+  "prepaid-release-indexes",
+  "static-qr-wallet-fresh-start"
 ] as const;
 
 export type ProductionTenantMigrationStep =

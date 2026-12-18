@@ -62,7 +62,7 @@ export default function AdminShipmentCancellationDialog({
       : calculateCancellationFeeAmounts(preview.originalAmountMinor, preview.taxTreatment, feeRupees),
     [preview.originalAmountMinor, preview.taxTreatment, preview.legacyCreditOnly, feeRupees]
   );
-  const manualRefundRequired = Boolean(amounts?.refundMinor && preview.manualRefundSource);
+  const manualRefundRequired = Boolean(Math.max((amounts?.refundMinor ?? 0) - (preview.walletRefundableMinor ?? 0), 0) && preview.manualRefundSource);
   const trimmedReason = reason.trim();
   const trimmedFeeReason = feeReason.trim();
   const feeReasonRequired = Boolean(
@@ -218,6 +218,7 @@ export default function AdminShipmentCancellationDialog({
               <span className="mt-1 block text-right text-xs font-normal text-slate-500">{reason.length}/500</span>
             </label>
 
+            {(preview.walletRefundableMinor ?? 0) > 0 ? <p className="text-sm text-slate-600">{currency.format(Math.min(amounts?.refundMinor ?? 0, preview.walletRefundableMinor ?? 0) / 100)} will return to the business wallet on approval.</p> : null}
             {manualRefundRequired ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                 <p className="text-sm font-semibold text-amber-950">Record the offline refund payout</p>

@@ -44,6 +44,8 @@ export interface ICreditBillingStatement extends mongoose.Document, TenantOwnedF
   creditAdjustmentMinor: number;
   outstandingAmountMinor: number;
   status: CreditBillingStatementStatus;
+  retiredAt?: Date | null;
+  retirementReason?: string;
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -93,6 +95,8 @@ const creditBillingStatementSchema = new mongoose.Schema<ICreditBillingStatement
   creditAdjustmentMinor: { ...minorAmount, default: 0 },
   outstandingAmountMinor: minorAmount,
   status: { type: String, enum: creditBillingStatementStatusValues, required: true, default: "ISSUED", index: true },
+  retiredAt: { type: Date, default: null },
+  retirementReason: { type: String, default: "", maxlength: 160 },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, immutable: true }
 }, { timestamps: true });
 

@@ -671,6 +671,10 @@ export async function updateShipmentDraft(request: Request, response: Response):
     const postalAddressChanged = changedFields.some((field) =>
       field.fieldName.startsWith("consigneeEnteredAddress.")
       && addressRelevantFields.has(field.fieldName.slice("consigneeEnteredAddress.".length))
+      // The patch schema uppercases postal fields. Formatting-only changes must
+      // not revoke a provider validation or an explicit keep-entered decision.
+      && String(field.originalValue ?? "").trim().toUpperCase()
+        !== String(field.newValue ?? "").trim().toUpperCase()
     );
 
     if (postalAddressChanged) {

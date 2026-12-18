@@ -141,9 +141,11 @@ function AmendmentReviewModal({
   const refundPending = amendment.refundStatus === "PENDING_VERIFICATION";
   const refundVerified = amendment.refundStatus === "REFUND_VERIFIED";
   const refundAmountMinor = requestReducesCharge
-    ? Math.abs(amendment.fundingPreview?.deltaAmountMinor ?? 0)
+    ? Math.max(0, Math.abs(amendment.fundingPreview?.deltaAmountMinor ?? 0) - (amendment.fundingPreview?.walletRefundMinor ?? 0))
     : 0;
-  const refundEntryRequired = requestReducesCharge && !refundPending && !refundVerified;
+  const refundEntryRequired = requestReducesCharge && refundAmountMinor > 0 && !refundPending && !refundVerified;
+  const walletReduction = (amendment.fundingPreview?.walletRefundMinor ?? 0) > 0;
+  const rejectionRefundEntryRequired = refundEntryRequired && !walletReduction;
   const paymentNotSecured = (amendment.paymentAmountMinor ?? 0) > 0
     && !["SECURED", "COMPLETED"].includes(amendment.paymentStatus ?? "NOT_REQUIRED");
 
@@ -262,7 +264,7 @@ function AmendmentReviewModal({
                 <div className="mt-3 grid gap-3 border border-slate-200 bg-slate-50 rounded-2xl p-4 sm:grid-cols-3">
                   <FundingMetric
                     label="Payment Source"
-                    value={amendment.fundingPreview.billingMode === "DIRECT" ? "Online payment" : "Business account"}
+                    value={amendment.fundingPreview.billingMode === "DIRECT" ? "Prepaid payment" : "Business account"}
                   />
                   <FundingMetric
                     label={requestIncreasesCharge ? "Additional Payment" : requestReducesCharge ? "Charge Reduction" : "Charge Difference"}
@@ -289,6 +291,7 @@ function AmendmentReviewModal({
             </div>
           ) : null}
 
+          {(amendment.fundingPreview?.walletRefundMinor ?? 0) > 0 ? <p className="mb-3 text-sm text-slate-600">{formatMinorAmount(amendment.fundingPreview?.walletRefundMinor ?? 0)} will return to the business wallet on approval.</p> : null}
           {amendment.billingAdjustment && amendment.fundingPreview?.billingMode !== "TEST" ? (
             <div>
               <h3 className="text-sm font-semibold text-slate-950">Applied Billing Adjustment</h3>
@@ -312,7 +315,7 @@ function AmendmentReviewModal({
             <div className="border-t border-slate-200 pt-5">
               <label className="block"><span className="text-xs font-semibold uppercase text-slate-500">Review Note</span><textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} maxLength={500} placeholder="Optional note for the amendment record" className="mt-2 w-full border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-900" /></label>
 
-              {requestReducesCharge ? (
+              {requestReducesCharge && refundAmountMinor > 0 ? (
                 <div className="mt-4 border border-amber-200 bg-amber-50 p-4">
                   <p className="text-sm font-semibold text-amber-900">
                     Refund due: {formatMinorAmount(refundAmountMinor)}
@@ -382,12 +385,12 @@ function AmendmentReviewModal({
                   onClick={() => void onReview(
                     "reject",
                     note,
-                    refundEntryRequired ? { method: counterMethod, reference: counterReference.trim(), note: counterNote.trim() } : undefined
+                    rejectionRefundEntryRequired ? { method: counterMethod, reference: counterReference.trim(), note: counterNote.trim() } : undefined
                   )}
-                  disabled={busy || awaitingPayment || refundPending || (refundEntryRequired && counterMethod !== "CASH" && !counterReference.trim())}
+                  disabled={busy || awaitingPayment || refundPending || (walletReduction && refundVerified) || (rejectionRefundEntryRequired && counterMethod !== "CASH" && !counterReference.trim())}
                   className="h-10 border border-red-300 px-4 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:text-slate-400"
                 >
-                  {busy ? "Processing..." : refundPending ? "Refund Verification Pending" : refundEntryRequired ? "Record Refund Before Rejection" : "Reject"}
+                  {busy ? "Processing..." : refundPending ? "Refund Verification Pending" : rejectionRefundEntryRequired ? "Record Refund Before Rejection" : "Reject"}
                 </button>
                 <button
                   type="button"

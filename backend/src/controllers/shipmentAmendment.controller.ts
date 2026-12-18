@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
+import { walletRefundSplit, settleWalletReservation, WalletError } from "../services/prepaid/wallet.service.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { AuditLog } from "../models/auditLog.model.js";
@@ -1160,8 +1161,12 @@ export async function approveShipmentAmendment(request: Request, response: Respo
   if (!operatorTenant) {
     const pendingRefund = await ShipmentAmendment.findById(amendmentId).exec();
     if (!pendingRefund) return response.status(404).json({ success: false, message: "Amendment not found" });
+    if (!["REQUESTED", "AWAITING_PAYMENT", "PAYMENT_SECURED"].includes(pendingRefund.status)) {
+      return response.status(409).json({ success: false, message: "Only pending amendments can be approved." });
+    }
     const deltaMinor = savedAmendmentDeltaMinor(pendingRefund);
-    if (deltaMinor < 0) {
+    const reductionSplit = deltaMinor < 0 ? await walletRefundSplit(pendingRefund.shipmentDraftId, -deltaMinor) : null;
+    if (reductionSplit && reductionSplit.externalMinor > 0) {
       if (pendingRefund.refundStatus === "PENDING_VERIFICATION") {
         return response.status(409).json({
           success: false,
@@ -1179,7 +1184,7 @@ export async function approveShipmentAmendment(request: Request, response: Respo
           await recordShipmentRefundPayout({
             purpose: "AMENDMENT",
             amendmentId: new mongoose.Types.ObjectId(amendmentId),
-            amountMinor: Math.abs(deltaMinor),
+            amountMinor: reductionSplit.externalMinor,
             method: parsed.data.counterPayment.method,
             reference: parsed.data.counterPayment.reference,
             note: parsed.data.counterPayment.note,
@@ -1409,6 +1414,13 @@ export async function approveShipmentAmendment(request: Request, response: Respo
       amendment.resultingSnapshot = snapshotDraft(shipmentDraft);
       amendment.pricingImpact = (savedPricingImpact ?? livePricingImpact) as unknown as Record<string, unknown>;
       amendment.billingAdjustment = billingAdjustment as unknown as Record<string, unknown>;
+      // Payment movement updates its own document in this transaction. Keep the response snapshot current.
+      const paymentState = await ShipmentAmendment.findById(amendment._id)
+        .select("refundStatus refundCompletedAt").session(session).lean().exec();
+      if (paymentState) {
+        amendment.refundStatus = paymentState.refundStatus;
+        amendment.refundCompletedAt = paymentState.refundCompletedAt;
+      }
       if (billingAdjustment.deltaAmountMinor > 0 && getTenantContext()?.kind !== "OPERATOR") {
         amendment.paymentStatus = "COMPLETED";
         amendment.paymentCompletedAt = reviewedAt;
@@ -1514,7 +1526,14 @@ export async function rejectShipmentAmendment(request: Request, response: Respon
   }
   let expectedPaymentStatus = amendment.paymentStatus;
   const rejectionDeltaMinor = savedAmendmentDeltaMinor(amendment);
-  if (getTenantContext()?.kind !== "OPERATOR" && rejectionDeltaMinor < 0) {
+  const rejectedReductionWallet = rejectionDeltaMinor < 0 ? await walletRefundSplit(amendment.shipmentDraftId, -rejectionDeltaMinor) : null;
+  if (rejectedReductionWallet?.walletMinor && amendment.refundStatus !== "NOT_REQUIRED") {
+    return response.status(409).json({
+      success: false,
+      message: "A refund has already started for this amendment. Complete its existing review before changing the decision."
+    });
+  }
+  if (getTenantContext()?.kind !== "OPERATOR" && rejectionDeltaMinor < 0 && !rejectedReductionWallet?.walletMinor) {
     if (amendment.refundStatus === "PENDING_VERIFICATION") {
       return response.status(409).json({
         success: false,
@@ -1594,8 +1613,32 @@ export async function rejectShipmentAmendment(request: Request, response: Respon
   amendment.reviewNote = parsed.data.note;
   amendment.reviewedAt = new Date();
   try {
-    await amendment.save();
+    if (amendment.paymentSource === "BUSINESS_WALLET" && amendment.paymentReferenceId && expectedPaymentStatus === "SECURED") {
+      const walletSession = await mongoose.startSession();
+      try {
+        await walletSession.withTransaction(async () => {
+          const fresh = await ShipmentAmendment.findOne({
+            _id: amendment._id,
+            status: { $in: ["REQUESTED", "PAYMENT_SECURED"] },
+            paymentStatus: "SECURED"
+          }).session(walletSession).exec();
+          if (!fresh) throw new AmendmentReviewError(409, "The amendment changed during rejection.");
+          await settleWalletReservation(fresh.paymentReferenceId!, "RELEASE", userId, walletSession);
+          fresh.status = "REJECTED";
+          fresh.activeRequestKey = null;
+          fresh.paymentStatus = "RELEASED";
+          fresh.reviewedBy = userId;
+          fresh.reviewNote = parsed.data.note;
+          fresh.reviewedAt = new Date();
+          await fresh.save({ session: walletSession });
+        });
+      } finally { await walletSession.endSession(); }
+      amendment.paymentStatus = "RELEASED";
+    } else await amendment.save();
   } catch (error) {
+    if (error instanceof AmendmentReviewError || error instanceof WalletError) {
+      return response.status(error.statusCode).json({ success: false, message: error.message });
+    }
     if (error instanceof mongoose.Error.DocumentNotFoundError) {
       return response.status(409).json({ success: false, message: "The amendment changed during review. Refresh and review its current payment status." });
     }

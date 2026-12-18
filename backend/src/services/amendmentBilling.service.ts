@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { walletRefundSplit } from "./prepaid/wallet.service.js";
 import { BusinessCreditAccount } from "../models/businessCreditAccount.model.js";
 import { CreditBillingAdjustment } from "../models/creditBillingAdjustment.model.js";
 import { CreditBillingStatement } from "../models/creditBillingStatement.model.js";
@@ -42,6 +43,7 @@ export type AmendmentBillingAdjustment = {
 };
 
 export type AmendmentFundingPreview = {
+  walletRefundMinor?: number;
   billingMode: "BUSINESS_ACCOUNT" | "DIRECT" | "TEST";
   previousAmountMinor: number;
   amendedAmountMinor: number;
@@ -56,8 +58,7 @@ function toMinor(amount: number) {
   return Math.round(amount * 100);
 }
 
-// Legacy wallet-funded shipments are still included so they can be amended with
-// the current online-payment workflow instead of reviving wallet billing.
+// Wallet and externally funded shipments use prepaid adjustments without credit billing.
 const paidShipmentSources = new Set(["BUSINESS_WALLET", "DIRECT_RAZORPAY", "CASH_RECEIPT", "PUBLIC_RAZORPAY"]);
 const rootDirectPaymentSources = new Set(["ADMIN_DIRECT", "DIRECT_RAZORPAY", "PUBLIC_RAZORPAY"]);
 
@@ -240,17 +241,20 @@ export async function previewAmendmentFunding(input: {
     )
   ) {
     const adjustment = calculatePrepaidAdjustment(invoice, amendedAmountMinor);
+    const walletRefundMinor = adjustment.deltaAmountMinor < 0
+      ? (await walletRefundSplit(input.shipmentDraftId, -adjustment.deltaAmountMinor, input.session)).walletMinor : 0;
     return {
       billingMode: "DIRECT",
       previousAmountMinor: invoice.totalAmountMinor,
       amendedAmountMinor,
       deltaAmountMinor: adjustment.deltaAmountMinor,
+      walletRefundMinor,
       availableBookingCapacityMinor: 0,
       canFund: true,
       message: adjustment.deltaAmountMinor > 0
-        ? "Complete the additional online payment before staff approval."
+        ? "Secure the additional payment from the wallet or submit a QR payment for verification."
         : adjustment.deltaAmountMinor < 0
-          ? "The reduction will be refunded to the original online payment before the revised invoice is issued."
+          ? "Wallet-funded amounts return to the business wallet on approval. Any remaining refund requires payout verification."
           : "No additional payment is required.",
       adjustment
     };

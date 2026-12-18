@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import mongoose from "mongoose";
+import { secureMixedWalletQrShipmentFunding, secureWalletShipmentFunding } from "./prepaid/shipmentFunding.service.js";
 import { env } from "../config/env.js";
 import { AuditLog } from "../models/auditLog.model.js";
 import { Branch } from "../models/branch.model.js";
@@ -208,11 +209,11 @@ type LabelPaymentContext =
       // Staff booking requires a captured gateway payment or receipted cash.
       // TEST is an internal fixture source and cannot run in production.
       actor: "admin";
-      paymentSource?: Extract<PaymentSource, "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR" | "TEST">;
+      paymentSource?: Extract<PaymentSource, "BUSINESS_WALLET" | "BUSINESS_WALLET_QR" | "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR" | "TEST">;
     } & AcceptedPricing & DpdLabelChoice & FundingReference)
   | ({
       actor: "client";
-      paymentSource: Extract<PaymentSource, "DIRECT_RAZORPAY" | "STATIC_QR">;
+      paymentSource: Extract<PaymentSource, "BUSINESS_WALLET" | "BUSINESS_WALLET_QR" | "DIRECT_RAZORPAY" | "STATIC_QR">;
     } & AcceptedPricing & DpdLabelChoice & FundingReference)
   | ({
       actor: "operator";
@@ -946,6 +947,25 @@ async function createLabelForShipmentDraftInternal(
         advanceAmountMinor = reservationResult.reservation?.advanceAmountMinor ?? 0;
         creditAmountMinor = reservationResult.reservation?.creditAmountMinor ?? creditAmountMinor;
       }
+    } else if (paymentContext.paymentSource === "BUSINESS_WALLET") {
+      await secureWalletShipmentFunding({ draft: lockedDraft, createdBy: userId, bookingAttemptId,
+        pricing, pricingHash: paymentContext.acceptedPricingHash ?? "" });
+      advanceAmountMinor = Math.round(pricing.totalAmount * 100);
+      creditAmountMinor = 0;
+    } else if (paymentContext.paymentSource === "BUSINESS_WALLET_QR") {
+      if (!paymentContext.fundingReferenceId || !mongoose.Types.ObjectId.isValid(paymentContext.fundingReferenceId)) {
+        throw new DpdShipmentServiceError("A QR payment reference is required before booking this shipment.", 402);
+      }
+      await secureMixedWalletQrShipmentFunding({
+        draft: lockedDraft,
+        createdBy: userId,
+        bookingAttemptId,
+        pricing,
+        pricingHash: paymentContext.acceptedPricingHash ?? "",
+        qrPaymentId: new mongoose.Types.ObjectId(paymentContext.fundingReferenceId),
+      });
+      advanceAmountMinor = Math.round(pricing.totalAmount * 100);
+      creditAmountMinor = 0;
     } else if (["DIRECT_RAZORPAY", "CASH_RECEIPT", "STATIC_QR", "PUBLIC_RAZORPAY"].includes(paymentContext.paymentSource ?? "")) {
       if (!paymentContext.fundingReferenceId || !mongoose.Types.ObjectId.isValid(paymentContext.fundingReferenceId)) {
         throw new DpdShipmentServiceError("A payment reference is required before booking this shipment.", 402);

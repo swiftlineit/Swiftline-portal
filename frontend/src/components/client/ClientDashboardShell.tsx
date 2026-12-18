@@ -2,6 +2,7 @@
 
 import {
   ReactNode,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -46,6 +47,7 @@ import { logout } from "@/lib/auth";
 import SessionTimeoutGuard from "@/components/SessionTimeoutGuard";
 import DeepLinkTarget from "@/components/DeepLinkTarget";
 import NotificationBell from "@/components/NotificationBell";
+import ClientWalletBalance, { type ClientWalletAccount } from "@/components/client/ClientWalletBalance";
 import UnsavedChangesDialog from "@/components/UnsavedChangesDialog";
 import RateCardTray from "@/components/rate-cards/RateCardTray";
 import GlobalSearch from "@/components/client/GlobalSearch";
@@ -369,6 +371,7 @@ export function ClientDashboardShell({
   // no extra request. Search stays hidden until it resolves- a box that
   // returns nothing because it does not know the account is worse than none.
   const [searchAccountId, setSearchAccountId] = useState("");
+  const [walletAccounts, setWalletAccounts] = useState<ClientWalletAccount[]>([]);
 
   // The WhatsApp support pill floats over the content, so a user should be able
   // to drag it out of the way of anything it is covering. Offsets live in state
@@ -605,6 +608,14 @@ export function ClientDashboardShell({
           setSearchAccountId(
             searchable?.account.id ?? "",
           );
+          setWalletAccounts(
+            dashboard.accounts
+              .filter((item) => ["account_owner", "account_admin", "finance"].includes(item.membership.role))
+              .map((item) => ({
+                id: item.account.id,
+                name: item.account.company.companyName || item.account.accountId,
+              })),
+          );
         }
 
         resolve(
@@ -705,7 +716,7 @@ export function ClientDashboardShell({
         />
 
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <header data-portal-theme-scope data-portal-theme-header className="flex h-16 shrink-0 items-center gap-2 border-b border-white/10 bg-[#12185A] px-4 lg:h-20 lg:gap-4 lg:px-8">
+          <header data-portal-theme-scope data-portal-theme-header className="flex min-h-16 shrink-0 items-center gap-2 border-b border-white/10 bg-[#12185A] px-4 py-3 lg:min-h-20 lg:gap-4 lg:px-8">
             <button
               type="button"
               onClick={() =>
@@ -734,7 +745,7 @@ export function ClientDashboardShell({
 
             <div className="min-w-0 flex-1 lg:hidden" />
 
-            <div className="flex shrink-0 items-center gap-2 lg:gap-4">
+            <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 lg:gap-4">
               {/* The name is the first thing to go when width is short: it is
                   the only item here that is not a control. */}
               <div className="hidden text-right md:block">
@@ -772,6 +783,9 @@ export function ClientDashboardShell({
 
 
               <NotificationBell />
+              <Suspense fallback={null}>
+                <ClientWalletBalance accounts={walletAccounts} />
+              </Suspense>
               <RateCardTray />
 
 

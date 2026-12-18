@@ -140,6 +140,7 @@ import {
   clearShipmentPaymentIdempotencyKey,
   type ShipmentQrPayment
 } from "@/lib/shipmentPayments";
+import ShipmentPaymentSelector from "@/components/payments/ShipmentPaymentSelector";
 import { StaticQrPaymentDialog } from "@/components/payments/StaticQrPaymentDialog";
 
 /** The booking-panel action currently running; the two booking values are the
@@ -452,6 +453,8 @@ export default function ClientDpdDraftReview({
   const [counterMethod, setCounterMethod] = useState<CounterPaymentInput["method"]>("CASH");
   const [counterReference, setCounterReference] = useState("");
   const [counterNote, setCounterNote] = useState("");
+  const [selectedPaymentSource, setSelectedPaymentSource] = useState<"STATIC_QR" | "BUSINESS_WALLET" | "BUSINESS_WALLET_QR">("STATIC_QR");
+  const [walletPaymentBlocked, setWalletPaymentBlocked] = useState(true);
   const [qrPayment, setQrPayment] = useState<ShipmentQrPayment | null>(null);
   const [qrDialogOpen, setQrDialogOpen] = useState(false);
   const [qrSkipDpdLabel, setQrSkipDpdLabel] = useState(false);
@@ -1205,7 +1208,7 @@ export default function ClientDpdDraftReview({
     acceptedPricingHash = costEstimate?.pricingHash,
     // Set by the explicit "without DPD label" action.
     skipDpdLabel = false,
-    paymentSource: "STATIC_QR" = "STATIC_QR",
+    paymentSource: "STATIC_QR" | "BUSINESS_WALLET" | "BUSINESS_WALLET_QR" = selectedPaymentSource,
     qrPaymentOverride?: ShipmentQrPayment
   ) {
     if (!draft) return;
@@ -1322,8 +1325,9 @@ export default function ClientDpdDraftReview({
         result = await createOperatorShipment(operatorSlug, currentDraft._id, acceptedPricingHash ?? costEstimate.pricingHash, counterPayment);
       } else {
         const pricingHash = acceptedPricingHash ?? costEstimate.pricingHash;
-        if (paymentSource === "STATIC_QR") {
-          const submitted = qrPaymentOverride ?? (qrPayment?.pricingHash === pricingHash ? qrPayment : null);
+        if (paymentSource === "STATIC_QR" || paymentSource === "BUSINESS_WALLET_QR") {
+          const useWallet = paymentSource === "BUSINESS_WALLET_QR";
+          const submitted = qrPaymentOverride ?? (qrPayment?.pricingHash === pricingHash && Boolean(qrPayment.walletAmountMinor) === useWallet ? qrPayment : null);
           if (!submitted) {
             setPendingAction(null);
             setQrSkipDpdLabel(skipDpdLabel);
@@ -1331,18 +1335,22 @@ export default function ClientDpdDraftReview({
             return;
           }
           result = await createClientShipment(currentDraft._id, pricingHash, skipDpdLabel, {
-            paymentSource: "STATIC_QR",
+            paymentSource: useWallet ? "BUSINESS_WALLET_QR" : "STATIC_QR",
             fundingReferenceId: submitted.id
           });
           clearShipmentPaymentIdempotencyKey(currentDraft._id, pricingHash);
           setQrPayment(null);
           setPriceChange(null);
-          setNotice("Shipment booked. Payment verification is pending; operations will confirm your UTR.");
-          toast.success("Shipment booked. Payment verification is pending.");
+          setNotice(useWallet
+            ? "Shipment booked. Wallet funds were applied; operations will verify the remaining QR payment."
+            : "Shipment booked. Payment verification is pending; operations will confirm your UTR.");
+          toast.success(useWallet ? "Shipment booked with wallet and QR payment." : "Shipment booked. Payment verification is pending.");
           router.push(operatorSlug
             ? `/portal/${encodeURIComponent(operatorSlug)}/shipments/${currentDraft._id}`
             : `/client/shipments/${currentDraft._id}`);
           return;
+        } else {
+          result = await createClientShipment(currentDraft._id, pricingHash, skipDpdLabel, { paymentSource: "BUSINESS_WALLET" });
         }
       }
       if (!result) {
@@ -1399,6 +1407,7 @@ export default function ClientDpdDraftReview({
 
     setPendingAction("ADDRESS");
     try {
+      await flushDraftChanges();
       const addressInput = {
         shipmentDraftId: draft._id,
         decision: "KEEP_ENTERED"
@@ -1863,12 +1872,8 @@ export default function ClientDpdDraftReview({
                     </div>
                   </div>
                 ) : null}
-                {!operatorSlug ? (
-                  <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-3">
-                    <p className="text-sm font-semibold text-blue-950">Pay by UPI QR, then book</p>
-                    <p className="mt-1 text-xs leading-5 text-blue-900">Scan the branch QR, enter your UTR, and book immediately. Payment verification stays pending until operations confirms it.</p>
-                    {qrPayment ? <p className="mt-2 text-xs font-semibold text-emerald-800">Reference {qrPayment.utr} saved. Continue booking below.</p> : null}
-                  </div>
+                {!operatorSlug && draft && costEstimate ? (
+                  <ShipmentPaymentSelector draftId={draft._id} business={draft.customerType === "BUSINESS"} amountMinor={costEstimate.funding.totalPayableMinor} value={selectedPaymentSource} disabled={busy} onChange={(value) => { if (value !== "CASH_RECEIPT") setSelectedPaymentSource(value); }} onWalletBlockedChange={setWalletPaymentBlocked} />
                 ) : null}
                 {isCurrentCountryPaused ? (
                   <div className="mb-3 rounded-xl border border-[#D71313]/20 bg-[#FFF1F1] px-3 py-2 text-xs font-semibold text-[#991B1B]">
@@ -1884,25 +1889,25 @@ export default function ClientDpdDraftReview({
                 {!clientDpdBookingDisabled ? (
                   <button
                     type="button"
-                    onClick={() => void (operatorSlug ? handleCreateLabel() : handleCreateLabel(undefined, false, "STATIC_QR"))}
-                    disabled={busy || isCurrentCountryPaused}
+                    onClick={() => void (operatorSlug ? handleCreateLabel() : handleCreateLabel(undefined, false, selectedPaymentSource))}
+                    disabled={busy || isCurrentCountryPaused || (selectedPaymentSource === "BUSINESS_WALLET" && walletPaymentBlocked)}
                     title={isCurrentCountryPaused ? "Booking paused for this destination" : undefined}
                     className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-900 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400"
                   >
                     {!operatorSlug ? <FiCreditCard aria-hidden="true" className="h-4 w-4" /> : null}
-                    {pendingAction === "BOOKING" ? "Processing..." : pendingAction === "PAYMENT" ? "Confirming payment..." : operatorSlug ? "Book Shipment" : "Pay by UPI QR & Book"}
+                    {pendingAction === "BOOKING" ? "Processing..." : pendingAction === "PAYMENT" ? "Confirming payment..." : operatorSlug || !dpdLabelDestination ? "Book Shipment" : "Book with DPD label"}
                   </button>
                 ) : null}
                 {/* Available as an explicit alternative for destinations where DPD labels apply. */}
                 {!operatorSlug && dpdLabelDestination ? (
                   <button
                     type="button"
-                    onClick={() => void handleCreateLabel(undefined, true, "STATIC_QR")}
-                    disabled={busy || isCurrentCountryPaused}
+                    onClick={() => void handleCreateLabel(undefined, true, selectedPaymentSource)}
+                    disabled={busy || isCurrentCountryPaused || (selectedPaymentSource === "BUSINESS_WALLET" && walletPaymentBlocked)}
                     title={isCurrentCountryPaused ? "Booking paused for this destination" : undefined}
                     className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-white px-4 text-sm font-semibold text-amber-900 transition hover:border-amber-500 hover:bg-amber-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-amber-800"
                   >
-                    {pendingAction === "BOOKING_NO_DPD" ? "Processing..." : "Book Without DPD Label"}
+                    {pendingAction === "BOOKING_NO_DPD" ? "Processing..." : "Book without DPD label"}
                   </button>
                 ) : null}
                 {/* Drafts save automatically, so only progress and failure need
@@ -2009,10 +2014,11 @@ export default function ClientDpdDraftReview({
             audience="client"
             shipmentDraftId={draft._id}
             pricingHash={costEstimate?.pricingHash ?? ""}
+            useWallet={selectedPaymentSource === "BUSINESS_WALLET_QR"}
             onSubmitted={async (payment) => {
               setQrPayment(payment);
               setQrDialogOpen(false);
-              await handleCreateLabel(undefined, qrSkipDpdLabel, "STATIC_QR", payment);
+              await handleCreateLabel(undefined, qrSkipDpdLabel, payment.walletAmountMinor ? "BUSINESS_WALLET_QR" : "STATIC_QR", payment);
             }}
           />
         ) : null}

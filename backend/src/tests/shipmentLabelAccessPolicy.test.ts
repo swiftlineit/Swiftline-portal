@@ -12,6 +12,7 @@ import { LabelDocument } from "../models/labelDocument.model.js";
 import { ShipmentAmendment } from "../models/shipmentAmendment.model.js";
 import { ShipmentDraft } from "../models/shipmentDraft.model.js";
 import { ShipmentFunding } from "../models/shipmentFunding.model.js";
+import { ShipmentQrPayment } from "../models/shipmentQrPayment.model.js";
 import { Tenant } from "../models/tenant.model.js";
 import { isHistoricalLabelBeforePaymentPolicy, canAccessShipmentLabel } from "../services/prepaid/shipmentLabelAccessPolicy.service.js";
 import { createLabelAccessToken } from "../services/shipmentLabelAccessToken.service.js";
@@ -92,10 +93,13 @@ describe("prepaid shipment label access policy", () => {
     const shipment = { shipmentDraftId, createdAt: now, labelPaymentPolicy: "PAYMENT_REQUIRED" };
     const label = { createdAt: now, generatedAt: now };
     const fundingModel = ShipmentFunding as unknown as { findOne: (filter: unknown) => unknown };
+    const qrPaymentModel = ShipmentQrPayment as unknown as { findOne: (filter: unknown) => unknown };
     const amendmentModel = ShipmentAmendment as unknown as { findOne: (filter: unknown) => unknown };
     const previousFundingFindOne = fundingModel.findOne;
+    const previousQrPaymentFindOne = qrPaymentModel.findOne;
     const previousAmendmentFindOne = amendmentModel.findOne;
-    let funding: { status: string; source: string } | null = null;
+    let funding: { status: string; source: string; sourceReferenceId?: mongoose.Types.ObjectId | null; qrPaymentId?: mongoose.Types.ObjectId | null } | null = null;
+    let submittedQrPayment: { _id: mongoose.Types.ObjectId } | null = null;
     let pendingAmendment: { _id: mongoose.Types.ObjectId } | null = null;
     let fundingFilter: unknown;
 
@@ -104,12 +108,27 @@ describe("prepaid shipment label access policy", () => {
         fundingFilter = filter;
         return queryResult(funding);
       };
+      qrPaymentModel.findOne = () => queryResult(submittedQrPayment);
       amendmentModel.findOne = () => queryResult(pendingAmendment);
 
       for (const source of ["BUSINESS_WALLET", "DIRECT_RAZORPAY", "CASH_RECEIPT", "PUBLIC_RAZORPAY"]) {
         funding = { status: "COMPLETED", source };
         assert.equal(await canAccessShipmentLabel({ shipment, label }), true, `${source} completion should grant access`);
       }
+
+      const mixedQrPaymentId = new mongoose.Types.ObjectId();
+      funding = { status: "PENDING_VERIFICATION", source: "BUSINESS_WALLET", qrPaymentId: mixedQrPaymentId };
+      submittedQrPayment = { _id: mixedQrPaymentId };
+      assert.equal(await canAccessShipmentLabel({ shipment, label }), true, "a submitted mixed wallet and QR booking may progress while verification is pending");
+      const directQrPaymentId = new mongoose.Types.ObjectId();
+      funding = { status: "PENDING_VERIFICATION", source: "STATIC_QR", sourceReferenceId: directQrPaymentId };
+      submittedQrPayment = { _id: directQrPaymentId };
+      assert.equal(await canAccessShipmentLabel({ shipment, label }), true, "an active submitted shipment QR payment may use the existing immediate-progress workflow");
+      funding = { status: "PENDING_VERIFICATION", source: "BUSINESS_WALLET" };
+      submittedQrPayment = null;
+      assert.equal(await canAccessShipmentLabel({ shipment, label }), false, "an incomplete wallet-only funding reservation must not grant access");
+      funding = { status: "PENDING_VERIFICATION", source: "STATIC_QR", sourceReferenceId: new mongoose.Types.ObjectId() };
+      assert.equal(await canAccessShipmentLabel({ shipment, label }), false, "a pending QR payment that is not submitted must not grant access");
 
       for (const status of ["SECURED", "CONSUMING", "REVIEW_REQUIRED", "RELEASED"]) {
         funding = { status, source: "BUSINESS_WALLET" };
@@ -138,6 +157,7 @@ describe("prepaid shipment label access policy", () => {
       }), false, "missing policy metadata must not be classified as historical");
     } finally {
       fundingModel.findOne = previousFundingFindOne;
+      qrPaymentModel.findOne = previousQrPaymentFindOne;
       amendmentModel.findOne = previousAmendmentFindOne;
     }
   });
@@ -198,7 +218,8 @@ describe("prepaid shipment label access policy", () => {
       lastDownloadedAt: null,
       async save() { this.downloadCount += 1; }
     };
-    let funding: { status: string; source: string } | null = { status: "SECURED", source: "BUSINESS_WALLET" };
+    let funding: { status: string; source: string; sourceReferenceId?: mongoose.Types.ObjectId | null; qrPaymentId?: mongoose.Types.ObjectId | null } | null = { status: "SECURED", source: "BUSINESS_WALLET" };
+    let submittedQrPayment: { _id: mongoose.Types.ObjectId } | null = null;
     let shipmentOwnerTenantId = tenantId;
     const queryModels = {
       tenant: Tenant as unknown as { findOne: (filter: unknown) => unknown },
@@ -210,6 +231,7 @@ describe("prepaid shipment label access policy", () => {
       draft: ShipmentDraft as unknown as { findById: (id: unknown) => unknown },
       account: BusinessAccount as unknown as { findById: (id: unknown) => unknown },
       funding: ShipmentFunding as unknown as { findOne: (filter: unknown) => unknown },
+      qrPayment: ShipmentQrPayment as unknown as { findOne: (filter: unknown) => unknown },
       amendment: ShipmentAmendment as unknown as { findOne: (filter: unknown) => unknown },
       audit: AuditLog as unknown as { create: (document: unknown) => Promise<unknown> }
     };
@@ -221,6 +243,7 @@ describe("prepaid shipment label access policy", () => {
       draftFindById: queryModels.draft.findById,
       accountFindById: queryModels.account.findById,
       fundingFindOne: queryModels.funding.findOne,
+      qrPaymentFindOne: queryModels.qrPayment.findOne,
       amendmentFindOne: queryModels.amendment.findOne,
       auditCreate: queryModels.audit.create,
       storageDriver: env.STORAGE_DRIVER,
@@ -242,6 +265,7 @@ describe("prepaid shipment label access policy", () => {
       queryModels.draft.findById = () => queryResult({ businessAccountId });
       queryModels.account.findById = () => queryResult({ status: "active", suspension: { mode: "" } });
       queryModels.funding.findOne = () => queryResult(funding);
+      queryModels.qrPayment.findOne = () => queryResult(submittedQrPayment);
       queryModels.amendment.findOne = () => queryResult(null);
       queryModels.audit.create = async () => [];
       localStorageDriver.objectExists = async () => true;
@@ -272,6 +296,25 @@ describe("prepaid shipment label access policy", () => {
         query: { token: fileToken }
       } as unknown as Request, blockedFile.response);
       assert.equal(blockedFile.stream.statusCode, 402);
+
+      const mixedQrPaymentId = new mongoose.Types.ObjectId();
+      funding = { status: "PENDING_VERIFICATION", source: "BUSINESS_WALLET", qrPaymentId: mixedQrPaymentId };
+      submittedQrPayment = { _id: mixedQrPaymentId };
+      const pendingMixedAccess = jsonResponse();
+      await runWithTenantContext(context, () => createDpdLabelAccessUrl(accessRequest, pendingMixedAccess.response));
+      assert.equal(pendingMixedAccess.state.status, 200, "pending mixed QR payments can progress until rejected");
+      const pendingMixedUrl = new URL((pendingMixedAccess.state.body as { url: string }).url);
+      const pendingMixedFile = streamResponse();
+      await downloadDpdLabelWithToken({
+        params: { id: String(shipmentId) },
+        query: { token: pendingMixedUrl.searchParams.get("token") ?? "" }
+      } as unknown as Request, pendingMixedFile.response);
+      assert.deepEqual(Buffer.concat(pendingMixedFile.chunks), Buffer.from("label bytes"));
+
+      funding = { status: "REVIEW_REQUIRED", source: "BUSINESS_WALLET", qrPaymentId: mixedQrPaymentId };
+      const recoveryBlocked = jsonResponse();
+      await runWithTenantContext(context, () => createDpdLabelAccessUrl(accessRequest, recoveryBlocked.response));
+      assert.equal(recoveryBlocked.state.status, 402, "rejected payment recovery restores the hold");
 
       funding = { status: "COMPLETED", source: "BUSINESS_WALLET" };
       const paidAccess = jsonResponse();
@@ -319,6 +362,7 @@ describe("prepaid shipment label access policy", () => {
       queryModels.draft.findById = previous.draftFindById;
       queryModels.account.findById = previous.accountFindById;
       queryModels.funding.findOne = previous.fundingFindOne;
+      queryModels.qrPayment.findOne = previous.qrPaymentFindOne;
       queryModels.amendment.findOne = previous.amendmentFindOne;
       queryModels.audit.create = previous.auditCreate;
       env.STORAGE_DRIVER = previous.storageDriver;

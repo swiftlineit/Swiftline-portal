@@ -51,6 +51,7 @@ export async function getBusinessAccountPaymentsLedger(request: Request, respons
     tenantId: loaded.tenantId,
     businessAccountId: loaded.businessAccountId,
     page: requestedPage,
+    walletOnly: request.query.view === "wallet",
     limit,
     from: dateRange.$gte,
     to: dateRange.$lte
@@ -104,7 +105,7 @@ export async function exportBusinessAccountPaymentsLedger(request: Request, resp
   response.setHeader('Content-Type', 'text/csv; charset=utf-8');
   response.setHeader('Content-Disposition', 'attachment; filename="' + filename + '"');
   response.setHeader('Cache-Control', 'private, no-store');
-  response.write('\uFEFFDate,Activity,Method,Status,Direction,Amount INR,Shipment,Reference,Description\r\n');
+  response.write('\uFEFFDate,Activity,Method,Status,Direction,Amount INR,Shipment,Reference,Description,Wallet available after INR,Wallet held after INR\r\n');
   let page = 1;
   let totalPages = 1;
   do {
@@ -112,13 +113,14 @@ export async function exportBusinessAccountPaymentsLedger(request: Request, resp
       tenantId: loaded.tenantId,
       businessAccountId: loaded.businessAccountId,
       page,
+      walletOnly: request.query.view === "wallet",
       limit: 100,
       from: dateRange.$gte,
       to: dateRange.$lte
     });
     totalPages = ledger.pagination.totalPages;
     for (const row of ledger.transactions) {
-      const values = [row.createdAt.toISOString(), row.transactionType.replaceAll('_', ' '), row.paymentSource, row.status, row.direction, (row.amountMinor / 100).toFixed(2), row.shipmentNumber ?? '', row.reference, row.description];
+      const values = [row.createdAt.toISOString(), row.transactionType.replaceAll('_', ' '), row.paymentSource, row.status, row.direction, (row.amountMinor / 100).toFixed(2), row.shipmentNumber ?? '', row.reference, row.description, row.cashBalanceAfterMinor !== undefined && row.reservedBalanceAfterMinor !== undefined ? ((row.cashBalanceAfterMinor - row.reservedBalanceAfterMinor) / 100).toFixed(2) : '', row.reservedBalanceAfterMinor !== undefined ? (row.reservedBalanceAfterMinor / 100).toFixed(2) : ''];
       if (!response.write(values.map(csv).join(',') + '\r\n')) await new Promise<void>((resolve) => response.once('drain', resolve));
     }
     page += 1;

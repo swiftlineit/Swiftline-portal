@@ -31,6 +31,10 @@ export interface IShipmentFunding extends mongoose.Document, TenantOwnedFields {
   currency: PrepaidCurrency;
   source: ShipmentFundingSource;
   sourceReferenceId?: mongoose.Types.ObjectId | null;
+  /** Wallet amount may be smaller than the invoice for a wallet + QR booking. */
+  walletAmountMinor: number;
+  qrPaymentId?: mongoose.Types.ObjectId | null;
+  qrAmountMinor: number;
   pricingHash: string;
   pricingRevision: number;
   status: ShipmentFundingStatus;
@@ -42,6 +46,7 @@ export interface IShipmentFunding extends mongoose.Document, TenantOwnedFields {
   releasedAt?: Date | null;
   releaseReason: string;
   version: number;
+  walletPolicyVersion: number;
   previousAttempts: Array<{
     bookingAttemptId: string;
     source: ShipmentFundingSource;
@@ -69,6 +74,9 @@ const shipmentFundingSchema = new mongoose.Schema<IShipmentFunding>({
   currency: { type: String, enum: prepaidCurrencyValues, default: "INR", required: true },
   source: { type: String, enum: shipmentFundingSourceValues, required: true, index: true },
   sourceReferenceId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+  walletAmountMinor: { type: Number, default: 0, min: 0, validate: { validator: isMinorUnitInteger, message: "walletAmountMinor must be an integer minor-unit amount" } },
+  qrPaymentId: { type: mongoose.Schema.Types.ObjectId, ref: "ShipmentQrPayment", default: null, index: true },
+  qrAmountMinor: { type: Number, default: 0, min: 0, validate: { validator: isMinorUnitInteger, message: "qrAmountMinor must be an integer minor-unit amount" } },
   pricingHash: { type: String, required: true, trim: true, maxlength: 128 },
   pricingRevision: { type: Number, required: true, min: 0, validate: { validator: isMinorUnitInteger, message: "pricingRevision must be an integer" } },
   status: { type: String, enum: shipmentFundingStatusValues, required: true, default: "SECURED", index: true },
@@ -90,6 +98,7 @@ const shipmentFundingSchema = new mongoose.Schema<IShipmentFunding>({
     releasedAt: Date,
     releaseReason: String
   }], default: [] },
+  walletPolicyVersion: { type: Number, default: 0 },
   version: { type: Number, default: 0, min: 0, validate: { validator: isMinorUnitInteger, message: "version must be an integer" } }
 }, { timestamps: true });
 

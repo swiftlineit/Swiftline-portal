@@ -1,6 +1,7 @@
 import { shipmentBookingRoles } from "../models/businessAccountMember.model.js";
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
+import { walletRefundSplit } from "../services/prepaid/wallet.service.js";
 import { z } from "zod";
 import { Branch } from "../models/branch.model.js";
 import { BusinessAccount } from "../models/businessAccount.model.js";
@@ -293,7 +294,7 @@ export async function listShipmentCancellations(request: Request, response: Resp
   const tenantContext = getTenantContext();
   return response.status(200).json({
     success: true,
-    cancellations: cancellations.map((item) => {
+    cancellations: await Promise.all(cancellations.map(async (item) => {
       const draft = draftMap.get(String(item.shipmentDraftId));
       const shipment = shipmentMap.get(String(item.shipmentDraftId));
       const branch = branchMap.get(String(item.branchId));
@@ -307,6 +308,7 @@ export async function listShipmentCancellations(request: Request, response: Resp
           chargePaymentSource: charge?.paymentSource,
           fundingSource: funding?.source
         }) ? "LEGACY_CREDIT_NO_SETTLEMENT" : item.financialTreatment),
+        walletRefundableMinor: (await walletRefundSplit(item.shipmentDraftId, item.originalAmountMinor)).walletMinor,
         customerType: draft?.customerType ?? "BUSINESS",
         paymentSource: shipment?.paymentSource ?? "",
         shipmentReference: shipment?.swiftlineTrackingNumber || "AWB Pending",
@@ -323,7 +325,7 @@ export async function listShipmentCancellations(request: Request, response: Resp
             : account.company.companyName
         } : null
       };
-    }),
+    })),
     pagination: { page, limit, total, totalPages }
   });
 }

@@ -10,7 +10,11 @@ import { addTenantOwnership, type TenantOwnedFields } from "./plugins/tenantOwne
 
 export const prepaidTransactionTypeValues = [
   "TOP_UP_SUCCESS",
+  "TOP_UP_SUBMITTED",
+  "TOP_UP_VERIFIED",
   "TOP_UP_FAILED",
+  "TOP_UP_REVERSED",
+  "TOP_UP_RECOVERY_APPLIED",
   "LABEL_CHARGE_RESERVED",
   "LABEL_RESERVATION_RELEASED",
   "LABEL_RESERVATION_EXPIRED",
@@ -25,6 +29,7 @@ export const prepaidTransactionTypeValues = [
   "AMENDMENT_ADJUSTMENT_CREDITED",
   "OPENING_BALANCE_TRANSFER",
   "SHIPMENT_CANCELLATION_REFUND",
+  "WALLET_REFUND_APPLIED_TO_RECOVERY",
   "ADMIN_CREDIT",
   "ADMIN_DEBIT",
   "PAYMENT_REFUND_PENDING",
@@ -38,6 +43,8 @@ export type PrepaidTransactionDirection = (typeof prepaidTransactionDirectionVal
 
 export const prepaidTransactionReferenceTypeValues = [
   "PAYMENT_TOP_UP",
+  "WALLET_TOP_UP",
+  "WALLET_RESERVATION",
   "BALANCE_RESERVATION",
   "SHIPMENT_CHARGE",
   "DPD_SHIPMENT",
@@ -45,7 +52,8 @@ export const prepaidTransactionReferenceTypeValues = [
   "WEBHOOK_EVENT",
   "SHIPMENT_FUNDING",
   "SHIPMENT_AMENDMENT",
-  "SHIPMENT_CANCELLATION"
+  "SHIPMENT_CANCELLATION",
+  "WALLET_RECOVERY"
 ] as const;
 export type PrepaidTransactionReferenceType = (typeof prepaidTransactionReferenceTypeValues)[number];
 
@@ -55,6 +63,9 @@ export interface IPrepaidTransaction extends mongoose.Document, TenantOwnedField
   transactionType: PrepaidTransactionType;
   direction: PrepaidTransactionDirection;
   amountMinor: number;
+  shipmentDraftId?: mongoose.Types.ObjectId | null;
+  walletPolicyVersion?: number;
+  walletLaunchKey?: string | null;
   currency: PrepaidCurrency;
   referenceType: PrepaidTransactionReferenceType;
   referenceId: mongoose.Types.ObjectId;
@@ -64,6 +75,11 @@ export interface IPrepaidTransaction extends mongoose.Document, TenantOwnedField
   cashBalanceAfterMinor: number;
   reservedBalanceBeforeMinor: number;
   reservedBalanceAfterMinor: number;
+  provisionalBalanceBeforeMinor: number;
+  provisionalBalanceAfterMinor: number;
+  reservedProvisionalBeforeMinor: number;
+  reservedProvisionalAfterMinor: number;
+  topUpAllocations: Array<{ topUpId: mongoose.Types.ObjectId; amountMinor: number }>;
   description: string;
   createdBy?: mongoose.Types.ObjectId | null;
   createdAt: Date;
@@ -88,6 +104,9 @@ const prepaidTransactionSchema = new mongoose.Schema<IPrepaidTransaction>(
     transactionType: { type: String, enum: prepaidTransactionTypeValues, required: true, index: true },
     direction: { type: String, enum: prepaidTransactionDirectionValues, required: true },
     amountMinor: minorUnitField,
+    shipmentDraftId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+    walletPolicyVersion: { type: Number, default: 0 },
+    walletLaunchKey: { type: String, default: null, maxlength: 100 },
     currency: { type: String, enum: prepaidCurrencyValues, default: "INR", required: true },
     referenceType: { type: String, enum: prepaidTransactionReferenceTypeValues, required: true, index: true },
     referenceId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
@@ -97,6 +116,11 @@ const prepaidTransactionSchema = new mongoose.Schema<IPrepaidTransaction>(
     cashBalanceAfterMinor: minorUnitField,
     reservedBalanceBeforeMinor: minorUnitField,
     reservedBalanceAfterMinor: minorUnitField,
+    provisionalBalanceBeforeMinor: { ...minorUnitField, default: 0 },
+    provisionalBalanceAfterMinor: { ...minorUnitField, default: 0 },
+    reservedProvisionalBeforeMinor: { ...minorUnitField, default: 0 },
+    reservedProvisionalAfterMinor: { ...minorUnitField, default: 0 },
+    topUpAllocations: { type: [{ _id: false, topUpId: { type: mongoose.Schema.Types.ObjectId, ref: "WalletTopUp", required: true }, amountMinor: { type: Number, required: true, min: 1, validate: Number.isSafeInteger } }], default: [] },
     description: { type: String, trim: true, maxlength: 500, default: "" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null }
   },

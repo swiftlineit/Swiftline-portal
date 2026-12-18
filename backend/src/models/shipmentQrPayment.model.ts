@@ -42,6 +42,9 @@ export interface IShipmentQrPayment extends mongoose.Document, TenantOwnedFields
   customerEmail: string;
   amountMinor: number;
   amountPaidMinor: number;
+  /** Wallet portion secured alongside this QR remainder for business bookings. */
+  walletAmountMinor: number;
+  shipmentTotalMinor: number;
   currency: PrepaidCurrency;
   pricingHash: string;
   pricingRevision: number;
@@ -65,9 +68,7 @@ export interface IShipmentQrPayment extends mongoose.Document, TenantOwnedFields
  * UPI references are compared case-insensitively and without separators so a
  * customer typing spaces or hyphens cannot reuse the same bank reference twice.
  */
-export function normalizeQrPaymentReference(value: string) {
-  return value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
-}
+export { normalizeQrPaymentReference } from "../utils/qrPaymentReference.js";
 
 const shipmentQrPaymentSchema = new mongoose.Schema<IShipmentQrPayment>({
   audience: { type: String, enum: shipmentQrPaymentAudienceValues, required: true, index: true },
@@ -89,6 +90,8 @@ const shipmentQrPaymentSchema = new mongoose.Schema<IShipmentQrPayment>({
   customerEmail: { type: String, trim: true, lowercase: true, maxlength: 320, default: "" },
   amountMinor: { type: Number, required: true, min: 1, validate: { validator: isMinorUnitInteger, message: "amountMinor must be an integer minor-unit amount" } },
   amountPaidMinor: { type: Number, required: true, min: 0, validate: { validator: isMinorUnitInteger, message: "amountPaidMinor must be an integer minor-unit amount" } },
+  walletAmountMinor: { type: Number, default: 0, min: 0, validate: { validator: isMinorUnitInteger, message: "walletAmountMinor must be an integer minor-unit amount" } },
+  shipmentTotalMinor: { type: Number, default: 0, min: 0, validate: { validator: isMinorUnitInteger, message: "shipmentTotalMinor must be an integer minor-unit amount" } },
   currency: { type: String, enum: prepaidCurrencyValues, default: "INR", required: true },
   pricingHash: { type: String, required: true, trim: true, maxlength: 128 },
   pricingRevision: { type: Number, min: 0, default: 0 },

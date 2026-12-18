@@ -54,8 +54,7 @@ export default function CancellationReview({
   const [refundReference, setRefundReference] = useState("");
   const [refundPending, setRefundPending] = useState(Boolean(cancellation.gatewayRefundStarted && cancellation.status === "REQUESTED"));
 
-  const requiresManualRefund = ["CASH_RECEIPT", "ADMIN_DIRECT", "STATIC_QR"].includes(cancellation.paymentSource ?? "");
-  const awaitingRefundVerification = cancellation.status === "AWAITING_REFUND_VERIFICATION" || cancellation.paymentRefundStatus === "PENDING_VERIFICATION";
+
   const legacyCreditOnly = cancellation.financialTreatment === "LEGACY_CREDIT_NO_SETTLEMENT";
 
   const amounts = useMemo(
@@ -75,6 +74,12 @@ export default function CancellationReview({
         ),
     [cancellation.originalAmountMinor, cancellation.taxTreatment, legacyCreditOnly, feeRupees]
   );
+
+  const refundMinor = amounts?.refundMinor ?? 0;
+  const walletRefundMinor = Math.min(refundMinor, Math.max(cancellation.walletRefundableMinor ?? 0, 0));
+  const manualRefundMinor = Math.max(refundMinor - walletRefundMinor, 0);
+  const requiresManualRefund = ["CASH_RECEIPT", "ADMIN_DIRECT", "STATIC_QR", "BUSINESS_WALLET", "BUSINESS_WALLET_QR"].includes(cancellation.paymentSource ?? "")
+    && manualRefundMinor > 0;
 
   async function approve() {
     if (!amounts)
@@ -281,16 +286,17 @@ export default function CancellationReview({
                   emphasis
                 />
               </div> : null}
+              {walletRefundMinor > 0 ? <p className="text-sm text-slate-600">{money.format(walletRefundMinor / 100)} will return to the business wallet on approval.</p> : null}
               {requiresManualRefund && (amounts?.refundMinor ?? 0) > 0 ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
                   <p className="text-sm font-semibold text-amber-900">
                     Record refund payout -{" "}
-                    {money.format((amounts?.refundMinor ?? 0) / 100)}
+                    {money.format(manualRefundMinor / 100)}
                   </p>
                   <p className="mt-1 text-sm text-amber-800">
                     {cancellation.paymentSource === "CASH_RECEIPT"
                       ? "This shipment was paid through an offline cash receipt. Record how staff returned the refundable amount before completing the cancellation."
-                      : "This legacy shipment was paid directly by staff. Record how the refundable amount was returned before completing the cancellation."}
+                      : "Record how staff returned the amount that will not be credited to the business wallet before completing the cancellation."}
                   </p>
                   <div className="mt-3 grid gap-4 md:grid-cols-2">
                     <Field label="Refund Method">

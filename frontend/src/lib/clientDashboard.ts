@@ -1,4 +1,5 @@
 import { apiUrl } from "@/lib/api";
+import { notifyWalletBalanceChanged } from "@/lib/wallet";
 import { getAccessToken, refreshAccessToken } from "@/lib/auth";
 import { toDpdLabelUnavailableError, toPriceChangedError } from "@/lib/shipmentCostEstimate";
 import type { TrackingAttention, TrackingSummary } from "@/lib/shipmentTracking";
@@ -416,7 +417,7 @@ export async function createClientShipment(
   shipmentDraftId: string,
   acceptedPricingHash?: string,
   skipDpdLabel?: boolean,
-  payment?: { paymentSource: "DIRECT_RAZORPAY" | "STATIC_QR"; fundingReferenceId?: string }
+  payment?: { paymentSource: "DIRECT_RAZORPAY" | "STATIC_QR" | "BUSINESS_WALLET" | "BUSINESS_WALLET_QR"; fundingReferenceId?: string }
 ) {
   const response = await fetchWithAuth(apiUrl(`/api/v1/client/dpd-labels/drafts/${shipmentDraftId}/create-shipment`), {
     method: "POST",
@@ -443,7 +444,7 @@ export async function createClientShipment(
     if (dpdUnavailable) throw dpdUnavailable;
   }
 
-  return parseApiResponse<{
+  const result = await parseApiResponse<{
     success: true;
     reused: boolean;
     dpdShipment: {
@@ -470,6 +471,10 @@ export async function createClientShipment(
       status: "DRAFT" | "ISSUED";
     } | null;
   }>(response);
+  if (payment?.paymentSource === "BUSINESS_WALLET" || payment?.paymentSource === "BUSINESS_WALLET_QR") {
+    notifyWalletBalanceChanged();
+  }
+  return result;
 }
 
 export async function getClientShipmentLabelAccessUrl(

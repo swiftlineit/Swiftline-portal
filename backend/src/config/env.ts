@@ -20,6 +20,11 @@ const environmentSchema = z.object({
   // access policy. Store an explicit UTC timestamp (with a trailing Z).
   LABEL_PAYMENT_POLICY_ACTIVATED_AT: z.string().datetime().optional(),
   CORS_ORIGINS: z.string().optional(),
+  // Enable only after the reviewed wallet indexes/reference registry are installed.
+  WALLET_TOPUPS_ENABLED: booleanFromEnv.default(false),
+  WALLET_SPENDING_ENABLED: booleanFromEnv.default(false),
+  WALLET_REFERENCE_REGISTRY_READY: booleanFromEnv.default(false),
+  WALLET_MAX_TOPUP_MINOR: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(50000000),
   // Operator endpoints stay unavailable until tenant indexes and isolation are deployed.
   OPERATOR_PORTAL_ENABLED: booleanFromEnv.default(false),
   // Set true when the frontend and API are served from different origins over HTTPS

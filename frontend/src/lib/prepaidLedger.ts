@@ -3,6 +3,7 @@ import { getAccessToken, refreshAccessToken } from "@/lib/auth";
 
 export type PaymentsLedgerDocument =
   | { kind: "INVOICE"; draftId: string; invoiceNumber?: string }
+  | { kind: "WALLET_TOP_UP"; receiptId: string; receiptNumber?: string }
   | { kind: "CASH_RECEIPT"; receiptId: string; receiptNumber?: string };
 
 export type PaymentsLedgerRow = {
@@ -19,6 +20,8 @@ export type PaymentsLedgerRow = {
   amountMinor: number;
   currency: string;
   idempotencyKey?: string;
+  cashBalanceAfterMinor?: number;
+  reservedBalanceAfterMinor?: number;
   createdAt: string;
 };
 
@@ -37,10 +40,11 @@ export type ClientAccountLedger = {
   pagination: PaymentsLedgerPagination;
 };
 
-export type LedgerRange = { from?: string; to?: string; page?: number; limit?: number };
+export type LedgerRange = { from?: string; to?: string; page?: number; limit?: number; view?: "all" | "wallet" };
 
 function query(input: LedgerRange) {
   const params = new URLSearchParams();
+  if (input.view) params.set("view", input.view);
   if (input.from) params.set("from", input.from);
   if (input.to) params.set("to", input.to);
   if (input.page) params.set("page", String(input.page));

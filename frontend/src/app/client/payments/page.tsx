@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FiRefreshCw } from "react-icons/fi";
 import { toast } from "react-toastify";
 import {
   ClientDashboardLoading,
@@ -12,6 +11,7 @@ import { apiUrl } from "@/lib/api";
 import { getAccessToken, logout, refreshAccessToken } from "@/lib/auth";
 import { ClientDashboardAccount, getClientDashboard } from "@/lib/clientDashboard";
 import { getClientAccountLedger, type PaymentsLedgerRow } from "@/lib/prepaidLedger";
+import WalletPanel from "@/components/payments/WalletPanel";
 import ClientPaymentLedger from "@/components/payments/ClientPaymentLedger";
 
 async function loadCurrentUser() {
@@ -40,6 +40,7 @@ export default function ClientPaymentsPage() {
   const [user, setUser] = useState<ClientShellUser | null>(null);
   const [accounts, setAccounts] = useState<ClientDashboardAccount[]>([]);
   const [selectedBusinessAccountId, setSelectedBusinessAccountId] = useState("");
+  const [ledgerRevision, setLedgerRevision] = useState(0);
   const [ledgerTransactions, setLedgerTransactions] = useState<PaymentsLedgerRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -59,6 +60,7 @@ export default function ClientPaymentsPage() {
       const result = await getClientAccountLedger(businessAccountId, { page: 1, limit: 50 });
       if (requestId !== ledgerRequest.current) return;
       setLedgerTransactions(result.transactions);
+      setLedgerRevision(value => value + 1);
     } catch (caughtError) {
       if (requestId !== ledgerRequest.current) return;
       setLedgerError(caughtError instanceof Error ? caughtError.message : "Payments ledger could not be loaded.");
@@ -119,6 +121,10 @@ export default function ClientPaymentsPage() {
   }, [router, loadLedger]);
 
   async function handleAccountChange(nextBusinessAccountId: string) {
+    // Keep the header wallet shortcut on the account being viewed here.
+    const url = new URL(window.location.href);
+    url.searchParams.set("businessAccountId", nextBusinessAccountId);
+    window.history.replaceState(window.history.state, "", url);
     setSelectedBusinessAccountId(nextBusinessAccountId);
     await loadLedger(nextBusinessAccountId);
   }
@@ -132,15 +138,6 @@ export default function ClientPaymentsPage() {
           <h1 className="text-2xl font-semibold text-slate-950">Payments</h1>
           <p className="mt-1 text-sm text-slate-500">Review online payments, cash receipts and refunds recorded for your business account. New shipments are paid in full when booked.</p>
         </div>
-        <button
-          type="button"
-          onClick={() => selectedAccount && void loadLedger(selectedAccount.account.id)}
-          disabled={refreshing || !selectedAccount}
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-4xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:border-blue-900 hover:text-blue-900 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <FiRefreshCw aria-hidden="true" className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
       </div>
 
       {accounts.length > 1 ? (
@@ -179,7 +176,8 @@ export default function ClientPaymentsPage() {
       ) : null}
 
       {selectedAccount ? (
-        <ClientPaymentLedger key={selectedAccount.account.id} businessAccountId={selectedAccount.account.id} initialTransactions={ledgerTransactions} />
+        <><WalletPanel key={"wallet:" + selectedAccount.account.id} businessAccountId={selectedAccount.account.id} onChanged={() => void loadLedger(selectedAccount.account.id)} />
+        <ClientPaymentLedger key={selectedAccount.account.id + ":" + ledgerRevision} businessAccountId={selectedAccount.account.id} initialTransactions={ledgerTransactions} /></>
       ) : (
         <div className="border border-slate-200 bg-white p-6 text-sm font-semibold text-slate-500">
           Payments are not available for this login.

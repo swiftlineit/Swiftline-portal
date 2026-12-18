@@ -1,4 +1,6 @@
 import mongoose from "mongoose";
+import { walletRefundSplit } from "./wallet.service.js";
+import { isHistoricalWalletBooking, assertHistoricalRefundNotStarted } from "./walletCutover.service.js";
 import { BusinessAccount } from "../../models/businessAccount.model.js";
 import type { CounterPaymentMethod } from "../../models/counterPayment.model.js";
 import { ShipmentAmendment } from "../../models/shipmentAmendment.model.js";
@@ -84,7 +86,8 @@ export async function recordShipmentRefundPayout(input: {
     if (!cancellation || !["REQUESTED", "AWAITING_REFUND_VERIFICATION"].includes(cancellation.status)) {
       throw new ShipmentRefundPayoutError("This cancellation cannot accept a refund payout.", 409, "REFUND_TARGET_STATE_INVALID");
     }
-    if (cancellation.refundableAmountMinor !== input.amountMinor) {
+    const split = await walletRefundSplit(cancellation.shipmentDraftId, cancellation.refundableAmountMinor ?? 0, input.session);
+    if (split.externalMinor !== input.amountMinor) {
       throw new ShipmentRefundPayoutError("The refund amount no longer matches the reviewed cancellation.", 409, "REFUND_AMOUNT_CHANGED");
     }
   } else {
@@ -92,12 +95,16 @@ export async function recordShipmentRefundPayout(input: {
       throw new ShipmentRefundPayoutError("This amendment cannot accept a refund payout.", 409, "REFUND_TARGET_STATE_INVALID");
     }
     const delta = (amendment.fundingPreview as { deltaAmountMinor?: unknown } | null)?.deltaAmountMinor;
-    if (delta !== -input.amountMinor) {
+    const split = typeof delta === "number" && delta < 0 ? await walletRefundSplit(amendment.shipmentDraftId, -delta, input.session) : null;
+    if (!split || split.externalMinor !== input.amountMinor) {
       throw new ShipmentRefundPayoutError("The refund amount no longer matches the amendment reduction.", 409, "REFUND_AMOUNT_CHANGED");
     }
   }
   const target = input.purpose === "CANCELLATION" ? cancellation : amendment;
   if (!target) throw new ShipmentRefundPayoutError("Refund target not found.", 404, "REFUND_TARGET_NOT_FOUND");
+  if (await isHistoricalWalletBooking(target.shipmentDraftId, input.session)) {
+    await assertHistoricalRefundNotStarted(target.shipmentDraftId, input.session);
+  }
 
   const tenantId = await getTenantIdForWrite();
   const targetKey = `${input.purpose}:${String(target._id)}`;
@@ -266,6 +273,9 @@ export async function verifyShipmentRefundPayout(input: {
   if (payout.status === "VERIFIED") return payout;
   if (payout.status !== "PENDING_VERIFICATION") {
     throw new ShipmentRefundPayoutError("Only a pending refund payout can be verified.", 409, "REFUND_PAYOUT_NOT_PENDING");
+  }
+  if (await isHistoricalWalletBooking(payout.shipmentDraftId)) {
+    await assertHistoricalRefundNotStarted(payout.shipmentDraftId);
   }
   const now = new Date();
   const updated = await ShipmentRefundPayout.findOneAndUpdate(

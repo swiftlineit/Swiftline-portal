@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
+    "audit:wallet-fresh-start": "tsx src/scripts/migrateStaticQrWalletFreshStart.ts",
+    "migrate:wallet-fresh-start": "tsx src/scripts/migrateStaticQrWalletFreshStart.ts --apply",
     "audit:prepaid-release": "tsx src/scripts/migratePrepaidRelease.ts",
     "migrate:prepaid-release": "tsx src/scripts/migratePrepaidRelease.ts --apply",
     "audit:feature-announcement-indexes": "tsx src/scripts/migrateFeatureAnnouncementIndexes.ts",
@@ -215,7 +217,9 @@
     "test:shipment:als-carrier-reconciliation": "tsx --test src/tests/alsCarrierBookingReconciliation.test.ts",
     "test:shipment:als-tracking": "tsx --test src/tests/alsTracking.test.ts",
     "test:shipment:als-tracking-rate-limit-integration": "tsx --test src/tests/alsTrackingRateLimit.integration.test.ts",
-    "test:async-concurrency": "tsx --test src/tests/runWithConcurrency.test.ts"
+    "test:async-concurrency": "tsx --test src/tests/runWithConcurrency.test.ts",
+    "test:wallet:offline": "node src/scripts/runPrepaidOfflineTests.mjs --wallet-only",
+    "audit:static-qr-wallet": "tsx src/scripts/prepareStaticQrWallet.ts"
   },
   "keywords": [],
   "author": "",
@@ -258,6 +262,7 @@
     "@types/node": "^26.1.0",
     "@types/nodemailer": "^8.0.1",
     "@types/pdfkit": "^0.17.6",
+    "nodemon": "^3.1.14",
     "tsx": "^4.23.0",
     "typescript": "^6.0.3"
   }

@@ -52,7 +52,7 @@ function parseDateRange(request: Request) {
   return condition;
 }
 
-/** Client-facing read model: verified online payments and receipted cash only. */
+/** Financial-member read model for current wallet, QR and cash payment activity. */
 export async function getClientAccountLedger(request: Request, response: Response): Promise<Response> {
   const userId = getAuthenticatedUserId(request);
   if (!userId) return response.status(401).json({ success: false, message: "Unauthorized" });
@@ -72,6 +72,7 @@ export async function getClientAccountLedger(request: Request, response: Respons
     tenantId: await getTenantIdForWrite(),
     businessAccountId,
     page,
+    walletOnly: request.query.view === "wallet",
     limit,
     from: dateRange.$gte,
     to: dateRange.$lte

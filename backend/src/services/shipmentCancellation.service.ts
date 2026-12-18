@@ -1,4 +1,6 @@
 import mongoose from "mongoose";
+import { walletRefundSplit, refundWallet } from "./prepaid/wallet.service.js";
+import { isHistoricalWalletBooking, assertHistoricalRefundNotStarted, hasVerifiedHistoricalInvoicePayment } from "./prepaid/walletCutover.service.js";
 import { AuditLog } from "../models/auditLog.model.js";
 import { CashAllocationEvent } from "../models/cashAllocationEvent.model.js";
 import { CashReceipt } from "../models/cashReceipt.model.js";
@@ -106,6 +108,7 @@ export type ShipmentCancellationPreview = ReturnType<typeof calculateCancellatio
   taxTreatment: "GST_APPLICABLE" | "NO_GST";
   manualRefundRequired: boolean;
   manualRefundSource: boolean;
+  walletRefundableMinor?: number;
   legacyCreditOnly: boolean;
 };
 
@@ -126,17 +129,16 @@ async function cancellationFinancialTreatment(
   const tenantContext = getTenantContext();
   if (tenantContext?.kind !== "SWIFTLINE") return "STANDARD";
   const ownerFilter = { tenantId: tenantContext.tenantId };
-  const [charge, funding] = await Promise.all([
-    ShipmentCharge.findOne({ shipmentDraftId, ...ownerFilter })
-      .select("paymentSource").session(session ?? null).lean().exec(),
-    ShipmentFunding.findOne({ shipmentDraftId, ...ownerFilter })
-      .select("source").session(session ?? null).lean().exec()
-  ]);
+  // Sessions must not run queries concurrently inside a financial transaction.
+  const charge = await ShipmentCharge.findOne({ shipmentDraftId, ...ownerFilter })
+    .select("paymentSource").session(session ?? null).lean().exec();
+  const funding = await ShipmentFunding.findOne({ shipmentDraftId, ...ownerFilter })
+    .select("source").session(session ?? null).lean().exec();
   return isLegacyCreditOnlyFunding({
     tenantKind: tenantContext.kind,
     chargePaymentSource: charge?.paymentSource,
     fundingSource: funding?.source
-  }) ? "LEGACY_CREDIT_NO_SETTLEMENT" : "STANDARD";
+  }) && !await hasVerifiedHistoricalInvoicePayment(shipmentDraftId, session) ? "LEGACY_CREDIT_NO_SETTLEMENT" : "STANDARD";
 }
 
 export function calculateCancellationSettlement(input: {
@@ -448,7 +450,7 @@ export async function getShipmentCancellationPreview(
     tenantKind: tenantContext?.kind,
     chargePaymentSource: charge?.paymentSource,
     fundingSource: anyFunding?.source
-  });
+  }) && !await hasVerifiedHistoricalInvoicePayment(shipmentDraftId);
   if (legacyCreditOnly) {
     return {
       feeBaseMinor: 0,
@@ -464,17 +466,20 @@ export async function getShipmentCancellationPreview(
     };
   }
   const amounts = calculateCancellationAmounts(invoice.totalAmountMinor, requestedFeeBaseMinor, taxTreatment);
+  const walletCapacity = await walletRefundSplit(shipmentDraftId, invoice.totalAmountMinor);
 
   const manualRefundSource = funding?.source === "CASH_RECEIPT"
     || funding?.source === "STATIC_QR"
     || funding?.source === "BUSINESS_WALLET"
-    || Boolean(counterCharge);
+    || Boolean(counterCharge)
+    || await isHistoricalWalletBooking(shipmentDraftId);
   return {
     ...amounts,
     originalAmountMinor: invoice.totalAmountMinor,
     taxTreatment,
     manualRefundSource,
-    manualRefundRequired: amounts.refundableAmountMinor > 0 && manualRefundSource,
+    walletRefundableMinor: walletCapacity.walletMinor,
+    manualRefundRequired: amounts.refundableAmountMinor > walletCapacity.walletMinor && manualRefundSource,
     legacyCreditOnly: false
   };
 }
@@ -759,11 +764,16 @@ export async function approveShipmentCancellation(input: {
     ShipmentFunding.findOne({ shipmentDraftId: preflightCancellation.shipmentDraftId, status: "COMPLETED" }).select("source").lean().exec(),
     ShipmentCharge.exists({ shipmentDraftId: preflightCancellation.shipmentDraftId, paymentSource: "BUSINESS_ACCOUNT" })
   ]);
+  const preflightRefundSplit = await walletRefundSplit(preflightCancellation.shipmentDraftId, preflightAmounts.refundableAmountMinor);
+  const historicalManualRefund = !preflightCancellation.gatewayRefundPlan && await isHistoricalWalletBooking(preflightCancellation.shipmentDraftId);
+  if (historicalManualRefund && preflightRefundSplit.externalMinor > 0) {
+    await assertHistoricalRefundNotStarted(preflightCancellation.shipmentDraftId);
+  }
   const offlineRefundRequired = !verifiedContinuation
-    && preflightAmounts.refundableAmountMinor > 0
-    && !initialBusinessCharge
-    && initialFunding?.source !== "DIRECT_RAZORPAY"
-    && initialFunding?.source !== "PUBLIC_RAZORPAY";
+    && preflightRefundSplit.externalMinor > 0
+    && (historicalManualRefund || (!initialBusinessCharge
+      && initialFunding?.source !== "DIRECT_RAZORPAY"
+      && initialFunding?.source !== "PUBLIC_RAZORPAY"));
   if (offlineRefundRequired) {
     if (!input.refundPayout) {
       throw new ShipmentCancellationError(400, "Record how the refund was paid before moving this cancellation to refund verification.");
@@ -797,7 +807,7 @@ export async function approveShipmentCancellation(input: {
         await recordShipmentRefundPayout({
           purpose: "CANCELLATION",
           cancellationId: preflightCancellation._id as mongoose.Types.ObjectId,
-          amountMinor: preflightAmounts.refundableAmountMinor,
+          amountMinor: preflightRefundSplit.externalMinor,
           method: input.refundPayout!.method,
           reference: input.refundPayout!.reference,
           note: input.refundPayout!.note,
@@ -824,19 +834,19 @@ export async function approveShipmentCancellation(input: {
   }
   if (
     preflightCancellation.gatewayRefundPlan
-    && preflightCancellation.gatewayRefundPlan.amountMinor !== preflightAmounts.refundableAmountMinor
+    && preflightCancellation.gatewayRefundPlan.amountMinor !== preflightRefundSplit.externalMinor
   ) {
     throw new ShipmentCancellationError(
       409,
       "A Razorpay refund was already started for this cancellation. Retry with the original reviewed fee."
     );
   }
-  if (!verifiedContinuation) {
+  if (!verifiedContinuation && !historicalManualRefund) {
     try {
       const refundResult = await ensureCancellationGatewayRefund({
         shipmentDraftId: preflightCancellation.shipmentDraftId,
         cancellationId: preflightCancellation._id as mongoose.Types.ObjectId,
-        amountMinor: preflightAmounts.refundableAmountMinor
+        amountMinor: preflightRefundSplit.externalMinor
       });
       if (refundResult === "PENDING") {
         throw new ShipmentCancellationError(202, "The Razorpay refund is still processing. Retry approval after the payment status updates.");
@@ -898,8 +908,13 @@ export async function approveShipmentCancellation(input: {
         status: "COMPLETED"
       }).session(session).exec();
       const legacyWalletFunding = prepaidFunding?.source === "BUSINESS_WALLET";
+      const manualHistoricalRefund = !cancellation.gatewayRefundPlan && await isHistoricalWalletBooking(cancellation.shipmentDraftId, session);
+      const refundSplit = await walletRefundSplit(cancellation.shipmentDraftId, amounts.refundableAmountMinor, session);
+      if (manualHistoricalRefund && refundSplit.externalMinor > 0) {
+        await assertHistoricalRefundNotStarted(cancellation.shipmentDraftId, session);
+      }
       const staticQrFunding = prepaidFunding?.source === "STATIC_QR";
-      const businessCharge = await ShipmentCharge.exists({
+      const businessCharge = !manualHistoricalRefund && await ShipmentCharge.exists({
         shipmentDraftId: cancellation.shipmentDraftId,
         paymentSource: "BUSINESS_ACCOUNT"
       }).session(session);
@@ -924,7 +939,7 @@ export async function approveShipmentCancellation(input: {
         if (!cashReceipt) throw new ShipmentCancellationError(409, "The original cash receipt could not be found for refund reconciliation.");
       }
 
-      if ((counterCharge || cashReceipt || legacyWalletFunding || staticQrFunding) && amounts.refundableAmountMinor > 0) {
+      if ((counterCharge || cashReceipt || legacyWalletFunding || staticQrFunding || manualHistoricalRefund) && refundSplit.externalMinor > 0) {
         if (!input.refundPayout) {
           throw new ShipmentCancellationError(
             400,
@@ -940,7 +955,7 @@ export async function approveShipmentCancellation(input: {
             shipmentDraftId: cancellation.shipmentDraftId,
             branchId: counterCharge.branchId,
             direction: "REFUNDED",
-            amountMinor: amounts.refundableAmountMinor,
+            amountMinor: refundSplit.externalMinor,
             method: input.refundPayout.method,
             reference: input.refundPayout.reference ?? "",
             note: input.refundPayout.note ?? "",
@@ -957,12 +972,12 @@ export async function approveShipmentCancellation(input: {
           } else {
             await CounterPayment.create([refundPayment], { session });
           }
-        } else if (staticQrFunding) {
+        } else if (staticQrFunding || legacyWalletFunding || manualHistoricalRefund) {
           await CounterPayment.create([{
             shipmentDraftId: cancellation.shipmentDraftId,
             branchId: cancellation.branchId,
             direction: "REFUNDED",
-            amountMinor: amounts.refundableAmountMinor,
+            amountMinor: refundSplit.externalMinor,
             method: input.refundPayout.method,
             reference: input.refundPayout.reference ?? "",
             note: input.refundPayout.note ?? "",
@@ -975,7 +990,7 @@ export async function approveShipmentCancellation(input: {
             businessAccountId: cancellation.businessAccountId,
             branchId: cancellation.branchId,
             eventType: "REFUNDED",
-            amountMinor: amounts.refundableAmountMinor,
+            amountMinor: refundSplit.externalMinor,
             shipmentDraftId: cancellation.shipmentDraftId,
             idempotencyKey: `CASH_CANCEL_REFUND:${String(cancellation._id)}`,
             reason: `Cancellation cash refund paid by ${input.refundPayout.method}. ${input.refundPayout.reference ? `Reference: ${input.refundPayout.reference}. ` : ""}${input.refundPayout.note ?? ""}`.trim().slice(0, 500),
@@ -986,12 +1001,12 @@ export async function approveShipmentCancellation(input: {
 
       let paymentRefundStatus: IShipmentCancellation["paymentRefundStatus"] = "NOT_REQUIRED";
       let paymentRefundReference = "";
-      if (amounts.refundableAmountMinor > 0 && prepaidFunding?.source === "DIRECT_RAZORPAY") {
+      if (refundSplit.externalMinor > 0 && !manualHistoricalRefund && prepaidFunding?.source === "DIRECT_RAZORPAY") {
         const plan = cancellation.gatewayRefundPlan as {
           amountMinor?: number;
           allocations?: Array<{ source?: string; paymentId?: string; amountMinor?: number }>;
         } | null;
-        if (plan?.amountMinor !== amounts.refundableAmountMinor || !plan.allocations?.length) {
+        if (plan?.amountMinor !== refundSplit.externalMinor || !plan.allocations?.length) {
           throw new ShipmentCancellationError(409, "The reviewed Razorpay refund plan is missing or does not match this cancellation.");
         }
         const refunds: string[] = [];
@@ -1017,17 +1032,17 @@ export async function approveShipmentCancellation(input: {
           plannedAmount += allocationAmount;
           refunds.push(payment.razorpayRefundId);
         }
-        if (plannedAmount !== amounts.refundableAmountMinor) {
+        if (plannedAmount !== refundSplit.externalMinor) {
           throw new ShipmentCancellationError(409, "The reviewed Razorpay refund allocations do not balance with this cancellation.");
         }
         paymentRefundStatus = "RAZORPAY_REFUNDED";
         paymentRefundReference = refunds.join(", ").slice(0, 120);
-      } else if (amounts.refundableAmountMinor > 0 && prepaidFunding?.source === "PUBLIC_RAZORPAY") {
+      } else if (refundSplit.externalMinor > 0 && !manualHistoricalRefund && prepaidFunding?.source === "PUBLIC_RAZORPAY") {
         const plan = cancellation.gatewayRefundPlan as {
           amountMinor?: number;
           allocations?: Array<{ source?: string; paymentId?: string; amountMinor?: number }>;
         } | null;
-        if (plan?.amountMinor !== amounts.refundableAmountMinor || !plan.allocations?.length) {
+        if (plan?.amountMinor !== refundSplit.externalMinor || !plan.allocations?.length) {
           throw new ShipmentCancellationError(409, "The reviewed Razorpay refund plan is missing or does not match this cancellation.");
         }
         const allocation = plan.allocations[0];
@@ -1035,7 +1050,7 @@ export async function approveShipmentCancellation(input: {
           plan.allocations.length !== 1
           || allocation?.source !== "PUBLIC_RAZORPAY"
           || !allocation.paymentId
-          || allocation.amountMinor !== amounts.refundableAmountMinor
+          || allocation.amountMinor !== refundSplit.externalMinor
         ) throw new ShipmentCancellationError(409, "The public Razorpay refund plan contains an invalid payment allocation.");
         const payment = await PublicShipmentPayment.findOne({
           _id: allocation.paymentId,
@@ -1046,16 +1061,24 @@ export async function approveShipmentCancellation(input: {
         if (!payment?.razorpayRefundId) throw new ShipmentCancellationError(409, "The public Razorpay refund has not completed yet.");
         paymentRefundStatus = "RAZORPAY_REFUNDED";
         paymentRefundReference = payment.razorpayRefundId;
-      } else if (amounts.refundableAmountMinor > 0 && legacyWalletFunding) {
+      } else if (refundSplit.externalMinor > 0 && (legacyWalletFunding || manualHistoricalRefund || staticQrFunding)) {
         paymentRefundStatus = "MANUAL_REFUNDED";
         paymentRefundReference = input.refundPayout?.reference?.trim()
           || `${input.refundPayout?.method ?? "MANUAL"}_LEGACY_WALLET_REFUND`;
-      } else if (amounts.refundableAmountMinor > 0 && cashReceipt) {
+      } else if (refundSplit.externalMinor > 0 && cashReceipt) {
         paymentRefundStatus = "CASH_REFUNDED";
         paymentRefundReference = input.refundPayout?.reference?.trim() || cashReceipt.receiptNumber;
-      } else if (amounts.refundableAmountMinor > 0 && counterCharge) {
+      } else if (refundSplit.externalMinor > 0 && counterCharge) {
         paymentRefundStatus = "CASH_REFUNDED";
         paymentRefundReference = input.refundPayout?.reference?.trim() || "STAFF_RECORDED_REFUND";
+      }
+
+      await refundWallet({ businessAccountId: cancellation.businessAccountId, branchId: cancellation.branchId,
+        shipmentDraftId: cancellation.shipmentDraftId, amountMinor: refundSplit.walletMinor,
+        referenceId: cancellation._id as mongoose.Types.ObjectId, purpose: "CANCELLATION", actor: input.reviewedBy, session });
+      if (refundSplit.walletMinor > 0 && refundSplit.externalMinor === 0) {
+        paymentRefundStatus = "CREDITED_TO_WALLET";
+        paymentRefundReference = "WALLET:REFUND:CANCELLATION:" + String(cancellation._id);
       }
 
       const settlement = businessCharge
@@ -1290,8 +1313,8 @@ export async function approveShipmentCancellation(input: {
           refundableAmountMinor: amounts.refundableAmountMinor,
           paymentRefundStatus,
           paymentRefundReference,
-          manualRefundMethod: legacyWalletFunding ? input.refundPayout?.method ?? null : null,
-          manualRefundNote: legacyWalletFunding ? input.refundPayout?.note?.trim() || null : null
+          manualRefundMethod: (legacyWalletFunding || manualHistoricalRefund || staticQrFunding) ? input.refundPayout?.method ?? null : null,
+          manualRefundNote: (legacyWalletFunding || manualHistoricalRefund || staticQrFunding) ? input.refundPayout?.note?.trim() || null : null
         }
       }], { session });
       if (amounts.refundableAmountMinor > 0) {

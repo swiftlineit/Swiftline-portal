@@ -12,11 +12,13 @@ import { createShipmentQrPaymentSubmission, getBranchPaymentQrOptions } from "..
 import { buildPricingHash } from "../services/shipmentCostEstimate.service.js";
 import { buildPricingInputFromDraft, calculateShipmentPricingEstimate } from "../services/shipmentPricing.service.js";
 import { getTenantContext } from "../services/tenantScope.service.js";
+import { walletSummary } from "../services/prepaid/wallet.service.js";
 
 const submitSchema = z.object({
   utr: z.string().trim().min(4, "Enter the bank reference or UTR shown by your payment app.").max(120),
   amountPaidMinor: z.number().int().positive("Enter the amount you paid."),
   acceptedPricingHash: z.string().trim().min(1).max(128),
+  useWallet: z.boolean().optional(),
   skipDpdLabel: z.boolean().optional()
 });
 
@@ -63,6 +65,8 @@ function serialize(payment: InstanceType<typeof ShipmentQrPayment>) {
     amendmentId: payment.amendmentId ? String(payment.amendmentId) : null,
     amountMinor: payment.amountMinor,
     amountPaidMinor: payment.amountPaidMinor,
+    walletAmountMinor: payment.walletAmountMinor ?? 0,
+    shipmentTotalMinor: payment.shipmentTotalMinor || payment.amountMinor,
     currency: payment.currency,
     pricingHash: payment.pricingHash,
     utr: payment.utr,
@@ -73,27 +77,47 @@ function serialize(payment: InstanceType<typeof ShipmentQrPayment>) {
   };
 }
 
-async function paymentContext(request: Request, client: boolean) {
+async function paymentContext(request: Request, client: boolean, useWallet = false) {
   const access = await loadDraft(request, client);
   if (!access) return null;
-  const [qrAccounts, funding, existing] = await Promise.all([
+  const [qrAccounts, funding, existing, wallet] = await Promise.all([
     getBranchPaymentQrOptions(access.draft.branchId),
-    ShipmentFunding.findOne({ shipmentDraftId: access.draft._id }).select("source status sourceReferenceId").lean().exec(),
-    ShipmentQrPayment.findOne({ shipmentDraftId: access.draft._id, amendmentId: null }).sort({ attemptNumber: -1 }).lean().exec()
+    ShipmentFunding.findOne({ shipmentDraftId: access.draft._id }).select("source status sourceReferenceId qrPaymentId").lean().exec(),
+    ShipmentQrPayment.findOne({ shipmentDraftId: access.draft._id, amendmentId: null }).sort({ attemptNumber: -1 }).lean().exec(),
+    useWallet && access.draft.customerType === "BUSINESS" ? walletSummary(access.draft.businessAccountId) : Promise.resolve(null)
   ]);
   const pricing = await calculateShipmentPricingEstimate(buildPricingInputFromDraft(access.draft));
   const pricingHash = pricing.missingRate ? "" : buildPricingHash(pricing);
-  const qrFundingApproved = funding?.source === "STATIC_QR" && funding.status === "COMPLETED";
+  const qrFundingApproved = (funding?.source === "STATIC_QR" || Boolean(funding?.qrPaymentId)) && funding?.status === "COMPLETED";
+  const shipmentTotalMinor = pricing.missingRate ? 0 : Math.round(pricing.totalAmount * 100);
+  const existingMixed = Boolean(existing?.walletAmountMinor);
+  if (existing?.status === "SUBMITTED" && existingMixed !== useWallet) {
+    throw Object.assign(new Error("A QR request is already awaiting review with a different wallet split. Continue that request or contact Swiftline."), { statusCode: 409, code: "QR_PAYMENT_SPLIT_CONFLICT" });
+  }
+  if (useWallet && (!wallet?.spendingEnabled || wallet.spendingLocked || !wallet.availableMinor)) {
+    throw Object.assign(new Error(wallet?.spendingLocked ? "Wallet spending is paused while Swiftline reviews an outstanding payment." : "There are no available wallet funds to combine with QR payment."), { statusCode: 409, code: wallet?.spendingLocked ? "WALLET_RECOVERY_LOCKED" : "WALLET_FUNDS_UNAVAILABLE" });
+  }
+  const walletAmountMinor = existingMixed && useWallet
+    ? existing!.walletAmountMinor
+    : useWallet && wallet ? Math.min(wallet.availableMinor, Math.max(shipmentTotalMinor - 1, 0)) : 0;
+  const qrAmountMinor = existing?.status === "SUBMITTED"
+    ? existing.amountMinor
+    : Math.max(shipmentTotalMinor - walletAmountMinor, 0);
   return {
     ...access,
     qrAccounts,
     pricing,
     pricingHash,
     qrFundingApproved,
+    shipmentTotalMinor,
+    walletAmountMinor,
+    qrAmountMinor,
     payment: existing ? {
       id: String(existing._id),
       amountMinor: existing.amountMinor,
       amountPaidMinor: existing.amountPaidMinor,
+      walletAmountMinor: existing.walletAmountMinor ?? 0,
+      shipmentTotalMinor: existing.shipmentTotalMinor || existing.amountMinor,
       currency: existing.currency,
       utr: existing.utr,
       status: existing.status,
@@ -105,7 +129,13 @@ async function paymentContext(request: Request, client: boolean) {
 }
 
 async function getConfig(request: Request, response: Response, client: boolean) {
-  const context = await paymentContext(request, client);
+  let context: Awaited<ReturnType<typeof paymentContext>>;
+  try {
+    context = await paymentContext(request, client, request.query.wallet === "1");
+  } catch (error) {
+    const details = error as { statusCode?: number; code?: string };
+    return response.status(details.statusCode ?? 409).json({ success: false, code: details.code, message: error instanceof Error ? error.message : "Payment details could not be loaded." });
+  }
   if (!context) return response.status(404).json({ success: false, message: "Shipment draft not found" });
   if (!context.qrAccounts.length) {
     return response.status(409).json({
@@ -120,7 +150,9 @@ async function getConfig(request: Request, response: Response, client: boolean) 
   return response.status(200).json({
     success: true,
     qrAccounts: context.qrAccounts,
-    amountMinor: Math.round(context.pricing.totalAmount * 100),
+    amountMinor: context.qrAmountMinor,
+    walletAmountMinor: context.walletAmountMinor,
+    shipmentTotalMinor: context.shipmentTotalMinor,
     currency: "INR",
     pricingHash: context.pricingHash,
     payment: context.payment
@@ -130,7 +162,13 @@ async function getConfig(request: Request, response: Response, client: boolean) 
 async function submit(request: Request, response: Response, client: boolean) {
   const parsed = submitSchema.safeParse(request.body ?? {});
   if (!parsed.success) return response.status(400).json({ success: false, message: parsed.error.issues[0]?.message ?? "Check the payment details." });
-  const context = await paymentContext(request, client);
+  let context: Awaited<ReturnType<typeof paymentContext>>;
+  try {
+    context = await paymentContext(request, client, parsed.data.useWallet === true);
+  } catch (error) {
+    const details = error as { statusCode?: number; code?: string };
+    return response.status(details.statusCode ?? 409).json({ success: false, code: details.code, message: error instanceof Error ? error.message : "Payment details could not be loaded." });
+  }
   if (!context) return response.status(404).json({ success: false, message: "Shipment draft not found" });
   if (!context.pricingHash) return response.status(409).json({ success: false, message: "Rates are not available for this shipment." });
   if (parsed.data.acceptedPricingHash !== context.pricingHash) {
@@ -155,8 +193,10 @@ async function submit(request: Request, response: Response, client: boolean) {
       shipmentDraftId: context.draft._id as mongoose.Types.ObjectId,
       branchId: context.draft.branchId,
       businessAccountId: context.draft.businessAccountId,
-      amountMinor: Math.round(context.pricing.totalAmount * 100),
+      amountMinor: context.qrAmountMinor,
       amountPaidMinor: parsed.data.amountPaidMinor,
+      walletAmountMinor: context.walletAmountMinor,
+      shipmentTotalMinor: context.shipmentTotalMinor,
       pricingHash: context.pricingHash,
       pricingRevision: context.draft.__v ?? 0,
       utr: parsed.data.utr,

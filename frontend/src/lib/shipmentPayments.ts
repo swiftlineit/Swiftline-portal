@@ -3,7 +3,7 @@ import { getAccessToken, refreshAccessToken } from "@/lib/auth";
 import type { ShipmentAmendment } from "@/lib/dpdLabels";
 
 export type ShipmentPaymentAudience = "client" | "staff";
-export type ShipmentPaymentSource = "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR";
+export type ShipmentPaymentSource = "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR" | "BUSINESS_WALLET_QR";
 
 export type BranchPaymentQrAccount = {
   id: string;
@@ -26,6 +26,8 @@ export type ShipmentQrPayment = {
   amendmentId: string | null;
   amountMinor: number;
   amountPaidMinor: number;
+  walletAmountMinor: number;
+  shipmentTotalMinor: number;
   currency: string;
   pricingHash: string;
   utr: string;
@@ -119,12 +121,15 @@ export function createQrPaymentSubmissionKey() {
 export async function getShipmentQrPaymentOptions(input: {
   audience: ShipmentPaymentAudience;
   shipmentDraftId: string;
+  useWallet?: boolean;
 }) {
-  const response = await authenticatedFetch(`${route(input.audience, input.shipmentDraftId)}/qr-payment`);
+  const response = await authenticatedFetch(`${route(input.audience, input.shipmentDraftId)}/qr-payment${input.useWallet ? "?wallet=1" : ""}`);
   return json<{
     success: true;
     qrAccounts: BranchPaymentQrAccount[];
     amountMinor: number;
+    walletAmountMinor: number;
+    shipmentTotalMinor: number;
     currency: string;
     pricingHash: string;
     payment: ShipmentQrPayment | null;
@@ -137,6 +142,7 @@ export async function submitShipmentQrPayment(input: {
   acceptedPricingHash: string;
   utr: string;
   amountPaidMinor: number;
+  useWallet?: boolean;
 }) {
   const idempotencyKey = createQrPaymentSubmissionKey();
   const response = await authenticatedFetch(`${route(input.audience, input.shipmentDraftId)}/qr-payment`, {
@@ -148,6 +154,7 @@ export async function submitShipmentQrPayment(input: {
     body: JSON.stringify({
       utr: input.utr,
       amountPaidMinor: input.amountPaidMinor,
+      useWallet: input.useWallet === true,
       acceptedPricingHash: input.acceptedPricingHash
     })
   });
