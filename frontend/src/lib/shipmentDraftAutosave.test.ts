@@ -49,6 +49,30 @@ test("parallel flushes share one request for the same snapshot", async () => {
   assert.equal(calls, 1);
 });
 
+test("reverting to a cached edit waits for the outstanding write before confirmation", async () => {
+  let release: ((value: string) => void) | undefined;
+  const writes: string[] = [];
+  const saver = new LatestShipmentDraftSaver(async (patch: string) => {
+    writes.push(patch);
+    if (patch === "B") return new Promise<string>(resolve => { release = resolve; });
+    return patch;
+  }, () => undefined, () => undefined);
+  saver.setSnapshot("A", "A");
+  await saver.flush();
+  saver.setSnapshot("B", "B");
+  const oldSave = saver.flush();
+  saver.setSnapshot("A", "A");
+  let confirmationReady = false;
+  const confirmation = saver.flush().then(value => { confirmationReady = true; return value; });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(confirmationReady, false);
+  release?.("B");
+  assert.equal(await confirmation, "A");
+  await oldSave;
+  assert.deepEqual(writes, ["A", "B", "A"]);
+});
+
 test("a failed write is reported and can be retried", async () => {
   let shouldFail = true;
   const statuses: string[] = [];

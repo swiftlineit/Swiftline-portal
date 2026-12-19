@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   FiAlertCircle,
@@ -92,6 +92,16 @@ function statusCountClass(active: boolean) {
   }`;
 }
 
+/** Retry a temporary badge failure without presenting an unknown count as zero. */
+async function readQueueCounts<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch {
+    await new Promise(resolve => window.setTimeout(resolve, 750));
+    return read();
+  }
+}
+
 export default function QrPaymentVerificationPage({
   initialQueue,
 }: {
@@ -102,11 +112,7 @@ export default function QrPaymentVerificationPage({
   const [tab, setTab] = useState<(typeof tabs)[number]["key"]>("SUBMITTED");
   const [qrPage, setQrPage] = useState(1);
   const [payments, setPayments] = useState<QrVerificationPayment[]>([]);
-  const [counts, setCounts] = useState({
-    SUBMITTED: 0,
-    APPROVED: 0,
-    REJECTED: 0,
-  });
+  const [counts, setCounts] = useState<Record<(typeof tabs)[number]["key"], number> | null>(null);
   const [walletTab, setWalletTab] =
     useState<(typeof tabs)[number]["key"]>("SUBMITTED");
   const [walletCounts, setWalletCounts] = useState<WalletTopUpCounts | null>(
@@ -114,7 +120,7 @@ export default function QrPaymentVerificationPage({
   );
   const [walletRevision, setWalletRevision] = useState(0);
   const [walletLoading, setWalletLoading] = useState(true);
-  const [recoveryCount, setRecoveryCount] = useState(0);
+  const [recoveryCount, setRecoveryCount] = useState<number | null>(null);
   const [recoveryRevision, setRecoveryRevision] = useState(0);
   const [recoveryLoading, setRecoveryLoading] = useState(true);
   const [refundTab, setRefundTab] = useState<
@@ -122,11 +128,7 @@ export default function QrPaymentVerificationPage({
   >("PENDING_VERIFICATION");
   const [refundPage, setRefundPage] = useState(1);
   const [refunds, setRefunds] = useState<RefundPayout[]>([]);
-  const [refundCounts, setRefundCounts] = useState({
-    PENDING_VERIFICATION: 0,
-    VERIFIED: 0,
-    REJECTED: 0,
-  });
+  const [refundCounts, setRefundCounts] = useState<Record<(typeof refundTabs)[number]["key"], number> | null>(null);
   const [selectedRefundIds, setSelectedRefundIds] = useState<string[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
@@ -139,9 +141,13 @@ export default function QrPaymentVerificationPage({
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Table responses and badge retries share a version so a slow pre-review
+  // response cannot overwrite counts already refreshed after a financial action.
+  const countVersions = useRef({ qr: 0, refunds: 0, wallet: 0, recoveries: 0 });
 
   const load = useCallback(
     async (status = tab, page = qrPage) => {
+      const version = ++countVersions.current.qr;
       setLoading(true);
       try {
         const data = await listQrPaymentVerification(status, page, PAGE_SIZE);
@@ -154,7 +160,7 @@ export default function QrPaymentVerificationPage({
           return;
         }
         setPayments(data.payments);
-        setCounts(data.counts);
+        if (version === countVersions.current.qr) setCounts(data.counts);
       } catch (error) {
         toast.error(
           error instanceof Error
@@ -170,6 +176,7 @@ export default function QrPaymentVerificationPage({
 
   const loadRefunds = useCallback(
     async (status = refundTab, page = refundPage) => {
+      const version = ++countVersions.current.refunds;
       setLoading(true);
       try {
         const data = await listRefundPayouts(status, page, PAGE_SIZE);
@@ -182,7 +189,7 @@ export default function QrPaymentVerificationPage({
           return;
         }
         setRefunds(data.payouts);
-        setRefundCounts(data.counts);
+        if (version === countVersions.current.refunds) setRefundCounts(data.counts);
         setSelectedRefundIds((current) =>
           current.filter((id) =>
             data.payouts.some(
@@ -205,71 +212,73 @@ export default function QrPaymentVerificationPage({
   );
 
   const loadRefundCounts = useCallback(async () => {
+    const version = ++countVersions.current.refunds;
     try {
-      const data = await listRefundPayouts("PENDING_VERIFICATION", 1, 1);
-      setRefundCounts(data.counts);
+      const data = await readQueueCounts(() => listRefundPayouts("PENDING_VERIFICATION", 1, 1));
+      if (version === countVersions.current.refunds) setRefundCounts(data.counts);
     } catch {
       // The badge is secondary; the refunds queue reports its own errors.
     }
   }, []);
 
   const loadQrCounts = useCallback(async () => {
+    const version = ++countVersions.current.qr;
     try {
-      const data = await listQrPaymentVerification("SUBMITTED", 1, 1);
-      setCounts(data.counts);
+      const data = await readQueueCounts(() => listQrPaymentVerification("SUBMITTED", 1, 1));
+      if (version === countVersions.current.qr) setCounts(data.counts);
     } catch {
       // Queue badges are secondary; opening the queue reports load errors.
     }
   }, []);
 
   const loadWalletCounts = useCallback(async () => {
+    const version = ++countVersions.current.wallet;
     try {
-      const data = await listWalletTopUps("SUBMITTED", 1);
-      if (data.counts) setWalletCounts(data.counts);
+      const data = await readQueueCounts(() => listWalletTopUps("SUBMITTED", 1));
+      if (data.counts && version === countVersions.current.wallet) setWalletCounts(data.counts);
     } catch {
       // Keep the last known counts without hiding another queue's table.
     }
   }, []);
 
   const loadRecoveryCount = useCallback(async () => {
+    const version = ++countVersions.current.recoveries;
     try {
-      const data = await listWalletRecoveries(1);
-      setRecoveryCount(data.total);
+      const data = await readQueueCounts(() => listWalletRecoveries(1));
+      if (version === countVersions.current.recoveries) setRecoveryCount(data.total);
     } catch {
       // Recoveries report their own load errors when the queue is opened.
     }
   }, []);
 
+  const refreshAllCounts = useCallback(() => Promise.all([
+    loadQrCounts(), loadRefundCounts(), loadWalletCounts(), loadRecoveryCount(),
+  ]), [loadQrCounts, loadRefundCounts, loadWalletCounts, loadRecoveryCount]);
+
+  const handleWalletCounts = useCallback((next: WalletTopUpCounts) => {
+    countVersions.current.wallet++;
+    setWalletCounts(next);
+    // Rejection of spent provisional funds can add shipment recoveries.
+    void loadRecoveryCount();
+  }, [loadRecoveryCount]);
+
+  const handleRecoveryCount = useCallback((total: number) => {
+    countVersions.current.recoveries++;
+    setRecoveryCount(total);
+  }, []);
+
   useEffect(() => {
     if (userLoading || !user) return;
     const timer = window.setTimeout(() => {
-      if (queue === "qr") {
-        void load(tab);
-        void loadRefundCounts();
-        void loadWalletCounts();
-      } else if (queue === "refunds") {
-        void loadRefunds(refundTab);
-        void loadQrCounts();
-        void loadWalletCounts();
-        void loadRecoveryCount();
-      } else if (queue === "recoveries") {
-        void loadQrCounts();
-        void loadRefundCounts();
-        void loadWalletCounts();
-      } else {
-        void loadQrCounts();
-        void loadRefundCounts();
-        void loadRecoveryCount();
-      }
+      void refreshAllCounts();
+      if (queue === "qr") void load(tab);
+      else if (queue === "refunds") void loadRefunds(refundTab);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [
     load,
     loadRefunds,
-    loadRefundCounts,
-    loadQrCounts,
-    loadWalletCounts,
-    loadRecoveryCount,
+    refreshAllCounts,
     queue,
     refundTab,
     tab,
@@ -391,6 +400,7 @@ export default function QrPaymentVerificationPage({
       }
       setReviewTarget(null);
       await load(tab);
+      await refreshAllCounts();
     } catch (error) {
       toast.error(
         error instanceof Error
@@ -434,6 +444,7 @@ export default function QrPaymentVerificationPage({
       }
       setRefundTarget(null);
       await loadRefunds(refundTab);
+      await refreshAllCounts();
     } catch (error) {
       toast.error(
         error instanceof Error
@@ -480,26 +491,17 @@ export default function QrPaymentVerificationPage({
         <button
           type="button"
           onClick={() => {
+            void refreshAllCounts();
             if (queue === "qr") {
               void load(tab);
-              void loadRefundCounts();
-              void loadWalletCounts();
             } else if (queue === "refunds") {
               void loadRefunds(refundTab);
-              void loadQrCounts();
-              void loadWalletCounts();
             } else if (queue === "recoveries") {
               setRecoveryLoading(true);
               setRecoveryRevision((value) => value + 1);
-              void loadRecoveryCount();
-              void loadQrCounts();
-              void loadRefundCounts();
-              void loadWalletCounts();
             } else {
               setWalletLoading(true);
               setWalletRevision((value) => value + 1);
-              void loadQrCounts();
-              void loadRefundCounts();
             }
           }}
           disabled={busy || (queue === "wallet" ? walletLoading : queue === "recoveries" ? recoveryLoading : loading)}
@@ -534,7 +536,7 @@ export default function QrPaymentVerificationPage({
               className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${queue === "qr" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}
             >
               <span className="sr-only">Awaiting review: </span>
-              {counts.SUBMITTED}
+              {counts?.SUBMITTED ?? "—"}
             </span>
           </button>
           <button
@@ -572,7 +574,7 @@ export default function QrPaymentVerificationPage({
               className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold ${queue === "refunds" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}
             >
               <span className="sr-only">Awaiting verification: </span>
-              {refundCounts.PENDING_VERIFICATION}
+              {refundCounts?.PENDING_VERIFICATION ?? "—"}
             </span>
           </button>
           <button
@@ -587,7 +589,7 @@ export default function QrPaymentVerificationPage({
           >
             Recoveries
             <span id="recovery-queue-count" className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${queue === "recoveries" ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"}`}>
-              <span className="sr-only">Open recoveries: </span>{recoveryCount}
+              <span className="sr-only">Open recoveries: </span>{recoveryCount ?? "—"}
             </span>
           </button>
         </div>
@@ -634,7 +636,7 @@ export default function QrPaymentVerificationPage({
                     <span className="sr-only">Requests: </span>
                     {queue === "wallet"
                       ? (walletCounts?.[item.key] ?? "—")
-                      : counts[item.key]}
+                      : (counts?.[item.key] ?? "—")}
                   </span>
                 </button>
               ))
@@ -656,7 +658,7 @@ export default function QrPaymentVerificationPage({
                     className={statusCountClass(refundTab === item.key)}
                   >
                     <span className="sr-only">Requests: </span>
-                    {refundCounts[item.key]}
+                    {refundCounts?.[item.key] ?? "—"}
                   </span>
                 </button>
               )) : null}
@@ -735,7 +737,7 @@ export default function QrPaymentVerificationPage({
           key={walletTab}
           status={walletTab}
           refreshRevision={walletRevision}
-          onCountsChange={setWalletCounts}
+          onCountsChange={handleWalletCounts}
           onLoadingChange={setWalletLoading}
           onBusyChange={setBusy}
         />
@@ -743,7 +745,7 @@ export default function QrPaymentVerificationPage({
       {queue === "recoveries" ? (
         <WalletRecoveryVerificationPanel
           refreshRevision={recoveryRevision}
-          onCountChange={setRecoveryCount}
+          onCountChange={handleRecoveryCount}
           onLoadingChange={setRecoveryLoading}
           onBusyChange={setBusy}
         />
@@ -1081,8 +1083,8 @@ export default function QrPaymentVerificationPage({
       {!loading && queue === "qr" && payments.length > 0 ? (
         <Pagination
           page={qrPage}
-          totalPages={Math.max(1, Math.ceil(counts[tab] / PAGE_SIZE))}
-          total={counts[tab]}
+          totalPages={Math.max(1, Math.ceil((counts?.[tab] ?? payments.length) / PAGE_SIZE))}
+          total={counts?.[tab] ?? payments.length}
           onPageChange={setQrPage}
         />
       ) : null}
@@ -1091,9 +1093,9 @@ export default function QrPaymentVerificationPage({
           page={refundPage}
           totalPages={Math.max(
             1,
-            Math.ceil(refundCounts[refundTab] / PAGE_SIZE),
+            Math.ceil((refundCounts?.[refundTab] ?? refunds.length) / PAGE_SIZE),
           )}
-          total={refundCounts[refundTab]}
+          total={refundCounts?.[refundTab] ?? refunds.length}
           onPageChange={setRefundPage}
         />
       ) : null}

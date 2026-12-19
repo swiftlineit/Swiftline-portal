@@ -1,5 +1,6 @@
 import { rejectShipmentAmendment } from "../controllers/shipmentAmendment.controller.js";
 import { updateShipmentDraft } from "../controllers/shipmentDraft.controller.js";
+import { validateAddress, confirmValidatedAddress } from "../controllers/address.controller.js";
 import { walletRouter } from "../routes/wallet.routes.js";
 import { inspectWalletPreparation, applyWalletPreparation } from "../scripts/prepareStaticQrWallet.js";
 import { secureWalletShipmentFunding, secureMixedWalletQrShipmentFunding, isShipmentFundingRecordCompleted, releaseShipmentFunding } from "../services/prepaid/shipmentFunding.service.js";
@@ -1622,7 +1623,9 @@ test("WALLET route permissions block anonymous, other clients, finance approval 
 
 test("WALLET declaration saves preserve confirmed addresses; postal edits require new validation", () => walletCase(async () => {
   const f = await bookingFixture();
-  const address = f.draft.consigneeEnteredAddress;
+  // Use the actual JSON fields a browser sends, not a spread of a subdocument.
+  const address = f.draft.toObject().consigneeEnteredAddress;
+  assert.ok(address.addressLine1 && address.postcode);
   await ShipmentDraft.updateOne({ _id: f.draft._id }, { $set: {
     consigneeValidatedAddress: address,
     addressValidationResult: { manualConfirmation: { confirmed: true, confirmedBy: String(staffId) } },
@@ -1640,9 +1643,56 @@ test("WALLET declaration saves preserve confirmed addresses; postal edits requir
   assert.deepEqual(unchanged.addressValidationResult.manualConfirmation, { confirmed: true, confirmedBy: String(staffId) });
   const contact = await save({ consigneeEnteredAddress: { email: "updated@example.test" } });
   assert.equal(contact.addressValidationStatus, "VALIDATED");
+  assert.equal(contact.consigneeEnteredAddress.addressLine1, address.addressLine1.toUpperCase());
+  assert.equal(contact.consigneeEnteredAddress.mobileNumber, address.mobileNumber);
   const changed = await save({ consigneeEnteredAddress: { addressLine1: "2 New Street" } });
   assert.equal(changed.addressValidationStatus, "NOT_VALIDATED");
   assert.equal(changed.consigneeValidatedAddress, null);
+  const cannotConfirm = responseRecorder();
+  await confirmValidatedAddress({ body: { shipmentDraftId: String(f.draft._id), decision: "KEEP_ENTERED" },
+    user: { _id: staffId, role: "admin" } } as unknown as Request, cannotConfirm.response);
+  assert.equal(cannotConfirm.status(), 409, "a genuine postal edit must still require validation");
+}));
+
+test("WALLET address validation and manual confirmation preserve contacts through realistic draft saves", () => walletCase(async () => {
+  const f = await bookingFixture();
+  const address = f.draft.toObject().consigneeEnteredAddress;
+  const request = (body: unknown) => ({ params: { id: String(f.draft._id) }, body, user: { _id: staffId, role: "admin" } }) as unknown as Request;
+  const validation = responseRecorder();
+  await validateAddress(request({ shipmentDraftId: String(f.draft._id), address }), validation.response);
+  assert.equal(validation.status(), 200, JSON.stringify(validation.body()));
+  let stored = await ShipmentDraft.findById(f.draft._id).orFail();
+  assert.equal(stored.consigneeEnteredAddress.contactName, address.contactName?.toUpperCase());
+  assert.equal(stored.consigneeValidatedAddress?.mobileNumber, address.mobileNumber);
+  assert.equal(stored.consigneeValidatedAddress?.stateCode, address.stateCode);
+
+  // A provider result awaiting the user's decision must survive the full PATCH
+  // performed when the confirmation button flushes pending form changes.
+  await ShipmentDraft.updateOne({ _id: f.draft._id }, { $set: { addressValidationStatus: "INCOMPLETE", consigneeValidatedAddress: null } });
+  const saved = responseRecorder();
+  await updateShipmentDraft(request({ consigneeEnteredAddress: address, shipperDeclarationAccepted: true }), saved.response);
+  assert.equal(saved.status(), 200);
+  assert.equal((await ShipmentDraft.findById(f.draft._id))?.addressValidationStatus, "INCOMPLETE");
+  const confirmed = responseRecorder();
+  await confirmValidatedAddress(request({ shipmentDraftId: String(f.draft._id), decision: "KEEP_ENTERED" }), confirmed.response);
+  assert.equal(confirmed.status(), 200, JSON.stringify(confirmed.body()));
+  stored = await ShipmentDraft.findById(f.draft._id).orFail();
+  assert.equal(stored.addressValidationStatus, "VALIDATED");
+  assert.equal(stored.consigneeValidatedAddress?.email, address.email);
+  assert.equal(stored.consigneeValidatedAddress?.countryCode, "US");
+  assert.equal((stored.addressValidationResult.manualConfirmation as { confirmed: boolean }).confirmed, true);
+
+  const declarationSave = responseRecorder();
+  await updateShipmentDraft(request({ consigneeEnteredAddress: address, shipperDeclarationAccepted: true }), declarationSave.response);
+  assert.equal(declarationSave.status(), 200);
+  assert.equal((await ShipmentDraft.findById(f.draft._id))?.addressValidationStatus, "VALIDATED");
+  const auditRows = await AuditLog.find({ entityId: f.draft._id, action: "SHIPMENT_DRAFT_UPDATED" }).lean();
+  for (const row of auditRows) {
+    const fields = row.metadata?.changedFields as Array<{ fieldName: string; originalValue: unknown; newValue: unknown }> | undefined;
+    for (const field of fields ?? []) if (field.fieldName.startsWith("consigneeEnteredAddress.")) {
+      assert.equal(String(field.originalValue ?? "").toUpperCase(), String(field.newValue ?? "").toUpperCase(), "an unchanged field must retain its real previous value in the audit");
+    }
+  }
 }));
 
 test("WALLET rejecting a secured amendment releases the hold through the real controller", () => walletCase(async () => {

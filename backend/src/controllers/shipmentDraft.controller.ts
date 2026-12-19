@@ -46,6 +46,7 @@ import { Branch } from "../models/branch.model.js";
 import { BusinessAccount } from "../models/businessAccount.model.js";
 import { operationsBranchIds } from "../middleware/operationsBranchAccess.middleware.js";
 import { getOperatorContext } from "../middleware/operatorContext.middleware.js";
+import { shipmentSnapshotObject } from "../utils/shipmentSnapshot.js";
 
 const manualDraftSchema = z.object({
   businessAccountId: z.string().trim().min(1),
@@ -614,7 +615,7 @@ export async function updateShipmentDraft(request: Request, response: Response):
   const changedFields: FieldChange[] = [];
 
   if (parsed.data.consignorAddress) {
-    const originalConsignor = { ...(shipmentDraft.consignorAddress ?? {}) } as Record<string, unknown>;
+    const originalConsignor = shipmentSnapshotObject(shipmentDraft.consignorAddress ?? {}) as unknown as Record<string, unknown>;
 
     for (const [fieldName, newValue] of Object.entries(parsed.data.consignorAddress)) {
       // Aadhaar numbers never reach the audit trail in full.
@@ -630,19 +631,19 @@ export async function updateShipmentDraft(request: Request, response: Response):
     }
 
     shipmentDraft.consignorAddress = {
-      ...(shipmentDraft.consignorAddress ?? {}),
+      ...originalConsignor,
       ...parsed.data.consignorAddress
     } as typeof shipmentDraft.consignorAddress;
   }
 
   if (parsed.data.consigneeEnteredAddress) {
-    const originalAddress = { ...shipmentDraft.consigneeEnteredAddress } as Record<string, unknown>;
+    const originalAddress = shipmentSnapshotObject(shipmentDraft.consigneeEnteredAddress);
 
     for (const [fieldName, newValue] of Object.entries(parsed.data.consigneeEnteredAddress)) {
       recordFieldChange(
         changedFields,
         `consigneeEnteredAddress.${fieldName}`,
-        (originalAddress as Record<string, unknown>)[fieldName],
+        (originalAddress as unknown as Record<string, unknown>)[fieldName],
         newValue,
         userId,
         changedAt
@@ -650,7 +651,7 @@ export async function updateShipmentDraft(request: Request, response: Response):
     }
 
     shipmentDraft.consigneeEnteredAddress = {
-      ...shipmentDraft.consigneeEnteredAddress,
+      ...originalAddress,
       ...parsed.data.consigneeEnteredAddress
     };
 
@@ -685,7 +686,7 @@ export async function updateShipmentDraft(request: Request, response: Response):
 
   if (parsed.data.parcelList) {
     parsed.data.parcelList.forEach((nextParcel, index) => {
-      const originalParcel = { ...(shipmentDraft.parcelList[index] ?? {}) } as Record<string, unknown>;
+      const originalParcel = shipmentSnapshotObject(shipmentDraft.parcelList[index] ?? {}) as Record<string, unknown>;
 
       for (const [fieldName, newValue] of Object.entries(nextParcel)) {
         // Parcel Aadhaar numbers, like the consignor's, are masked in the audit log.

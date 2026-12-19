@@ -324,9 +324,11 @@ async function mockWalletBooking(page: Page, staff: boolean, manual = false) {
   const mock = await mockPayments(page, { wallet: true, staff });
   const id = "qa-wallet-draft";
   let validated = !manual;
+  let validationAttempted = !manual;
   let declaration = !manual;
   let validations = 0;
   const bookingRequests: Record<string, unknown>[] = [];
+  const patchRequests: Record<string, unknown>[] = [];
   const address = { companyName: "QA Receiver", contactName: "Alex Smith", email: "receiver@example.test", mobileCountryCode: "+44", mobileNumber: "7911123456", countryCode: "GB", countryName: "United Kingdom", addressLine1: "10 Downing Street", addressLine2: "", townOrCity: "London", county: "London", stateCode: "", postcode: "SW1A 2AA", deliveryInstructions: "" };
   const draft = () => ({
     _id: id, businessAccountId: "offline-account", branchId: "offline-branch", customerType: "BUSINESS", bookingState: "EDITABLE", status: "READY_FOR_DPD", serviceType: "COURIER", serviceCode: "EXP", csbType: "CSB_IV", parcelCount: 1, kycUseForAllParcels: true, kycDocuments: {}, validationIssues: [], addressValidationResult: {}, addressValidationStatus: validated ? "VALIDATED" : "INCOMPLETE", consigneeEnteredAddress: address, consigneeValidatedAddress: validated ? address : null, shipperDeclarationAcceptedAt: declaration ? "2026-12-17T10:00:00Z" : null, shipperDeclarationVersion: declaration ? "v1" : null,
@@ -340,18 +342,32 @@ async function mockWalletBooking(page: Page, staff: boolean, manual = false) {
     if (path.endsWith("/wallet/booking/" + id)) return json({ success: true, enabled: true, availableMinor: 170000 });
     if (path.endsWith("/rate-card-context")) return json({ success: true, title: "QA Rates", rateCardAssigned: true, rates: [{ _id: "qa-rate", countryCode: "GB", countryName: "United Kingdom", service: "COURIER", fromKg: 0, toKg: 30, chargesPerKg: 900 }], routeCharges: [] });
     if (path.endsWith("/cost-estimate")) return json({ success: true, estimate: { pricingHash: "qa-price", expiresAt: "2030-01-01T00:00:00Z", funding: { canFund: true, totalPayableMinor: 90000, message: "", availableAdvanceMinor: 0, availableCreditMinor: 0, advanceDeductionMinor: 0, creditUsageMinor: 0, mode: "BUSINESS_ACCOUNT" }, pricing: { parcels: [], lines: [], freightAmount: 900, fuelSurchargeAmount: 0, remoteAreaAmount: 0, csbClearanceAmount: 0, handlingAmount: 0, insuranceAmount: 0, discountAmount: 0, baseAmount: 900, gstAmount: 0, totalAmount: 900, gstRate: 0, csbType: "CSB_IV", declaredGoodsValue: 500, missingRate: false, exceedsMaxBoxKg: false } } });
-    if (path.endsWith("/addresses/validate")) { validations++; return json({ success: true, validation: { outcome: "INCOMPLETE", missingComponents: [], suggestedAddress: null } }); }
-    if (path.endsWith("/addresses/confirm")) { validated = true; return json({ success: true, shipmentDraft: draft() }); }
+    if (path.endsWith("/addresses/validate")) { validations++; validationAttempted = true; return json({ success: true, validation: { outcome: "INCOMPLETE", missingComponents: [], suggestedAddress: null } }); }
+    if (path.endsWith("/addresses/confirm")) {
+      if (!validationAttempted) return json({ success: false, message: "Address must be validated before it can be confirmed." }, 409);
+      validated = true;
+      return json({ success: true, shipmentDraft: draft() });
+    }
     if (path.endsWith("/shipment-drafts/" + id + "/validate")) return json({ success: true, readyForDpd: true, validationIssues: [], shipmentDraft: draft() });
     if (path.endsWith("/create-shipment")) { bookingRequests.push(route.request().postDataJSON()); return json({ success: false, message: "QA booking intercepted; no shipment submitted." }, 409); }
     if (path.endsWith("/" + id) && (path.includes("/drafts/") || path.includes("/shipment-drafts/"))) {
-      if (route.request().method() === "PATCH") { const body = route.request().postDataJSON(); if (body.shipperDeclarationAccepted !== undefined) declaration = body.shipperDeclarationAccepted; }
+      if (route.request().method() === "PATCH") {
+        const body = route.request().postDataJSON();
+        patchRequests.push(body);
+        const fields = body.consigneeEnteredAddress ?? {};
+        const postal = ["countryCode", "countryName", "addressLine1", "addressLine2", "townOrCity", "county", "stateCode", "postcode"];
+        if (postal.some(key => key in fields && String(fields[key] ?? "").trim().toUpperCase() !== String(address[key as keyof typeof address] ?? "").trim().toUpperCase())) {
+          validated = validationAttempted = false;
+        }
+        Object.assign(address, fields);
+        if (body.shipperDeclarationAccepted !== undefined) declaration = body.shipperDeclarationAccepted;
+      }
       return json({ success: true, shipmentDraft: draft(), shipmentImport: null });
     }
     if (path === "/api/v1/dpd-shipments") return json({ success: true, shipments: [] });
     return route.fallback();
   });
-  return { ...mock, id, bookingRequests, validations: () => validations };
+  return { ...mock, id, bookingRequests, patchRequests, validations: () => validations };
 }
 
 for (const staff of [false, true]) {
@@ -374,19 +390,96 @@ for (const staff of [false, true]) {
   });
 }
 
-test("manual address confirmation survives declaration acceptance and wallet booking", async ({ page }) => {
-  const mock = await mockWalletBooking(page, false, true);
-  await page.goto(`/client/dpd-labels/${mock.id}`);
+for (const staff of [false, true]) test(`manual address confirmation survives declaration acceptance and wallet booking for ${staff ? "staff" : "client"}`, async ({ page }) => {
+  const mock = await mockWalletBooking(page, staff, true);
+  await page.goto(`/${staff ? "dashboard" : "client"}/dpd-labels/${mock.id}`);
   await page.getByRole("radio", { name: "Business wallet", exact: true }).check();
   const book = page.getByRole("button", { name: "Book without DPD label", exact: true });
   await book.click();
   await page.getByRole("button", { name: /Use address as entered/i }).click();
+  const savedBeforeDeclaration = mock.patchRequests.length;
   await page.getByRole("checkbox", { name: /read and accepted the shipper declaration/ }).check();
+  await expect.poll(() => mock.patchRequests.length, { timeout: 12_000 }).toBeGreaterThan(savedBeforeDeclaration);
   await book.click();
   await expect.poll(() => mock.bookingRequests.length).toBe(1);
   expect(mock.validations()).toBe(1);
   expect(mock.bookingRequests[0]).toMatchObject({ paymentSource: "BUSINESS_WALLET", skipDpdLabel: true });
   expect(mock.errors).toEqual([]);
+});
+
+test("all payment queue counts load before opening their tabs and retry a temporary failure", async ({ page }) => {
+  await mockPayments(page, { wallet: true, staff: true, multipleTopUps: true });
+  let release: () => void = () => undefined;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  let recoveryAttempts = 0;
+  await page.route("**/api/v1/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (!["/api/v1/payment-verification", "/api/v1/refund-verification", "/api/v1/wallet/verification/recoveries"].includes(path)) return route.fallback();
+    await ready;
+    if (path.endsWith("/recoveries")) {
+      recoveryAttempts++;
+      return route.fulfill({ status: recoveryAttempts === 1 ? 503 : 200, contentType: "application/json", body: JSON.stringify(recoveryAttempts === 1
+        ? { success: false, message: "Temporary count failure" }
+        : { success: true, recoveries: [], total: 3, page: 1, totalPages: 1 }) });
+    }
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify(path.endsWith("/refund-verification")
+      ? { success: true, payouts: [], counts: { PENDING_VERIFICATION: 4, VERIFIED: 5, REJECTED: 1 } }
+      : { success: true, payments: [], counts: { SUBMITTED: 7, APPROVED: 8, REJECTED: 2 } }) });
+  });
+  await page.goto("/dashboard/payments/qr-verification");
+  await expect(page.getByRole("tab", { name: "QR payments", exact: true })).toHaveAccessibleDescription("Awaiting review: —");
+  await expect(page.getByRole("tab", { name: "Payment recoveries", exact: true })).toHaveAccessibleDescription("Open recoveries: —");
+  release();
+  for (const [name, description] of [["QR payments", "Awaiting review: 7"], ["Wallet top-ups", "Awaiting review: 2"], ["Refunds", "Awaiting verification: 4"], ["Payment recoveries", "Open recoveries: 3"]]) {
+    await expect(page.getByRole("tab", { name, exact: true })).toHaveAccessibleDescription(description);
+  }
+  await expect(page.getByRole("tab", { name: "Approved", exact: true })).toHaveAccessibleDescription("Requests: 8");
+  expect(recoveryAttempts).toBe(2);
+});
+
+test("payment queue counts stay unknown on failure and preserve the last successful count", async ({ page }) => {
+  await mockPayments(page, { wallet: true, staff: true });
+  let fail = true;
+  let requests = 0;
+  await page.route("**/api/v1/wallet/verification/recoveries?*", route => {
+    requests++;
+    return route.fulfill({ status: fail ? 503 : 200, contentType: "application/json", body: JSON.stringify(fail
+      ? { success: false, message: "Count unavailable" }
+      : { success: true, recoveries: [], total: 3, page: 1, totalPages: 1 }) });
+  });
+  await page.goto("/dashboard/payments/qr-verification");
+  const badge = page.getByRole("tab", { name: "Payment recoveries", exact: true });
+  await expect.poll(() => requests).toBe(2);
+  await expect(badge).toHaveAccessibleDescription("Open recoveries: —");
+  fail = false;
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(badge).toHaveAccessibleDescription("Open recoveries: 3");
+  fail = true;
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect.poll(() => requests).toBe(5);
+  await expect(badge).toHaveAccessibleDescription("Open recoveries: 3");
+});
+
+test("a delayed payment queue count cannot overwrite a newer refresh", async ({ page }) => {
+  await mockPayments(page, { wallet: true, staff: true });
+  let release: () => void = () => undefined;
+  const olderRequest = new Promise<void>(resolve => { release = resolve; });
+  let requests = 0;
+  let oldResponseSent = false;
+  await page.route("**/api/v1/wallet/verification/recoveries?*", async route => {
+    const first = ++requests === 1;
+    if (first) await olderRequest;
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ success: true, recoveries: [], total: first ? 0 : 3, page: 1, totalPages: 1 }) });
+    if (first) oldResponseSent = true;
+  });
+  await page.goto("/dashboard/payments/qr-verification");
+  await expect.poll(() => requests).toBe(1);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  const badge = page.getByRole("tab", { name: "Payment recoveries", exact: true });
+  await expect(badge).toHaveAccessibleDescription("Open recoveries: 3");
+  release();
+  await expect.poll(() => oldResponseSent).toBe(true);
+  await expect(badge).toHaveAccessibleDescription("Open recoveries: 3");
 });
 
 test("client header wallet balance refreshes after local changes and remote staff updates", async ({ page }) => {

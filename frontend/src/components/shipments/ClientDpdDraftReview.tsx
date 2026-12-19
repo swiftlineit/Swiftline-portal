@@ -1294,6 +1294,13 @@ export default function ClientDpdDraftReview({
           ? await validateOperatorAddress(operatorSlug, addressInput)
           : await validateClientAddress(addressInput);
 
+        // Validation changes the server draft as well as returning its verdict.
+        // Keep the confirmation UI and later saves on that authoritative state.
+        const refreshed = operatorSlug
+          ? await getOperatorShipmentDraft(operatorSlug, currentDraft._id)
+          : await getClientShipmentDraft(currentDraft._id);
+        syncDraft(refreshed.shipmentDraft);
+
         if (addressValidation.validation.outcome !== "VALID") {
           setManualAddressConfirmationRequired(true);
           toast.info("No automatic address match was found. Review the address and confirm it as entered.");

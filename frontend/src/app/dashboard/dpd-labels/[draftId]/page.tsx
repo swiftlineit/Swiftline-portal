@@ -697,17 +697,13 @@ export default function DpdLabelDraftPage() {
     parcelForms,
   ]);
 
-  // The form shows the validated/selected copy when one exists, so it must be
-  // compared against that same copy. Comparing against the raw entered address
-  // made a confirmed "use as entered" look edited whenever the provider
-  // canonicalised a field (e.g. "UK" -> "United Kingdom").
+  // Compare against the displayed, current address. An old lookup must not
+  // replace a postal edit or make an unchanged confirmation appear dirty.
   const addressBaseline = useMemo(() => {
     if (!draft) return null;
-    return (
-      draft.consigneeValidatedAddress ??
-      draft.consigneeSelectedAddress ??
-      draft.consigneeEnteredAddress
-    );
+    return draft.addressValidationStatus === "VALIDATED"
+      ? (draft.consigneeValidatedAddress ?? draft.consigneeEnteredAddress)
+      : draft.consigneeEnteredAddress;
   }, [draft]);
 
   const addressChanged = useMemo(() => {
@@ -1083,10 +1079,10 @@ export default function DpdLabelDraftPage() {
   }
 
   function syncAddressForm(nextDraft: ShipmentDraft) {
-    const address =
-      nextDraft.consigneeValidatedAddress ??
-      nextDraft.consigneeSelectedAddress ??
-      nextDraft.consigneeEnteredAddress;
+    // A previous lookup is historical once the postal address has been edited.
+    const address = nextDraft.addressValidationStatus === "VALIDATED"
+      ? (nextDraft.consigneeValidatedAddress ?? nextDraft.consigneeEnteredAddress)
+      : nextDraft.consigneeEnteredAddress;
     setAddressForm({
       countryCode: address.countryCode ?? "GB",
       countryName:
@@ -1702,14 +1698,6 @@ export default function DpdLabelDraftPage() {
           },
         });
 
-        if (addressValidation.validation.outcome !== "VALID") {
-          setManualAddressConfirmationRequired(true);
-          toast.info(
-            "No automatic address match was found. Review the address and confirm it as entered.",
-          );
-          return;
-        }
-
         const refreshed = await getShipmentDraft(draftForValidation._id);
         draftForValidation = refreshed.shipmentDraft;
         setDraft(draftForValidation);
@@ -1718,6 +1706,14 @@ export default function DpdLabelDraftPage() {
         );
         syncDraftCorrectionForm(draftForValidation);
         syncAddressForm(draftForValidation);
+
+        if (addressValidation.validation.outcome !== "VALID") {
+          setManualAddressConfirmationRequired(true);
+          toast.info(
+            "No automatic address match was found. Review the address and confirm it as entered.",
+          );
+          return;
+        }
       }
 
       const validation = await validateShipmentDraft(draftForValidation._id);

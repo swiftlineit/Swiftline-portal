@@ -25,6 +25,7 @@ import {
   ShipmentDraftPolicyError
 } from "../services/shipmentDraftPolicy.service.js";
 import { getOperatorContext } from "../middleware/operatorContext.middleware.js";
+import { shipmentSnapshotObject } from "../utils/shipmentSnapshot.js";
 
 const autocompleteSchema = z.object({
   input: z.string().trim().min(2).max(120)
@@ -192,7 +193,7 @@ function mergeSelectedAddressWithDraft(
   }
 ): ShipmentAddressSnapshot {
   return {
-    ...currentAddress,
+    ...shipmentSnapshotObject(currentAddress),
     // PAF organisation data identifies the premises, not necessarily the
     // consignee. Customer identity fields always remain user-controlled.
     companyName: currentAddress.companyName || "",
@@ -414,7 +415,7 @@ export async function getConsignorPlaceAddress(request: Request, response: Respo
         // Places data describes the premises, never the person, so identity fields
         // stay exactly as the user typed them.
         draft.consignorAddress = {
-          ...currentConsignor,
+          ...shipmentSnapshotObject(currentConsignor),
           addressLine1: place.address.addressLine1 || currentConsignor.addressLine1,
           addressLine2: place.address.addressLine2 || currentConsignor.addressLine2 || "",
           townOrCity: place.address.townOrCity || currentConsignor.townOrCity,
@@ -526,14 +527,14 @@ export async function validateAddress(request: Request, response: Response): Pro
 
         const changedAt = new Date().toISOString();
         const changedFields = getManualAddressChanges({
-          originalAddress: { ...draft.consigneeEnteredAddress } as Record<string, unknown>,
+          originalAddress: shipmentSnapshotObject(draft.consigneeEnteredAddress) as unknown as Record<string, unknown>,
           nextAddress: parsed.data.address,
           userId,
           changedAt
         });
 
         draft.consigneeEnteredAddress = {
-          ...draft.consigneeEnteredAddress,
+          ...shipmentSnapshotObject(draft.consigneeEnteredAddress),
           ...parsed.data.address,
           countryName: parsed.data.address.countryName
             || draft.consigneeEnteredAddress.countryName
@@ -556,7 +557,7 @@ export async function validateAddress(request: Request, response: Response): Pro
                 countryName: "United Kingdom"
               }
             )
-            : { ...draft.consigneeEnteredAddress };
+            : shipmentSnapshotObject(draft.consigneeEnteredAddress);
           draft.status = "ADDRESS_VALIDATED";
           draft.validationIssues = [];
         } else if (result.outcome === "CORRECTION_SUGGESTED") {
@@ -659,7 +660,7 @@ export async function confirmValidatedAddress(request: Request, response: Respon
       countryName: "United Kingdom"
     })
     : {
-      ...draft.consigneeEnteredAddress,
+      ...shipmentSnapshotObject(draft.consigneeEnteredAddress),
       ...validatedCountry
     };
   draft.addressValidationStatus = "VALIDATED";

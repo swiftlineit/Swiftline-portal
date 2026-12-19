@@ -50,13 +50,15 @@ export class LatestShipmentDraftSaver<TPatch, TResult> {
       const snapshot = this.latest;
       if (!snapshot) throw new Error("Shipment draft is not ready to save.");
 
-      if (this.lastSavedKey === snapshot.key && this.lastSavedResult !== null) {
-        return this.lastSavedResult;
-      }
-
+      // Even a cached snapshot must wait: a different in-flight write can still
+      // change the server draft after address confirmation or booking starts.
       if (this.inFlight) {
         await this.inFlight;
         continue;
+      }
+
+      if (this.lastSavedKey === snapshot.key && this.lastSavedResult !== null) {
+        return this.lastSavedResult;
       }
 
       this.statusChanged("saving");
