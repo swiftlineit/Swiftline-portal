@@ -4,7 +4,8 @@ export type PortalTheme = "light" | "dark";
 
 export function isPortalThemePath(pathname: string): boolean {
   return pathname === "/dashboard" || pathname.startsWith("/dashboard/")
-    || pathname === "/client" || pathname.startsWith("/client/");
+    || pathname === "/client" || pathname.startsWith("/client/")
+    || pathname.startsWith("/portal/");
 }
 
 export function readPortalTheme(): PortalTheme {

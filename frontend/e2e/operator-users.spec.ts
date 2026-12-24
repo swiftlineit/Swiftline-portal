@@ -97,7 +97,7 @@ test("operator users are tabular and both View actions open read-only profiles",
   await page.goto(`/portal/${operatorSlug}/users`);
 
   await expect(page.getByRole("heading", { name: "Users", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Workspace home", exact: true })).toBeVisible();
+  await expect(page.locator("main").getByRole("link", { name: "Workspace home", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /refresh/i })).toHaveCount(0);
   const teamSection = page.locator("#operator-team-users");
   const clientSection = page.locator("#operator-client-users");
@@ -108,9 +108,8 @@ test("operator users are tabular and both View actions open read-only profiles",
   await page.screenshot({ path: testInfo.outputPath("operator-users-directory.png"), fullPage: true });
 
   const usersHeader = await page.locator("main > div > header").first().boundingBox();
-  const workspaceLink = await page.getByRole("link", { name: "Workspace home", exact: true }).boundingBox();
+  const workspaceLink = await page.locator("main").getByRole("link", { name: "Workspace home", exact: true }).boundingBox();
   const headerContent = page.locator("[data-operator-header-content]");
-  const headerLogoLink = await headerContent.locator("a").first().boundingBox();
   const teamSectionBox = await teamSection.boundingBox();
   const headerContentBox = await headerContent.boundingBox();
   const headerPadding = await headerContent.evaluate((element) => {
@@ -119,8 +118,8 @@ test("operator users are tabular and both View actions open read-only profiles",
   });
   expect(usersHeader && workspaceLink).not.toBeNull();
   expect(Math.abs(workspaceLink!.x + workspaceLink!.width - (usersHeader!.x + usersHeader!.width))).toBeLessThan(3);
-  expect(headerLogoLink && teamSectionBox && headerContentBox).not.toBeNull();
-  expect(Math.abs(teamSectionBox!.x - headerLogoLink!.x)).toBeLessThan(3);
+  expect(teamSectionBox && headerContentBox).not.toBeNull();
+  expect(Math.abs(teamSectionBox!.x - (headerContentBox!.x + headerPadding.left))).toBeLessThan(3);
   expect(Math.abs(teamSectionBox!.x + teamSectionBox!.width - (headerContentBox!.x + headerContentBox!.width - headerPadding.right))).toBeLessThan(3);
 
   await teamSection.getByRole("link", { name: "View profile for Asha Shah" }).click();
@@ -131,8 +130,8 @@ test("operator users are tabular and both View actions open read-only profiles",
   const profileCard = await page.locator("main > div > section").first().boundingBox();
   expect(profileHeader && profileBackLink).not.toBeNull();
   expect(Math.abs(profileBackLink!.x + profileBackLink!.width - (profileHeader!.x + profileHeader!.width))).toBeLessThan(3);
-  expect(profileCard && headerLogoLink && headerContentBox).not.toBeNull();
-  expect(Math.abs(profileCard!.x - headerLogoLink!.x)).toBeLessThan(3);
+  expect(profileCard && headerContentBox).not.toBeNull();
+  expect(Math.abs(profileCard!.x - (headerContentBox!.x + headerPadding.left))).toBeLessThan(3);
   expect(Math.abs(profileCard!.x + profileCard!.width - (headerContentBox!.x + headerContentBox!.width - headerPadding.right))).toBeLessThan(3);
   await expect(page.getByText("North Hub (NORTH)")).toBeVisible();
   await expect(page.getByRole("button", { name: /edit/i })).toHaveCount(0);
@@ -159,9 +158,10 @@ test("read-only user profile shows its loading indicator centered beneath the pa
   await expect(loadingStatus).toBeVisible();
   const statusBox = await loadingStatus.boundingBox();
   const pageHeading = await page.getByRole("heading", { name: "User profile", exact: true }).boundingBox();
-  const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  const contentBox = await page.locator("[data-operator-workspace-scroll]").boundingBox();
   expect(statusBox).not.toBeNull();
-  expect(Math.abs(statusBox!.x + statusBox!.width / 2 - viewport.width / 2)).toBeLessThan(6);
+  expect(contentBox).not.toBeNull();
+  expect(Math.abs(statusBox!.x + statusBox!.width / 2 - (contentBox!.x + contentBox!.width / 2))).toBeLessThan(6);
   expect(statusBox!.y + statusBox!.height / 2).toBeGreaterThan(pageHeading!.y + pageHeading!.height);
   await expect(page.getByRole("heading", { name: "Asha Shah", exact: true })).toBeVisible();
 });

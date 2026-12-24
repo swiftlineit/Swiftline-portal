@@ -12,7 +12,7 @@ import "./portal-theme.css";
 // Public routes stay light even when this browser has a saved dark choice.
 const portalThemeBootstrap = `try {
   var p = location.pathname;
-  if ((p === '/dashboard' || p.startsWith('/dashboard/') || p === '/client' || p.startsWith('/client/'))
+  if ((p === '/dashboard' || p.startsWith('/dashboard/') || p === '/client' || p.startsWith('/client/') || p.startsWith('/portal/'))
     && localStorage.getItem('swiftline-portal-theme') === 'dark') {
     document.documentElement.dataset.portalTheme = 'dark';
   }

@@ -418,8 +418,8 @@ test("operator staff filters shipments by business account and current status wh
   const capturedQueries: Array<{ path: string; query: Record<string, string> }> = [];
   await mockOperatorShipmentApi(page, "OPERATOR_ADMIN", [], [], capturedQueries);
   await page.goto(`/portal/${slug}/shipments`);
-  await expect(page.getByLabel("Business account").locator(`option[value="${accountId}"]`)).toHaveText("Northstar Parts");
-  await page.getByLabel("Business account").selectOption(accountId);
+  await expect(page.getByLabel("Business account", { exact: true }).locator(`option[value="${accountId}"]`)).toHaveText("Northstar Parts");
+  await page.getByLabel("Business account", { exact: true }).selectOption(accountId);
   await page.getByLabel("Status", { exact: true }).selectOption("PARCEL_COLLECTED");
   await page.getByLabel("Search shipments").fill("Asha Shah");
   await expect.poll(() => capturedQueries.at(-1)?.query.search).toBe("Asha Shah");
@@ -486,7 +486,14 @@ for (const role of ["OPERATOR_ADMIN", "CLIENT"] as const) {
       "operator-tracking-heading",
       "operator-goods-heading"
     ]);
-    expect(await page.locator("main").evaluate((main) => getComputedStyle(main).maxWidth)).toBe("1440px");
+    const main = page.locator("main");
+    expect(await main.evaluate((element) => getComputedStyle(element).maxWidth)).toBe("none");
+    const [pageBounds, workspaceBounds] = await Promise.all([
+      main.boundingBox(), page.locator("#operator-workspace-content").boundingBox()
+    ]);
+    expect(pageBounds).not.toBeNull();
+    expect(workspaceBounds).not.toBeNull();
+    expect(Math.abs(pageBounds!.width - workspaceBounds!.width)).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 }
@@ -519,7 +526,7 @@ test("operator client creates an account manifest from its booked shipment", asy
   const capturedManifests: Array<{ path: string; body: Record<string, unknown> }> = [];
   await mockOperatorShipmentApi(page, "CLIENT", [], capturedManifests);
   await page.goto(`/portal/${slug}/shipments`);
-  await page.getByLabel("Select shipment OABC123NORTH261000001").filter({ visible: true }).check({ force: true });
+  await page.getByLabel("Select shipment OABC123NORTH261000001").filter({ visible: true }).check();
   await page.getByRole("button", { name: "Create account manifest" }).click();
   const dialog = page.getByRole("dialog", { name: "Create account manifest" });
   await dialog.getByLabel(/Destination/).fill("UK Hub");
@@ -536,7 +543,7 @@ test("operator staff creates a combined manifest without mixing branches", async
   const capturedManifests: Array<{ path: string; body: Record<string, unknown> }> = [];
   await mockOperatorShipmentApi(page, "OPERATOR_ADMIN", [], capturedManifests);
   await page.goto(`/portal/${slug}/shipments`);
-  await page.getByLabel("Select shipment OABC123NORTH261000001").filter({ visible: true }).check({ force: true });
+  await page.getByLabel("Select shipment OABC123NORTH261000001").filter({ visible: true }).check();
   await page.getByRole("button", { name: "Create combined manifest" }).click();
   const dialog = page.getByRole("dialog", { name: "Create combined manifest" });
   await dialog.getByLabel(/Destination/).fill("UK Hub");
@@ -556,11 +563,11 @@ test("operator staff creates a draft with the selected account and branch", asyn
   await page.goto(`/portal/${slug}/shipments/new`);
   await expect(page.getByRole("heading", { name: "Create a shipment" })).toBeVisible();
   await expectWithBrowserDiagnostics(page, browserErrors, () =>
-    expect(page.getByLabel("Business account")).toHaveValue("")
+    expect(page.getByLabel("Business account", { exact: true })).toHaveValue("")
   );
   await expect(page.getByLabel("Assigned dispatch branch")).toBeDisabled();
 
-  const accountSelect = page.getByLabel("Business account");
+  const accountSelect = page.getByLabel("Business account", { exact: true });
   const branchSelect = page.getByLabel("Assigned dispatch branch");
   const accountOption = accountSelect.locator(`option[value="${accountId}"]`);
   await expect(accountOption).toHaveText("Northstar Parts");
@@ -576,7 +583,8 @@ test("operator staff creates a draft with the selected account and branch", asyn
 
   await accountSelect.selectOption(accountId);
   await expect(branchSelect).toHaveValue(branchId);
-  await page.getByRole("button", { name: "Continue to shipment details" }).click();
+  await page.locator("form").filter({ has: page.getByRole("heading", { name: "Business account booking", exact: true }) })
+    .getByRole("button", { name: "Continue to shipment details" }).click();
   await expect(page).toHaveURL(new RegExp(`/portal/${slug}/shipments/new\\?draftId=${draftId}$`));
   await expect(page.getByText("Consignee Details", { exact: true })).toBeVisible();
   const bookShipmentButton = page.getByRole("button", { name: "Book Shipment", exact: true });
@@ -595,7 +603,7 @@ test("operator staff can start an individual booking and record its external pay
 
   const businessForm = page.getByRole("heading", { name: "Business account booking" }).locator("xpath=ancestor::form");
   const individualForm = page.getByRole("heading", { name: "Individual booking" }).locator("xpath=ancestor::form");
-  await expect(businessForm.getByLabel("Business account")).toBeVisible();
+  await expect(businessForm.getByLabel("Business account", { exact: true })).toBeVisible();
   await expect(businessForm.getByLabel("Assigned dispatch branch")).toBeVisible();
   await expect(individualForm.getByLabel("Sender branch")).toBeVisible();
   await expect(individualForm.getByLabel("Customer name")).toBeVisible();
@@ -642,7 +650,7 @@ test("operator client opens the shipment form directly using its assigned accoun
       expect(Math.abs(descriptionBox.y + descriptionBox.height - shipmentsBox.y - shipmentsBox.height)).toBeLessThanOrEqual(1);
     }
   }
-  await expect(page.getByLabel("Business account")).toHaveCount(0);
+  await expect(page.getByLabel("Business account", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Individual booking" })).toHaveCount(0);
   await expect(page.getByLabel("Assigned dispatch branch")).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`/portal/${slug}/shipments/new\\?draftId=${draftId}$`));

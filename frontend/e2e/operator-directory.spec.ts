@@ -246,7 +246,7 @@ test("operator administrators can save a client business account as a tenant dra
   await mockOperatorDirectory(page, accountSearches, apiCalls, createdAccountIds, draftSaveFlags);
   await page.goto(`/portal/${slug}/business-accounts/new`);
   await expectWithBrowserDiagnostics(page, browserErrors, () =>
-    expect(page.getByRole("heading", { name: "Let's Get Started" })).toBeVisible()
+    expect(page.getByRole("heading", { name: "Client contact details" })).toBeVisible()
   );
 
   await page.getByLabel(/First Name/).fill("Nora");

@@ -41,16 +41,12 @@ async function mockClientDashboard(page: Page) {
   });
 }
 
-test("a dual-role client can enter each active operator workspace from the client dashboard", async ({ page }) => {
+test("a dual-role client can open its active operator workspace from the client dashboard", async ({ page }) => {
   await mockClientDashboard(page);
   await page.goto("/client/dashboard");
 
-  const workspaces = page.getByRole("region", { name: "Your operator workspaces" });
-  await expect(workspaces.getByText("JK LOGISTICS")).toBeVisible();
-  await expect(workspaces.getByText("Operator administrator · /portal/testop")).toBeVisible();
-  await expect(workspaces.getByRole("link", { name: "Open workspace" })).toHaveAttribute("href", "/portal/testop");
-  await expect(workspaces.getByText("Waiting Cargo")).toBeVisible();
-  await expect(workspaces.getByText("Awaiting activation")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open workspace" })).toHaveAttribute("href", "/portal/testop");
+  await expect(page.getByRole("link", { name: /Waiting Cargo/ })).toHaveCount(0);
   await expect(page.getByText("No business account linked")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -121,3 +117,25 @@ test("an unavailable operator workspace shows a centered maintenance page withou
   await expect(page.getByRole("heading", { name: "Workspace settings" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+for (const status of [401, 403, 500]) {
+  test(`workspace check failure ${status} hides the shell and can be retried`, async ({ page }) => {
+    const workspaceRequests: string[] = [];
+    await page.route("**/api/v1/**", async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "OPTIONS") return json(route, { success: true });
+      if (path === "/api/v1/auth/refresh") return json(route, { success: true, accessToken: "workspace-entry-test-token" });
+      if (path.startsWith("/api/v1/operators/jk-logistics/")) workspaceRequests.push(path);
+      return json(route, { success: false, message: "Workspace check failed." }, status);
+    });
+    await page.goto("/portal/jk-logistics/settings");
+    await expect(page.getByRole("heading", { name: status === 401 ? "Your session has ended" : "Workspace overview unavailable" })).toBeVisible();
+    await expect(page.locator(".operator-workspace")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Workspace settings" })).toHaveCount(0);
+    const requestsBeforeRetry = workspaceRequests.length;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => workspaceRequests.length).toBeGreaterThan(requestsBeforeRetry);
+    expect(workspaceRequests.every((path) => path === "/api/v1/operators/jk-logistics/me")).toBe(true);
+  });
+}

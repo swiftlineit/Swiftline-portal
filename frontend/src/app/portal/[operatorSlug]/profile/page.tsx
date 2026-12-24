@@ -1,6 +1,6 @@
 import ProfilePage from "@/components/profile/ProfilePage";
 
-export default async function OperatorClientProfilePage({
+export default async function OperatorProfilePage({
   params
 }: {
   params: Promise<{ operatorSlug: string }>;

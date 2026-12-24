@@ -370,20 +370,14 @@ export default function ProfilePage({ operatorSlug }: { operatorSlug?: string } 
           throw new Error("Operator workspace access could not be verified.");
         }
 
-        if (operatorSlug) {
-          if (session.membership.role !== "CLIENT") {
-            throw new Error("This profile is available to operator business account clients.");
-          }
-          setOperatorSession(session);
-          data = await getOperatorProfile(requestedOperatorSlug);
-        } else {
-          if (session.membership.role === "CLIENT") {
-            router.replace(`/portal/${encodeURIComponent(requestedOperatorSlug)}/profile`);
-            return;
-          }
-          setOperatorSession(session);
-          data = await getProfile();
+        if (!operatorSlug) {
+          router.replace(`/portal/${encodeURIComponent(requestedOperatorSlug)}/profile`);
+          return;
         }
+        setOperatorSession(session);
+        data = session.membership.role === "CLIENT"
+          ? await getOperatorProfile(requestedOperatorSlug)
+          : await getProfile();
       } else {
         setOperatorSession(null);
         data = await getProfile();
@@ -519,7 +513,7 @@ export default function ProfilePage({ operatorSlug }: { operatorSlug?: string } 
         lastName: userForm.lastName,
         phone: userForm.phone
       };
-      const data = operatorSlug
+      const data = operatorSlug && operatorSession?.membership.role === "CLIENT"
         ? await updateOperatorProfileDetails(operatorSlug, personalDetails)
         : await updateProfileDetails(profile?.user.staffProfile ? userForm : personalDetails);
       setProfile({ user: data.user, businessAccounts: data.businessAccounts });
@@ -544,7 +538,7 @@ export default function ProfilePage({ operatorSlug }: { operatorSlug?: string } 
 
     setBusy(true);
     try {
-      const data = operatorSlug
+      const data = operatorSlug && operatorSession?.membership.role === "CLIENT"
         ? await updateOperatorProfileBusinessAccount(operatorSlug, account.id, accountForm)
         : await updateProfileBusinessAccount(account.id, accountForm);
       setProfile({ user: data.user, businessAccounts: data.businessAccounts });
@@ -597,7 +591,10 @@ export default function ProfilePage({ operatorSlug }: { operatorSlug?: string } 
     );
   }
 
-  const { user, businessAccounts } = profile;
+  const { user } = profile;
+  const businessAccounts = operatorSlug && operatorSession?.membership.role !== "CLIENT"
+    ? []
+    : profile.businessAccounts;
   const displayName = [user.firstName, user.lastName].filter(Boolean).join(" ") || user.name || user.email;
 
   return (
@@ -715,7 +712,7 @@ export default function ProfilePage({ operatorSlug }: { operatorSlug?: string } 
         <Section
           icon={FiBriefcase}
           title="Operator details"
-          subtitle="Your operator role is separate from your Swiftline client profile."
+          subtitle="Your role and access in this operator workspace."
           action={(
             <Link
               href={`/portal/${encodeURIComponent(operatorSession.operator.slug)}`}
@@ -754,7 +751,7 @@ export default function ProfilePage({ operatorSlug }: { operatorSlug?: string } 
               <InputField label="Last Name" error={fieldErrors.lastName} maxLength={22} value={userForm.lastName} onChange={(value) => setUserForm((current) => ({ ...current, lastName: value }))} />
               <InputField label="Phone" error={fieldErrors.phone} maxLength={20} value={userForm.phone} onChange={(value) => setUserForm((current) => ({ ...current, phone: value }))} />
               <ReadOnlyField label="Email" value={user.email} locked />
-              <ReadOnlyField label="Role" value={formatProfileRole(user.role)} locked />
+              <ReadOnlyField label={operatorSlug ? "Login account role" : "Role"} value={formatProfileRole(user.role)} locked />
               <ReadOnlyField label="Status" value={user.userStatus} locked />
             </div>
 
@@ -785,7 +782,7 @@ export default function ProfilePage({ operatorSlug }: { operatorSlug?: string } 
             <ReadOnlyField label="Last Name" value={user.lastName} />
             <ReadOnlyField label="Phone" value={user.phone} />
             <ReadOnlyField label="Email" value={user.email} locked />
-            <ReadOnlyField label="Role" value={formatProfileRole(user.role)} locked />
+            <ReadOnlyField label={operatorSlug ? "Login account role" : "Role"} value={formatProfileRole(user.role)} locked />
             <ReadOnlyField label="Status" value={user.userStatus} locked />
             <ReadOnlyField label="Member Since" value={formatDashboardDate(user.createdAt)} />
             <ReadOnlyField label="Last Login" value={formatDashboardDateTime(user.lastLogin)} />

@@ -85,7 +85,7 @@ test("platform staff can invite the initial administrator and recover a copy lin
   await page.goto("/dashboard/operators", { waitUntil: "domcontentloaded" });
 
   await expect(page.getByRole("heading", { name: "Operators", exact: true })).toBeVisible();
-  await expect(page.getByText("Initial administrator", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Northstar Cargo administrators" }).getByRole("heading", { name: "Administrator", exact: true })).toBeVisible();
   await page.getByLabel("First name").fill("Priya");
   await page.getByLabel("Last name").fill("Sharma");
   await page.getByLabel("Email address").fill("priya@example.test");

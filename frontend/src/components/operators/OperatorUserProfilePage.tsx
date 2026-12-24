@@ -53,7 +53,7 @@ export default function OperatorUserProfilePage({
       <main className="bg-[#EEEDED]">
         <div className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1440px] flex-col gap-5 px-3 py-6 sm:px-6 sm:py-8 lg:px-8">
           <OperatorUserProfilePageHeader backHref={backHref} backLabel={backLabel} description={description} />
-          {loading ? <OperatorLoadingIndicator label="Loading user profile…" className="flex-1" /> : (
+          {loading ? <OperatorLoadingIndicator label="Loading user profile…" className="operator-profile-loading flex-1" /> : (
             <section role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm text-rose-900">{error || "User profile not found."}</p>
               {error ? <button type="button" onClick={() => { setLoading(true); setError(""); setRetryKey((current) => current + 1); }} className="min-h-9 rounded-md border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">Try again</button> : null}

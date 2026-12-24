@@ -19,14 +19,14 @@ export function OperatorLoadingIndicator({ label, className = "" }: {
 
 export default function OperatorPageLoading({
   label,
-  backgroundClassName = "bg-[#EEEDED]"
+  backgroundClassName = "bg-transparent"
 }: {
   label: string;
   backgroundClassName?: string;
 }) {
   return (
-    <main className={`min-h-[calc(100dvh-5rem)] ${backgroundClassName}`}>
-      <div className="mx-auto flex min-h-[calc(100dvh-5rem)] w-full max-w-[1440px] items-center justify-center px-3 py-8 sm:px-6 lg:px-8">
+    <main className={`min-h-0 ${backgroundClassName}`}>
+      <div className="mx-auto flex min-h-[calc(100dvh-9rem)] w-full items-center justify-center">
         <OperatorLoadingIndicator label={label} />
       </div>
     </main>

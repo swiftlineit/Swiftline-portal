@@ -21,15 +21,15 @@ import {
 } from "react-icons/fi";
 import type { OperatorSession } from "@/lib/operatorDirectory";
 
-type NavigationLink = { label: string; path: string; icon: IconType; exact?: boolean };
-type NavigationGroup = { label: string; links: NavigationLink[] };
-type QuickAction = NavigationLink & { primary?: boolean };
+export type NavigationLink = { label: string; path: string; icon: IconType; exact?: boolean };
+export type NavigationGroup = { label: string; links: NavigationLink[] };
+export type QuickAction = NavigationLink & { primary?: boolean };
 
-function navigationLinkIsActive(pathname: string, link: NavigationLink) {
+export function navigationLinkIsActive(pathname: string, link: NavigationLink) {
   return pathname === link.path || (!link.exact && pathname.startsWith(`${link.path}/`));
 }
 
-function navigationFor(operator: OperatorSession, operatorSlug: string): NavigationGroup[] {
+export function navigationFor(operator: OperatorSession, operatorSlug: string): NavigationGroup[] {
   const base = `/portal/${encodeURIComponent(operatorSlug)}`;
   const role = operator.membership.role;
   const supportReadOnly = operator.access.mode === "PLATFORM_SUPPORT" || operator.access.readOnly;
@@ -76,7 +76,7 @@ function navigationFor(operator: OperatorSession, operatorSlug: string): Navigat
   ].filter((group) => group.links.length > 0);
 }
 
-function quickActionsFor(operator: OperatorSession, operatorSlug: string): QuickAction[] {
+export function quickActionsFor(operator: OperatorSession, operatorSlug: string): QuickAction[] {
   const base = `/portal/${encodeURIComponent(operatorSlug)}`;
   const supportReadOnly = operator.access.mode === "PLATFORM_SUPPORT" || operator.access.readOnly;
   if (supportReadOnly) {

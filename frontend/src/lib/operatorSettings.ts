@@ -1,6 +1,13 @@
 import { readJsonSafely } from "@/lib/auth";
 import { fetchWithAuth } from "@/lib/shipmentsList";
 
+export const OPERATOR_BRANDING_UPDATED_EVENT = "swiftline-operator-branding-updated";
+export type OperatorBrandingUpdate = { operatorSlug: string; companyName?: string };
+
+export function announceOperatorBrandingUpdate(detail: OperatorBrandingUpdate) {
+  window.dispatchEvent(new CustomEvent<OperatorBrandingUpdate>(OPERATOR_BRANDING_UPDATED_EVENT, { detail }));
+}
+
 export type OperatorSettingsBranch = {
   _id: string;
   name: string;

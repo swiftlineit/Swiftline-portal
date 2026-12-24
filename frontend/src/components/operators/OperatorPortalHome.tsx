@@ -6,7 +6,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   FiArrowRight,
+  FiCalendar,
   FiCreditCard,
+  FiImage,
   FiMapPin,
   FiMessageSquare,
   FiPlus
@@ -18,7 +20,7 @@ import { getOperatorSession, type OperatorSession } from "@/lib/operatorDirector
 import { getOperatorHome, type OperatorHomeData } from "@/lib/operatorHome";
 import { loadOperatorBannerImage } from "@/lib/operatorSettings";
 
-const panel = "min-w-0 rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05)]";
+const panel = "portal-theme-surface min-w-0 rounded-2xl border border-slate-200 bg-white shadow-sm";
 const number = (value: number) => new Intl.NumberFormat("en-IN").format(value);
 const money = (minor: number, currency = "INR") => new Intl.NumberFormat("en-IN", {
   style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2
@@ -34,29 +36,27 @@ const titleCase = (value: string) => value.toLowerCase().replaceAll("_", " ").re
 type Tone = "indigo" | "teal" | "amber" | "sky";
 type KpiItem = { label: string; value: string; hint: string; tone: Tone; detail?: string };
 
-const toneStyles: Record<Tone, { value: string }> = {
-  indigo: { value: "text-indigo-800" },
-  teal: { value: "text-teal-800" },
-  amber: { value: "text-amber-800" },
-  sky: { value: "text-sky-800" }
+const toneStyles: Record<Tone, { label: string; value: string; meta: string }> = {
+  indigo: { label: "text-[#0D1282]/70", value: "text-[#0D1282]", meta: "text-slate-500" },
+  teal: { label: "text-[#303978]", value: "text-[#1C257E]", meta: "text-slate-500" },
+  amber: { label: "text-[#0D1282]/75", value: "text-[#0D1282]", meta: "text-slate-600" },
+  sky: { label: "text-slate-500", value: "text-slate-900", meta: "text-slate-500" }
 };
 
 function Action({ href, icon: Icon, children, primary = false }: {
   href: string; icon: IconType; children: React.ReactNode; primary?: boolean;
 }) {
-  return <Link href={href} className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282] ${primary ? "border-[#0D1282] bg-[#0D1282] text-white hover:bg-[#171D70]" : "border-slate-300 bg-white text-[#0D1282] hover:bg-slate-50"}`}>
-    <Icon aria-hidden="true" className="size-4" />{children}
+  return <Link href={href} data-portal-theme-dashboard-action={primary ? "primary" : "secondary"} className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition duration-200 ease-out hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282] motion-reduce:transition-none motion-reduce:hover:translate-y-0 sm:min-h-11 ${primary ? "border border-slate-300 bg-[#F0DE36] text-[#0D1282] shadow-sm hover:bg-[#e5d331]" : "border border-slate-300 bg-white/90 text-slate-700 hover:border-[#0D1282]/25 hover:bg-white hover:text-[#0D1282]"}`}>
+    <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />{children}
   </Link>;
 }
 
 function KpiCard({ item }: { item: KpiItem }) {
   const style = toneStyles[item.tone];
-  return <article className={`${panel} relative isolate overflow-hidden p-4 sm:p-5`}>
-    <p className={`break-words text-[clamp(1.55rem,2.2vw,2rem)] font-semibold leading-tight tracking-tight tabular-nums ${style.value}`}>{item.value}</p>
-    <h2 className="mt-2 text-sm font-semibold text-slate-900">{item.label}</h2>
-    {item.detail
-      ? <p className="mt-1 text-xs font-semibold leading-5 text-slate-600">{item.detail}</p>
-      : <p className="mt-1 text-xs leading-5 text-slate-500">{item.hint}</p>}
+  return <article className={`${panel} flex h-full min-h-[8.5rem] flex-col p-4 sm:p-5`}>
+    <h2 className={`text-[11px] font-semibold uppercase tracking-[0.06em] ${style.label}`}>{item.label}</h2>
+    <p className={`mt-3 break-words text-[clamp(1.6rem,2.1vw,2rem)] font-semibold leading-none tracking-tight tabular-nums ${style.value}`}>{item.value}</p>
+    <p className={`mt-auto max-w-full pt-3 text-[11px] leading-4 ${style.meta}`}>{item.detail ?? item.hint}</p>
   </article>;
 }
 
@@ -83,8 +83,12 @@ function FeatureCarousel({
 
   const current = usable[activeIndex];
 
-  return <section aria-label="Workspace banner carousel" className={`${panel} flex min-h-64 flex-col overflow-hidden sm:min-h-72 lg:min-h-full`}>
-    {current ? <div className="relative min-h-48 flex-1 sm:min-h-56"><Image src={images[current.id]} alt={current.heading || "Workspace banner"} fill unoptimized sizes="(max-width: 1024px) 100vw, 40vw" className="object-cover" /></div> : <div aria-hidden="true" className="min-h-48 flex-1 bg-slate-100 sm:min-h-56" />}
+  return <section aria-label="Workspace banner carousel" className="flex h-full min-h-56 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white/60 shadow-sm sm:min-h-64">
+    {current ? <div className="relative min-h-48 flex-1 sm:min-h-56"><Image src={images[current.id]} alt={current.heading || "Workspace banner"} fill unoptimized sizes="(max-width: 1024px) 100vw, 40vw" className="object-cover" /></div> : <div className="flex min-h-48 flex-1 flex-col items-center justify-center bg-slate-50 px-6 py-8 text-center sm:min-h-56">
+      <FiImage aria-hidden="true" className="h-7 w-7 text-slate-400" />
+      <p className="mt-3 text-sm font-semibold text-slate-700">{canManage ? "Your workspace, your brand" : "Your shipping workspace"}</p>
+      <p className="mt-1 max-w-xs text-xs leading-5 text-slate-500">{canManage ? "Add a banner to share company news and updates." : "Manage your shipments and account in one place."}</p>
+    </div>}
     {current?.heading || current?.description ? <div className="space-y-1 px-5 py-4 sm:px-6">
       {current.heading ? <h2 className="text-lg font-semibold leading-snug text-slate-950">{current.heading}</h2> : null}
       {current.description ? <p className="text-sm leading-6 text-slate-600">{current.description}</p> : null}
@@ -106,7 +110,7 @@ function BookingTrend({ rows }: { rows: OperatorHomeData["trend"] }) {
       <div><h2 id="booking-trend-title" className="text-lg font-semibold text-slate-950">Booking activity</h2><p className="mt-1 text-sm text-slate-500">Daily bookings over the last 14 days</p></div>
       <p className="text-lg font-semibold tabular-nums text-[#0D1282]">{number(total)} <span className="text-sm font-medium text-slate-500">shipments</span></p>
     </div>
-    <div className="mt-6 overflow-x-auto pb-1 [scrollbar-width:thin]"><div className="flex h-40 min-w-[500px] items-end gap-2" role="img" aria-label="Daily shipment bookings for the last 14 days">
+    <div className="relative mt-6 overflow-x-auto pb-1 [scrollbar-width:thin]"><div className="flex h-40 min-w-[500px] items-end gap-2" role="img" aria-label="Daily shipment bookings for the last 14 days">
       {rows.map((row, index) => <div key={row.day} className="group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2">
         <span className="sr-only">{dayLabel(row.day)}: {number(row.count)} bookings</span>
         <div title={`${dayLabel(row.day)}: ${number(row.count)} bookings`} className="flex h-[122px] w-full items-end overflow-hidden rounded-t-md bg-slate-50"><div className={`w-full rounded-t-md transition-colors ${row.count ? "bg-indigo-600 group-hover:bg-[#0D1282]" : "bg-slate-200"}`} style={{ height: `${row.count ? Math.max(5, row.count / max * 100) : 3}%` }} /></div>
@@ -231,8 +235,7 @@ export default function OperatorPortalHome({ operatorSlug }: { operatorSlug: str
 
   if (!session && !error) return <OperatorPageLoading label="Loading workspace overview" />;
   const base = `/portal/${encodeURIComponent(operatorSlug)}`;
-  const pageShell = "mx-auto w-full max-w-[1440px] px-3 sm:px-6 lg:px-8";
-  if (error || !session || !home) return <main className="min-h-[calc(100dvh-5rem)] bg-[#EEEDED] py-6 sm:py-8"><div className={pageShell}><div role="alert" className={`${panel} p-5 sm:p-7`}><h1 className="text-xl font-semibold text-slate-950">Workspace overview unavailable</h1><p className="mt-2 text-sm text-slate-600">{error}</p><button onClick={() => setRefreshKey((key) => key + 1)} type="button" className="mt-4 rounded-lg bg-[#0D1282] px-4 py-2.5 text-sm font-semibold text-white">Try again</button></div></div></main>;
+  if (error || !session || !home) return <main className="min-h-0 text-slate-900"><div className="px-3 sm:px-6 lg:px-8"><div role="alert" className={`${panel} p-5 sm:p-7`}><h1 className="text-xl font-semibold text-slate-950">Workspace overview unavailable</h1><p className="mt-2 text-sm text-slate-600">{error}</p><button onClick={() => setRefreshKey((key) => key + 1)} type="button" className="mt-4 rounded-xl bg-[#0D1282] px-4 py-2.5 text-sm font-semibold text-white">Try again</button></div></div></main>;
 
   const role = session.membership.role;
   const client = role === "CLIENT";
@@ -257,22 +260,42 @@ export default function OperatorPortalHome({ operatorSlug }: { operatorSlug: str
     { label: "Client queries", value: number(operations?.queriesThisWeek ?? 0), hint: "Received in the last 7 days", tone: "sky" }
   ];
 
-  return <main className="min-h-[calc(100dvh-5rem)] bg-[#EEEDED] py-6 text-slate-900 sm:py-8">
-    <div className={`${pageShell} space-y-5 sm:space-y-6`}>
-      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div className="min-w-0"><h1 className="text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">{client ? "My workspace" : finance ? "Finance overview" : "Workspace overview"}</h1><p className="mt-1 text-sm text-slate-600">{client ? "Your shipments and account at a glance." : finance ? "Credit balances and payment priorities for your branches." : "Shipments and client activity across your workspace."}</p></div>
-        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-          {!readOnly && !finance ? <Action href={`${base}/shipments/new`} icon={FiPlus} primary>Create shipment</Action> : null}
-          {!readOnly ? <Action href={`${base}/tracking`} icon={FiMapPin}>Track shipment</Action> : null}
-          {client && !readOnly ? <Action href={`${base}/contact`} icon={FiMessageSquare}>Contact us</Action> : null}
-        </div>
-      </header>
+  const title = client ? "My workspace" : finance ? "Finance overview" : "Workspace overview";
+  const subtitle = client ? "Your shipments and account at a glance." : finance ? "Credit balances and payment priorities for your branches." : "Shipments and client activity across your workspace.";
+  const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
 
-      <section className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(18rem,0.9fr)] lg:items-stretch" aria-label="Workspace overview">
-        <div className="grid min-w-0 grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4">
-          {kpis.map((item) => <KpiCard key={item.label} item={item} />)}
+  return <main className="min-h-0 text-slate-900">
+    <div className="operator-page-inner space-y-5 sm:space-y-6">
+      <section data-portal-theme-dashboard-hero className={`${panel} relative overflow-hidden`}>
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div className="absolute -left-24 -top-28 h-64 w-64 rounded-full bg-[#0D1282]/[0.045] blur-3xl" />
+          <div className="absolute left-[38%] -top-24 h-56 w-56 rounded-full bg-[#0D1282]/[0.025] blur-3xl" />
+          <div className="absolute -bottom-32 right-[12%] h-64 w-64 rounded-full bg-[#0D1282]/[0.035] blur-3xl" />
         </div>
-        <FeatureCarousel banners={home.banners ?? []} images={bannerImages} canManage={canManageBanners} settingsHref={`${base}/settings`} />
+        <div className="relative grid overflow-hidden xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] xl:items-stretch">
+          <div className="flex min-w-0 flex-col justify-center px-5 py-6 sm:px-6 sm:py-7 lg:px-8 lg:py-7">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                <FiCalendar aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                {today}
+              </span>
+            </div>
+            <h1 className="mt-3.5 text-[27px] font-semibold leading-[1.12] tracking-[-0.03em] text-slate-700 sm:text-[30px] xl:text-[32px]">{title}</h1>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-slate-600">{subtitle}</p>
+            <div className="mt-5 flex flex-wrap items-center gap-2 sm:gap-2.5">
+              {!readOnly && !finance ? <Action href={`${base}/shipments/new`} icon={FiPlus} primary>Create shipment</Action> : null}
+              {!readOnly ? <Action href={`${base}/tracking`} icon={FiMapPin}>Track shipment</Action> : null}
+              {client && !readOnly ? <Action href={`${base}/contact`} icon={FiMessageSquare}>Contact us</Action> : null}
+            </div>
+          </div>
+          <div className="relative min-h-[230px] min-w-0 p-3 sm:p-4 lg:min-h-[260px] lg:p-5">
+            <FeatureCarousel banners={home.banners ?? []} images={bannerImages} canManage={canManageBanners} settingsHref={`${base}/settings`} />
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Workspace overview" className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {kpis.map((item) => <KpiCard key={item.label} item={item} />)}
       </section>
 
       {client ? <section className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(17rem,0.8fr)]">
@@ -280,7 +303,7 @@ export default function OperatorPortalHome({ operatorSlug }: { operatorSlug: str
         {home.credit ? <CreditUsage credit={home.credit} /> : <section className={`${panel} flex min-h-52 flex-col justify-between p-5 sm:p-6`}><div><h2 className="text-lg font-semibold text-slate-950">Your account</h2><p className="mt-2 text-sm leading-6 text-slate-600">Your shipment activity is shown here. Credit details are available to account members with financial access.</p></div><Link href={`${base}/rate-card`} className="mt-5 inline-flex w-fit items-center gap-1 text-sm font-semibold text-[#0D1282] hover:underline">View rate card <FiArrowRight aria-hidden="true" /></Link></section>}
       </section> : <section className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(19rem,0.9fr)]">
         <BookingTrend rows={home.trend} />
-        {finance ? <section className={`${panel} p-5 sm:p-6`}><h2 className="text-lg font-semibold text-slate-950">Credit facilities</h2><p className="mt-1 text-sm text-slate-500">Current account status</p><div className="mt-5 space-y-3">{Object.entries(home.creditStatuses || {}).map(([status, count]) => <div key={status} className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2.5"><span className="text-sm text-slate-700">{titleCase(status)}</span><strong className="tabular-nums text-slate-950">{number(count)}</strong></div>)}</div><Link href={`${base}/credit`} className="mt-5 inline-flex items-center gap-1 text-sm font-semibold text-[#0D1282]">Review credit <FiArrowRight aria-hidden="true" /></Link></section> : <AccountDonut rows={home.accountStatuses || []} />}
+        {finance ? <section className={`${panel} p-5 sm:p-6`}><h2 className="text-lg font-semibold text-slate-950">Credit facilities</h2><p className="mt-1 text-sm text-slate-500">Current account status</p><div className="mt-5 space-y-3">{Object.entries(home.creditStatuses || {}).map(([status, count]) => <div key={status} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5"><span className="text-sm text-slate-700">{titleCase(status)}</span><strong className="tabular-nums text-slate-950">{number(count)}</strong></div>)}</div><Link href={`${base}/credit`} className="mt-5 inline-flex items-center gap-1 text-sm font-semibold text-[#0D1282]">Review credit <FiArrowRight aria-hidden="true" /></Link></section> : <AccountDonut rows={home.accountStatuses || []} />}
       </section>}
 
       <RecentShipments rows={home.recentShipments} base={base} client={client} />

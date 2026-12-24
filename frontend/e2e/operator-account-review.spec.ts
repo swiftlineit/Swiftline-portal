@@ -235,15 +235,20 @@ test("operator administrators approve verified accounts and deactivate active ac
 
   await page.goto(`/portal/${slug}/business-accounts`);
   await expect(page.getByRole("heading", { name: "Business accounts", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Workspace home", exact: true })).toHaveAttribute("href", `/portal/${slug}`);
+  await expect(page.locator("main").getByRole("link", { name: "Workspace home", exact: true })).toHaveAttribute("href", `/portal/${slug}`);
   await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
 
-  const headerBounds = await page.locator("header").first().locator(":scope > div").boundingBox();
+  const headerContent = page.locator("[data-operator-header-content]");
+  const headerBounds = await headerContent.boundingBox();
+  const headerPadding = await headerContent.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight) };
+  });
   const accountPageBounds = await page.locator("main > div").first().boundingBox();
   expect(headerBounds).not.toBeNull();
   expect(accountPageBounds).not.toBeNull();
-  expect(Math.abs(headerBounds!.x - accountPageBounds!.x)).toBeLessThanOrEqual(1);
-  expect(Math.abs(headerBounds!.width - accountPageBounds!.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(headerBounds!.x + headerPadding.left - accountPageBounds!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(headerBounds!.width - headerPadding.left - headerPadding.right - accountPageBounds!.width)).toBeLessThanOrEqual(1);
 
   const pendingRow = (testInfo.project.name === "mobile-chromium" ? page.getByRole("listitem") : page.getByRole("row")).filter({ hasText: "Northstar Parts" });
   const approveResponse = page.waitForResponse((response) =>

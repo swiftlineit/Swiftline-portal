@@ -7,6 +7,7 @@ import { FiCheck, FiChevronLeft, FiChevronRight, FiImage, FiTrash2, FiUpload, Fi
 import { useOperatorSupportReadOnly } from "@/components/operators/OperatorSupportBoundary";
 import { getOperatorSession, updateOperatorSlug, type OperatorSession } from "@/lib/operatorDirectory";
 import {
+  announceOperatorBrandingUpdate,
   getOperatorSettings,
   loadOperatorBannerImage,
   loadOperatorCompanyLogo,
@@ -242,6 +243,7 @@ export default function OperatorSettingsPage({ operatorSlug }: { operatorSlug: s
         }
       } : current);
       setCompanyNotice("Company name saved. New tax invoices will show this name.");
+      announceOperatorBrandingUpdate({ operatorSlug, companyName: result.operator.companyName });
       if (result.operator.slug !== operatorSlug) {
         router.replace(`/portal/${encodeURIComponent(result.operator.slug)}/settings`);
       }
@@ -286,6 +288,7 @@ export default function OperatorSettingsPage({ operatorSlug }: { operatorSlug: s
       setLogoFile(null);
       if (logoInputRef.current) logoInputRef.current.value = "";
       setLogoNotice("Company logo saved. New tax and shipment invoice PDFs will use this logo.");
+      announceOperatorBrandingUpdate({ operatorSlug });
     } catch (cause) {
       if (cause instanceof OperatorSettingsError && cause.canonicalSlug) {
         router.replace(`/portal/${encodeURIComponent(cause.canonicalSlug)}/settings`);

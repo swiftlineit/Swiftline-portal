@@ -120,6 +120,10 @@ test("operator admin updates workspace identity, branch invoice details, and com
   const companyUpdatePayload = await (await companyUpdate).json() as { operator?: { companyName?: string } };
   expect(companyUpdatePayload.operator?.companyName).toBe("Northstar Express");
   await expect(page.getByText("Company name saved. New tax invoices will show this name.")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Search pages and shipments" })).toBeVisible();
+  await expect(page.locator(".operator-topbar")).not.toContainText("Northstar Express");
+  await expect(page.locator("#operator-workspace-sidebar").getByRole("link", { name: "Workspace home", exact: true, includeHidden: true })).toHaveCount(1);
+  await expect(page.locator("#operator-workspace-sidebar")).not.toContainText("Northstar Express");
 
   await page.getByRole("button", { name: "Details" }).click();
   const branchDialog = page.getByRole("dialog", { name: "North Hub" });
@@ -148,6 +152,7 @@ test("operator admin updates workspace identity, branch invoice details, and com
   await expect(page.getByText("Company logo saved. New tax and shipment invoice PDFs will use this logo.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove logo" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Update logo" })).toBeVisible();
+  await expect(page.locator("#operator-workspace-sidebar img")).toHaveAttribute("src", /^blob:/);
 
   await page.getByRole("textbox", { name: "Workspace URL" }).fill("northstar-express");
   const slugUpdate = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/settings/slug"));
@@ -157,4 +162,30 @@ test("operator admin updates workspace identity, branch invoice details, and com
   await expect(page.getByLabel("Company name")).toHaveValue("Northstar Express");
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("settings uses the full workspace width on large screens with either sidebar size", async ({ page }, testInfo) => {
+  await mockSettings(page);
+  await page.goto(`/portal/${slug}/settings`);
+  await expect(page.getByRole("heading", { name: "Workspace settings", exact: true })).toBeVisible();
+  for (const width of [1920, 2560]) {
+    await page.setViewportSize({ width, height: 1080 });
+    for (const collapsed of [false, true]) {
+      if (collapsed) await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+      await expect(page.locator("#operator-workspace-sidebar")).toHaveCSS("width", collapsed ? "80px" : "240px");
+      const content = page.locator("[data-operator-workspace-scroll]");
+      const main = content.locator("main").first();
+      await expect.poll(async () => {
+        const area = await content.boundingBox();
+        const frame = await main.boundingBox();
+        const header = await page.locator("[data-operator-header-content]").boundingBox();
+        return Math.max(Math.abs(frame!.width - area!.width), Math.abs(frame!.x - area!.x), Math.abs(header!.width - area!.width));
+      }).toBeLessThanOrEqual(1);
+      await expect(main).toHaveCSS("padding-left", "32px");
+      await expect(main).toHaveCSS("padding-right", "32px");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`operator-settings-${width}-${collapsed ? "compact" : "expanded"}.png`), fullPage: true });
+      if (collapsed) await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+    }
+  }
 });

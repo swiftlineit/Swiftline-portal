@@ -5,6 +5,7 @@ import Link from "next/link";
 import { FiAlertTriangle } from "react-icons/fi";
 import { getOperatorSession, type OperatorSession } from "@/lib/operatorDirectory";
 import { OperatorLoadingIndicator } from "@/components/operators/OperatorLoadingState";
+import { OPERATOR_BRANDING_UPDATED_EVENT, type OperatorBrandingUpdate } from "@/lib/operatorSettings";
 
 const OperatorWorkspaceSessionContext = createContext<OperatorSession | null>(null);
 const ReportWorkspaceIssueContext = createContext<((status?: number) => void) | null>(null);
@@ -51,13 +52,13 @@ function WorkspaceNoticePage({
       : "We could not load this workspace. Try again or sign in.";
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-[#EEEDED] px-4 py-8">
+    <main data-portal-theme-scope className="operator-theme-surface flex min-h-dvh items-center justify-center bg-[#EEEDED]/60 px-4 py-8">
       <section
         role="alert"
         aria-labelledby="workspace-notice-title"
-        className="w-full max-w-lg rounded-xl border border-slate-200 bg-white px-6 py-8 text-center shadow-sm sm:px-10 sm:py-10"
+        className="portal-theme-surface w-full max-w-lg rounded-2xl border border-slate-200 bg-white px-6 py-8 text-center shadow-sm sm:px-10 sm:py-10"
       >
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-700">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
           <FiAlertTriangle aria-hidden="true" className="h-5 w-5" />
         </div>
         <h1 id="workspace-notice-title" className="mt-4 text-2xl font-semibold tracking-tight text-slate-950">
@@ -108,6 +109,19 @@ export default function OperatorWorkspaceAvailabilityBoundary({
   }, []);
 
   useEffect(() => {
+    function updateBranding(event: Event) {
+      const detail = (event as CustomEvent<OperatorBrandingUpdate>).detail;
+      if (detail?.operatorSlug !== operatorSlug || typeof detail.companyName !== "string") return;
+      const companyName = detail.companyName;
+      setState((current) => current?.status === "available" && current.operatorSlug === operatorSlug
+        ? { ...current, session: { ...current.session, operator: { ...current.session.operator, companyName } } }
+        : current);
+    }
+    window.addEventListener(OPERATOR_BRANDING_UPDATED_EVENT, updateBranding);
+    return () => window.removeEventListener(OPERATOR_BRANDING_UPDATED_EVENT, updateBranding);
+  }, [operatorSlug]);
+
+  useEffect(() => {
     const controller = new AbortController();
     let active = true;
 
@@ -118,7 +132,9 @@ export default function OperatorWorkspaceAvailabilityBoundary({
       const status = requestStatus(error);
       setState({
         operatorSlug,
-        status: status === 404 ? "unavailable" : status === 401 ? "session-ended" : "unverified"
+        // A verified canonical-slug response is handled by the destination page.
+        // Other failures must not mount pages that issue more workspace requests.
+        status: status === 404 ? "unavailable" : status === 401 ? "session-ended" : status === 409 ? "unverified" : "request-failed"
       });
     });
 
@@ -130,7 +146,7 @@ export default function OperatorWorkspaceAvailabilityBoundary({
 
   if (!currentState) {
     return (
-      <main className="flex min-h-dvh items-center justify-center bg-[#EEEDED] px-4 py-10">
+      <main data-portal-theme-scope className="flex min-h-dvh items-center justify-center bg-[#EEEDED]/60 px-4 py-10">
         <OperatorLoadingIndicator label="Checking workspace availability..." className="min-h-[12rem] w-full" />
       </main>
     );

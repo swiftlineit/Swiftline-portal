@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FiAlertCircle, FiCheck, FiX } from "react-icons/fi";
 import {
@@ -69,6 +69,7 @@ export default function OperatorCancellationQueue({ operatorSlug }: { operatorSl
     ]);
     return { operator, result };
   }, [operatorSlug, page]);
+  const initialLoad = useRef<{ fetch: typeof fetchQueue; promise: ReturnType<typeof fetchQueue> } | null>(null);
 
   const loadQueue = useCallback(async (signal?: AbortSignal) => {
     const { operator, result } = await fetchQueue(signal);
@@ -82,23 +83,25 @@ export default function OperatorCancellationQueue({ operatorSlug }: { operatorSl
 
   useEffect(() => {
     let active = true;
-    const controller = new AbortController();
-    fetchQueue(controller.signal).then(({ operator, result }) => {
-      if (!active || controller.signal.aborted) return;
+    if (!initialLoad.current || initialLoad.current.fetch !== fetchQueue) {
+      initialLoad.current = { fetch: fetchQueue, promise: fetchQueue() };
+    }
+    initialLoad.current.promise.then(({ operator, result }) => {
+      if (!active) return;
       setSession(operator);
       setCancellations(result.cancellations);
       setTotal(result.pagination.total);
       setTotalPages(Math.max(1, result.pagination.totalPages));
       setError("");
     }).catch((cause: unknown) => {
-      if (!active || controller.signal.aborted) return;
+      if (!active) return;
       if (cause instanceof OperatorCancellationRequestError && cause.canonicalSlug) {
         router.replace(`/portal/${encodeURIComponent(cause.canonicalSlug)}/cancellations`);
         return;
       }
       setError(requestError(cause));
     }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; controller.abort(); };
+    return () => { active = false; };
   }, [fetchQueue, router]);
 
   function openReview(item: OperatorCancellationQueueItem, mode: "approve" | "reject") {

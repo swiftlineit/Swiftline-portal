@@ -1,0 +1,373 @@
+/* Operator workspace visual system: mirrors the Swiftline staff dashboard
+   while keeping every page component and its behavior unchanged. */
+
+.operator-workspace-content {
+  --op-heading: #0f172a;
+  --op-text: #1e293b;
+  --op-muted: #64748b;
+  --op-border: #e2e8f0;
+  --op-border-strong: #cbd5e1;
+  --op-panel-solid: #ffffff;
+  --op-panel-border: rgb(226 232 240);
+  --op-panel-image: linear-gradient(135deg, #ffffff 0%, #f8fafc 55%, #f1f5f9 100%);
+  --op-panel-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 16px 36px -28px rgba(13, 18, 130, 0.35);
+  --op-input-bg: #ffffff;
+  --op-input-border: #cbd5e1;
+  --op-table-head: #f8fafc;
+  --op-subtle: #f8fafc;
+  color: var(--op-text);
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content {
+  --op-heading: #f1f5fb;
+  --op-text: #e4ebf5;
+  --op-muted: #b8c7dd;
+  --op-border: #394a65;
+  --op-border-strong: #506783;
+  --op-panel-solid: #1b2940;
+  --op-panel-border: #394a65;
+  --op-panel-image: none;
+  --op-panel-shadow: 0 1px 2px rgba(2, 8, 23, 0.35), 0 18px 40px -28px rgba(0, 0, 0, 0.55);
+  --op-input-bg: #152137;
+  --op-input-border: #526889;
+  --op-table-head: #20304a;
+  --op-subtle: #152137;
+}
+
+/* Fill the workspace at every screen width, with one consistent set of gutters.
+   Keep width limits on nested forms, dialogs, and text rather than the page. */
+.operator-workspace-content > main,
+.operator-workspace-content > div > main {
+  min-height: 0 !important;
+  width: 100% !important;
+  max-width: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  background: transparent !important;
+  padding: 0 0.75rem !important;
+}
+
+.operator-workspace-content > div[class*="min-h-[calc(100dvh-"],
+.operator-workspace-content > div[class*="bg-[#EEEDED]"],
+.operator-workspace-content > div[class*="bg-slate-50"] {
+  min-height: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  background: transparent !important;
+}
+
+.operator-workspace-content > main > div[class~="max-w-[1440px]"],
+.operator-workspace-content > main > .operator-page-inner {
+  width: 100% !important;
+  max-width: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding: 0 !important;
+}
+
+@media (min-width: 640px) {
+  .operator-workspace-content > main,
+  .operator-workspace-content > div > main {
+    padding-inline: 1.5rem !important;
+  }
+}
+
+@media (min-width: 1024px) {
+  .operator-workspace-content > main,
+  .operator-workspace-content > div > main {
+    padding-inline: 2rem !important;
+  }
+}
+
+/* Support-session notice sits inside the workspace scroll area as a card. */
+.operator-workspace-content > div[class~="border-amber-300"][class~="bg-amber-50"] {
+  margin-bottom: 1rem;
+  overflow: hidden;
+  border: 1px solid #fcd34d;
+  border-radius: 1rem;
+  box-shadow: 0 10px 24px -20px rgba(146, 64, 14, 0.45);
+}
+
+.operator-workspace-content > div[class~="border-amber-300"][class~="bg-amber-50"] > div {
+  max-width: none;
+}
+
+.operator-workspace-content > div[class~="border-amber-300"][class~="bg-amber-50"] button {
+  border-radius: 0.75rem;
+  background-color: #ffffff;
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content > div[class~="border-amber-300"][class~="bg-amber-50"] {
+  border-color: #947347;
+}
+
+/* Dashboard panel surface */
+.operator-workspace-content :where(section, article, div, form)[class~="rounded-xl"][class~="border"][class~="bg-white"],
+.operator-workspace-content :where(section, article, div, form)[class~="rounded-2xl"][class~="border"][class~="bg-white"],
+.operator-workspace-content :where(section, article, div, form)[class~="rounded-xl"][class~="border"][class~="bg-white/90"],
+.operator-workspace-content :where(section, article, div, form)[class~="rounded-2xl"][class~="border"][class~="bg-white/90"] {
+  border-color: var(--op-panel-border) !important;
+  border-radius: 1rem;
+  background-color: var(--op-panel-solid) !important;
+  background-image: var(--op-panel-image) !important;
+  box-shadow: var(--op-panel-shadow);
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content :where(section, article, div, form)[class~="rounded-xl"][class~="border"][class~="bg-white"],
+html[data-portal-theme="dark"] .operator-workspace-content :where(section, article, div, form)[class~="rounded-2xl"][class~="border"][class~="bg-white"],
+html[data-portal-theme="dark"] .operator-workspace-content :where(section, article, div, form)[class~="rounded-xl"][class~="border"][class~="bg-white/90"],
+html[data-portal-theme="dark"] .operator-workspace-content :where(section, article, div, form)[class~="rounded-2xl"][class~="border"][class~="bg-white/90"] {
+  background-color: var(--op-panel-solid) !important;
+  background-image: none !important;
+  border-color: var(--op-panel-border) !important;
+}
+
+/* Dialogs share the panel language and stay readable in both themes. */
+.operator-workspace-content [role="dialog"]:not([class~="fixed"]) {
+  border: 1px solid var(--op-panel-border, #e2e8f0);
+  border-radius: 1rem !important;
+  background-color: var(--op-panel-solid, #ffffff);
+  background-image: var(--op-panel-image, none);
+  box-shadow: 0 30px 70px -30px rgba(2, 8, 23, 0.55);
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content [role="dialog"]:not([class~="fixed"]) {
+  border-color: #394a65;
+  background-color: #1b2940;
+  background-image: none;
+  color: #e4ebf5;
+}
+
+/* Page headers */
+.operator-workspace-content main h1 {
+  color: var(--op-heading);
+  letter-spacing: -0.03em;
+}
+
+.operator-workspace-content main > div > header[class~="border-b"],
+.operator-workspace-content main > header[class~="border-b"],
+.operator-workspace-content main > div > div > header[class~="border-b"] {
+  border-color: var(--op-border) !important;
+}
+
+.operator-workspace-content main > div > header[class~="border-b"] {
+  padding-bottom: 1.25rem;
+}
+
+.operator-workspace-content main h2,
+.operator-workspace-content main h3 {
+  color: var(--op-heading);
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content [data-portal-theme-dashboard-action="primary"] {
+  color: #0d1282;
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content [data-portal-theme-dashboard-hero] h1 {
+  color: var(--op-heading);
+}
+
+.operator-workspace-content main p[class~="text-slate-500"],
+.operator-workspace-content main p[class~="text-slate-600"] {
+  color: var(--op-muted);
+}
+
+/* Buttons and links get dashboard radii without altering their behavior. */
+.operator-workspace-content a[class~="rounded-md"],
+.operator-workspace-content button[class~="rounded-md"],
+.operator-workspace-content a[class~="rounded-lg"],
+.operator-workspace-content button[class~="rounded-lg"] {
+  border-radius: 0.75rem;
+}
+
+.operator-workspace-content a[class*="bg-[#0D1282]"],
+.operator-workspace-content button[class*="bg-[#0D1282]"] {
+  box-shadow: 0 10px 20px -14px rgba(13, 18, 130, 0.65);
+}
+
+/* Inputs, selects and textareas */
+.operator-workspace-content :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+  select,
+  textarea
+) {
+  border-radius: 0.75rem;
+  border-color: var(--op-input-border);
+  background-color: var(--op-input-bg);
+  color: var(--op-text);
+}
+
+.operator-workspace-content :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+  select,
+  textarea
+):focus {
+  border-color: #0d1282;
+  box-shadow: 0 0 0 3px rgba(13, 18, 130, 0.12);
+}
+
+.operator-workspace-content :is(input:disabled, select:disabled, textarea:disabled) {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.operator-workspace-content :is(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid #657da8;
+  outline-offset: 3px;
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]),
+  select,
+  textarea
+) {
+  border-color: var(--op-input-border) !important;
+  background-color: var(--op-input-bg) !important;
+  color: var(--op-text) !important;
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content :is(input, textarea)::placeholder {
+  color: #a5b6d0;
+}
+
+/* Tables */
+.operator-workspace-content table thead,
+.operator-workspace-content table thead[class~="bg-slate-50"],
+.operator-workspace-content table thead[class~="bg-slate-100"] {
+  background-color: var(--op-table-head) !important;
+}
+
+.operator-workspace-content table th {
+  color: var(--op-muted) !important;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.operator-workspace-content table tbody,
+.operator-workspace-content table tbody > tr {
+  border-color: var(--op-border) !important;
+}
+
+.operator-workspace-content table tbody > tr:hover {
+  background-color: color-mix(in srgb, var(--op-table-head) 72%, transparent);
+}
+
+/* Generic inner lists and definition tiles that use slate-50 boxes. */
+.operator-workspace-content :where(div, li)[class~="rounded-lg"][class~="border"][class~="border-slate-200"][class~="bg-slate-50"],
+.operator-workspace-content :where(div, dt, dd)[class~="rounded-md"][class~="border"][class~="border-slate-200"][class~="bg-slate-50"] {
+  background-color: var(--op-subtle);
+  border-color: var(--op-border);
+}
+
+/* Empty and error surfaces */
+.operator-workspace-content [role="alert"] {
+  border-radius: 1rem;
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content [role="alert"] {
+  border-color: #a55767;
+}
+
+/* Header controls and shell accents */
+.operator-topbar[data-portal-theme-header] input[role="combobox"] {
+  /* Keep the input inside its search surface despite the shared dark form rules. */
+  background-color: transparent !important;
+  color: #ffffff !important;
+  border: 0;
+}
+
+.operator-topbar button[aria-label="Notifications"] {
+  width: 2.75rem !important;
+  height: 2.75rem !important;
+  border-radius: 0.75rem !important;
+  border-color: rgb(255 255 255 / 0.15) !important;
+  background-color: rgb(255 255 255 / 0.04) !important;
+  color: #ffffff !important;
+}
+
+.operator-topbar button[aria-label="Notifications"]:hover {
+  border-color: rgb(255 255 255 / 0.25) !important;
+  background-color: rgb(255 255 255 / 0.1) !important;
+  color: #ffffff !important;
+}
+
+.operator-topbar button[aria-label="Notifications"] > svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.operator-topbar button[aria-label="Notifications"] span[class~="bg-red-600"] {
+  background-color: #d71313 !important;
+}
+
+/* In dark mode the header notification button must stay dark rather than
+   inheriting the generic mapped surface color. */
+html[data-portal-theme="dark"] .operator-topbar button[aria-label="Notifications"] {
+  background-color: rgb(255 255 255 / 0.04) !important;
+  border-color: rgb(255 255 255 / 0.15) !important;
+}
+
+html[data-portal-theme="dark"] .operator-topbar button[aria-label="Notifications"]:hover {
+  background-color: rgb(255 255 255 / 0.1) !important;
+  border-color: rgb(255 255 255 / 0.25) !important;
+}
+
+.operator-workspace [data-portal-theme-sidebar] a:focus-visible,
+.operator-topbar a:focus-visible,
+.operator-topbar button:focus-visible,
+.operator-topbar summary:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 0.65);
+  outline-offset: 2px;
+}
+
+/* Keep pending profiles inside their content column and below the heading. */
+.operator-profile-loading {
+  min-height: min(50dvh, 28rem);
+}
+
+/* Mobile/tablet workspaces keep document-level scrolling so page tests and
+   mobile browser chrome behave like a regular page, while desktop keeps the
+   fixed dashboard frame. */
+@media (max-width: 1279px) {
+  .operator-workspace {
+    position: static !important;
+    inset: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    min-height: 100dvh;
+    overflow: visible !important;
+  }
+
+  .operator-workspace > div:last-child,
+  .operator-workspace > div:last-child > .operator-workspace-main {
+    min-height: 0;
+    overflow: visible !important;
+  }
+
+  .operator-workspace-content {
+    flex: 0 0 auto;
+    overflow: visible !important;
+  }
+
+  .operator-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+  }
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .operator-workspace [data-portal-theme-sidebar] {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    height: 100dvh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .operator-workspace-content *,
+  .operator-topbar * {
+    transition-duration: 0.01ms !important;
+  }
+}
