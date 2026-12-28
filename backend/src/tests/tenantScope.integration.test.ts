@@ -28,7 +28,6 @@ import { Tenant } from "../models/tenant.model.js";
 import { TenantMembership } from "../models/tenantMembership.model.js";
 import { TenantSlug } from "../models/tenantSlug.model.js";
 import { downloadDpdLabelWithToken } from "../controllers/dpdShipment.controller.js";
-import { listOperatorCreditAccounts } from "../controllers/operatorCredit.controller.js";
 import { downloadShipmentInvoicePdf, getShipmentInvoice } from "../controllers/shipmentInvoice.controller.js";
 import { requireOperatorBusinessAccountAccess } from "../middleware/operatorBusinessAccountAccess.middleware.js";
 import { requireOperatorContext } from "../middleware/operatorContext.middleware.js";
@@ -476,25 +475,6 @@ describe("tenant-owned model scope", () => {
     const otherOperatorAccount = await check("SCOPE-SECOND-OPERATOR");
     assert.equal(otherOperatorAccount.reachedNext, false);
     assert.equal(otherOperatorAccount.status(), 404);
-  });
-
-  test("operator credit account listing returns only the authenticated tenant's accounts", async () => {
-    const context = {
-      tenantId: operatorTenantId,
-      kind: "OPERATOR" as const,
-      role: "OPERATOR_ADMIN" as const,
-      slug: "operator-test",
-      assignedBranches: [],
-      accessMode: "MEMBER" as const
-    };
-    const request = { query: {}, operatorContext: context } as unknown as Request;
-    const recorded = responseRecorder();
-
-    await runWithTenantContext(context, () => listOperatorCreditAccounts(request, recorded.response));
-
-    assert.equal(recorded.status(), 200);
-    const body = recorded.body() as { creditAccounts: Array<{ businessAccount: { accountId: string } }> };
-    assert.deepEqual(body.creditAccounts.map((item) => item.businessAccount.accountId), ["SCOPE-OPERATOR"]);
   });
 
   test("invoice APIs and signed label downloads hide another operator's booked shipment", async () => {

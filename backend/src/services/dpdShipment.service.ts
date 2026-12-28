@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import mongoose from "mongoose";
+import { operatorPaymentsActive } from "./operatorPaymentPolicy.service.js";
 import { secureMixedWalletQrShipmentFunding, secureWalletShipmentFunding } from "./prepaid/shipmentFunding.service.js";
 import { env } from "../config/env.js";
 import { AuditLog } from "../models/auditLog.model.js";
@@ -62,7 +63,6 @@ import {
   markShipmentBookingChargeConsuming,
   markShipmentBookingChargeReviewRequired,
   releaseShipmentBookingCharge,
-  reserveShipmentBookingCharge,
   securePaidShipmentBookingCharge
 } from "./shipmentBookingBilling.service.js";
 import {
@@ -217,7 +217,7 @@ type LabelPaymentContext =
     } & AcceptedPricing & DpdLabelChoice & FundingReference)
   | ({
       actor: "operator";
-      paymentSource: Extract<PaymentSource, "BUSINESS_ACCOUNT" | "ADMIN_DIRECT">;
+      paymentSource: Extract<PaymentSource, "BUSINESS_ACCOUNT" | "ADMIN_DIRECT" | "STATIC_QR" | "BUSINESS_WALLET" | "BUSINESS_WALLET_QR">;
       acceptedPricingHash: string;
       skipDpdLabel: true;
     } & AcceptedPricing & DpdLabelChoice & FundingReference)
@@ -588,8 +588,10 @@ async function createLabelForShipmentDraftInternal(
   }
   const tenantContext = getTenantContext();
   const operatorBooking = paymentContext.actor === "operator";
-  const usesLegacyBusinessBilling = operatorBooking && paymentContext.paymentSource === "BUSINESS_ACCOUNT";
-  const usesManagedFunding = !operatorBooking && paymentContext.paymentSource !== "TEST";
+  const usesManagedFunding = (!operatorBooking || (operatorPaymentsActive() && paymentContext.paymentSource !== "ADMIN_DIRECT")) && paymentContext.paymentSource !== "TEST";
+  if (operatorBooking && operatorPaymentsActive() && paymentContext.paymentSource === "BUSINESS_ACCOUNT") {
+    throw new DpdShipmentServiceError("Choose branch QR or business wallet to pay for this shipment.", 402);
+  }
   if (operatorBooking !== (tenantContext?.kind === "OPERATOR")) {
     throw new DpdShipmentServiceError("Shipment booking must use the authenticated tenant workflow.", 403);
   }
@@ -605,6 +607,11 @@ async function createLabelForShipmentDraftInternal(
     ])
   );
   if (!draft) throw new DpdShipmentServiceError("Shipment draft not found", 404);
+  if (operatorBooking && !operatorPaymentsActive() && draft.customerType !== "INDIVIDUAL" && !existingByDraft) {
+    throw new DpdShipmentServiceError("Business shipment payments are not active yet. This booking can continue after the operator Payments launch.", 402, {
+      code: "OPERATOR_PAYMENTS_NOT_ACTIVE"
+    });
+  }
 
   const operatorTenant = operatorBooking && tenantContext
     ? await Tenant.findOne({ _id: tenantContext.tenantId, kind: "OPERATOR", status: "ACTIVE" }).lean().exec()
@@ -741,7 +748,7 @@ async function createLabelForShipmentDraftInternal(
     const individualShipment = draft.customerType === "INDIVIDUAL";
     const individualAccount = businessAccount.accountKind === "INDIVIDUAL_SENTINEL";
     if (individualShipment !== individualAccount
-      || (individualShipment && paymentContext.paymentSource !== "ADMIN_DIRECT")
+      || (individualShipment && !["ADMIN_DIRECT", ...(operatorPaymentsActive() ? ["STATIC_QR"] : [])].includes(paymentContext.paymentSource ?? ""))
       || (!individualShipment && paymentContext.paymentSource === "ADMIN_DIRECT")) {
       throw new DpdShipmentServiceError("The shipment booking type and payment source do not match.", 403);
     }
@@ -929,25 +936,7 @@ async function createLabelForShipmentDraftInternal(
   let advanceAmountMinor = 0;
   let creditAmountMinor = Math.round(pricing.totalAmount * 100);
   try {
-    if (usesLegacyBusinessBilling) {
-      const reservationResult = await measureShipmentBookingStage(
-        timings,
-        "billingMs",
-        () => reserveShipmentBookingCharge({
-          draft: lockedDraft,
-          createdBy: userId,
-          bookingAttemptId,
-          pricing
-        })
-      );
-      if ("funding" in reservationResult) {
-        advanceAmountMinor = Math.round(pricing.totalAmount * 100);
-        creditAmountMinor = 0;
-      } else {
-        advanceAmountMinor = reservationResult.reservation?.advanceAmountMinor ?? 0;
-        creditAmountMinor = reservationResult.reservation?.creditAmountMinor ?? creditAmountMinor;
-      }
-    } else if (paymentContext.paymentSource === "BUSINESS_WALLET") {
+    if (paymentContext.paymentSource === "BUSINESS_WALLET") {
       await secureWalletShipmentFunding({ draft: lockedDraft, createdBy: userId, bookingAttemptId,
         pricing, pricingHash: paymentContext.acceptedPricingHash ?? "" });
       advanceAmountMinor = Math.round(pricing.totalAmount * 100);
@@ -1072,7 +1061,7 @@ async function createLabelForShipmentDraftInternal(
       lockedDraft.allocatedTrackingNumber = trackingNumber;
       await lockedDraft.save();
     } catch (error) {
-      if (usesLegacyBusinessBilling || usesManagedFunding) {
+      if (usesManagedFunding) {
         await releaseShipmentBookingCharge({
           shipmentDraftId: lockedDraft._id as mongoose.Types.ObjectId,
           createdBy: userId
@@ -1115,7 +1104,7 @@ async function createLabelForShipmentDraftInternal(
     // invoice once, then hold only the DPD side for manual reconciliation.
     let dpdDocket: Awaited<ReturnType<typeof createAlsDocket>> | null = null;
     let carrierUncertainError: AlsUncertainError | null = null;
-    if (usesLegacyBusinessBilling || usesManagedFunding) {
+    if (usesManagedFunding) {
       await measureShipmentBookingStage(
         timings,
         "billingMs",
@@ -1157,7 +1146,7 @@ async function createLabelForShipmentDraftInternal(
             }
           );
 
-          if (usesLegacyBusinessBilling || usesManagedFunding) {
+          if (usesManagedFunding) {
             await releaseShipmentBookingCharge({
               shipmentDraftId: lockedDraft._id as mongoose.Types.ObjectId,
               createdBy: userId
@@ -1322,7 +1311,7 @@ async function createLabelForShipmentDraftInternal(
       );
     }
 
-    if (usesLegacyBusinessBilling || usesManagedFunding) {
+    if (usesManagedFunding) {
       await measureShipmentBookingStage(
         timings,
         "billingMs",
@@ -1403,7 +1392,7 @@ async function createLabelForShipmentDraftInternal(
         }
       );
 
-      if (usesLegacyBusinessBilling || usesManagedFunding) {
+      if (usesManagedFunding) {
         await markShipmentBookingChargeReviewRequired({
           shipmentDraftId: lockedDraft._id as mongoose.Types.ObjectId,
           dpdShipmentId: booking._id as mongoose.Types.ObjectId,
@@ -1456,7 +1445,7 @@ async function createLabelForShipmentDraftInternal(
         );
       }
 
-      if (usesLegacyBusinessBilling || usesManagedFunding) {
+      if (usesManagedFunding) {
         await markShipmentBookingChargeReviewRequired({
           shipmentDraftId: lockedDraft._id as mongoose.Types.ObjectId,
           dpdShipmentId: booking._id as mongoose.Types.ObjectId,
@@ -1502,7 +1491,7 @@ async function createLabelForShipmentDraftInternal(
       );
     }
 
-    if (usesLegacyBusinessBilling || usesManagedFunding) {
+    if (usesManagedFunding) {
       await releaseShipmentBookingCharge({
         shipmentDraftId: lockedDraft._id as mongoose.Types.ObjectId,
         createdBy: userId

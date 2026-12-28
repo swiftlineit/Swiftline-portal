@@ -111,12 +111,19 @@ export function bulkReviewQrPayments(input: {
   }>(response, "The selected payments could not be reviewed."));
 }
 
-export function listBranchQrConfiguration(branchId: string) {
-  return authenticatedFetch(`/api/v1/branches/${encodeURIComponent(branchId)}/payment-qr`)
+function branchQrPath(branchId: string, operatorSlug?: string) {
+  return operatorSlug
+    ? `/api/v1/operators/${encodeURIComponent(operatorSlug)}/payments/branches/${encodeURIComponent(branchId)}/qr`
+    : `/api/v1/branches/${encodeURIComponent(branchId)}/payment-qr`;
+}
+
+export function listBranchQrConfiguration(branchId: string, operatorSlug?: string) {
+  return authenticatedFetch(branchQrPath(branchId, operatorSlug))
     .then((response) => json<{ success: true; accounts: BranchQrConfiguration[] }>(response, "Branch QR details could not be loaded."));
 }
 
 export function saveBranchQrConfiguration(input: {
+  operatorSlug?: string;
   branchId: string;
   slot: "PRIMARY" | "BACKUP";
   isActive: boolean;
@@ -124,7 +131,7 @@ export function saveBranchQrConfiguration(input: {
   upiId: string;
   instructions: string;
 }) {
-  return authenticatedFetch(`/api/v1/branches/${encodeURIComponent(input.branchId)}/payment-qr/${input.slot}`, {
+  return authenticatedFetch(`${branchQrPath(input.branchId, input.operatorSlug)}/${input.slot}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -136,10 +143,10 @@ export function saveBranchQrConfiguration(input: {
   }).then((response) => json<{ success: true; accounts: BranchQrConfiguration[] }>(response, "The QR account could not be saved."));
 }
 
-export function uploadBranchQrImage(input: { branchId: string; slot: "PRIMARY" | "BACKUP"; file: File }) {
+export function uploadBranchQrImage(input: { branchId: string; slot: "PRIMARY" | "BACKUP"; file: File; operatorSlug?: string }) {
   const body = new FormData();
   body.append("images", input.file);
-  return authenticatedFetch(`/api/v1/branches/${encodeURIComponent(input.branchId)}/payment-qr/${input.slot}/image`, {
+  return authenticatedFetch(`${branchQrPath(input.branchId, input.operatorSlug)}/${input.slot}/image`, {
     method: "POST",
     body
   }).then((response) => json<{ success: true; accounts: BranchQrConfiguration[] }>(response, "The QR image could not be uploaded."));

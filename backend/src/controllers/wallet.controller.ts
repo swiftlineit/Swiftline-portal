@@ -1,5 +1,7 @@
 import type { Request, Response } from "express";
+import { operatorPaymentsActive, walletAccountEligible } from "../services/operatorPaymentPolicy.service.js";
 import { renderWalletAcknowledgementPdf } from "../services/prepaid/walletAcknowledgementPdf.service.js";
+import { loadOperatorBrandLogo } from "../services/operatorBranding.service.js";
 import mongoose from "mongoose";
 import { z } from "zod";
 import {
@@ -7,6 +9,7 @@ import {
   allowedBranchIds,
 } from "../middleware/branchAccess.middleware.js";
 import { BusinessAccount } from "../models/businessAccount.model.js";
+import { Tenant } from "../models/tenant.model.js";
 import {
   BusinessAccountMember,
   financialRoles,
@@ -22,7 +25,7 @@ import { PrepaidTransaction } from "../models/prepaidTransaction.model.js";
 import { WalletRecovery } from "../models/walletRecovery.model.js";
 import { WalletReservation } from "../models/walletReservation.model.js";
 import { walletFreshStartDate } from "../services/prepaid/walletCutover.service.js";
-import { walletFreshStartKey } from "../services/prepaid/walletCutoverPolicy.js";
+import { currentWalletPolicyKey } from "../services/prepaid/walletCutoverPolicy.js";
 import { getTenantContext } from "../services/tenantScope.service.js";
 import { getBranchPaymentQrOptions } from "../services/prepaid/shipmentQrPayments.service.js";
 import {
@@ -43,12 +46,12 @@ function actor(request: Request) {
   ).user;
   if (!user?._id || !mongoose.isValidObjectId(String(user._id)))
     throw new WalletError("Unauthorized", 401);
-  if (getTenantContext()?.kind === "OPERATOR")
+  if (getTenantContext()?.kind === "OPERATOR" && !operatorPaymentsActive())
     throw new WalletError("Wallet not found.", 404);
   return { id: new mongoose.Types.ObjectId(String(user._id)), role: user.role };
 }
 
-async function accountAccess(
+export async function accountAccess(
   request: Request,
   id: string,
   booking = false,
@@ -61,7 +64,7 @@ async function accountAccess(
     _id: id,
     accountKind: { $ne: "INDIVIDUAL_SENTINEL" },
   })
-    .select("_id assignedBranch company.companyName status suspension.mode")
+    .select("_id assignedBranch company.companyName contact.firstName contact.lastName status suspension.mode kycReview.overallStatus")
     .lean()
     .exec();
   if (!account || !account.assignedBranch)
@@ -127,6 +130,7 @@ function handler(fn: (req: Request, res: Response) => Promise<unknown>) {
 }
 
 const topUpSchema = z.object({
+  qrVersion: z.number().int().nonnegative().optional(),
   amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   qrAccountId: z
     .string()
@@ -148,7 +152,7 @@ export const getWalletAccount = handler(async (request, response) => {
   const startedAt = await walletFreshStartDate();
   const topUpFilter = {
     businessAccountId: account._id,
-    ...(startedAt ? { walletLaunchKey: walletFreshStartKey } : {}),
+    ...(startedAt ? { walletLaunchKey: currentWalletPolicyKey() } : {}),
   };
   const [wallet, topUps, qrAccounts, total] = await Promise.all([
     walletSummary(account._id),
@@ -165,21 +169,23 @@ export const getWalletAccount = handler(async (request, response) => {
   // approve historical money or override account/payment permissions.
   const topUpUnavailableReason = wallet.openingReviewRequired
     ? "Historical wallet activity must be reconciled before this wallet can accept top-ups. Your account and branch QR do not override this review."
-    : account.status !== "active"
-      ? "Your business account must be active before adding wallet funds."
+    : !walletAccountEligible(account)
+      ? getTenantContext()?.kind === "OPERATOR"
+        ? "Your business account must be approved with verified KYC before adding wallet funds."
+        : "Your business account must be active before adding wallet funds."
       : wallet.status !== "ACTIVE"
-        ? "This wallet is paused. Contact Swiftline to review its status."
+      ? `This wallet is paused. Contact ${operatorPaymentsActive() ? "your operator" : "Swiftline"} to review its status.`
         : !wallet.topUpsEnabled
-          ? "Wallet top-ups have not been enabled by Swiftline yet."
+          ? `Wallet top-ups have not been enabled by ${operatorPaymentsActive() ? "your operator" : "Swiftline"} yet.`
           : !qrAccounts.length
-            ? "No active payment QR is available for this account's assigned branch. Contact Swiftline."
+            ? `No active payment QR is available for this account's assigned branch. Contact ${operatorPaymentsActive() ? "your operator" : "Swiftline"}.`
             : null;
   response.json({
     success: true,
     wallet: {
       ...wallet,
       topUpsEnabled: !topUpUnavailableReason,
-      topUpUnavailableReason,
+      topUpUnavailableReason: getTenantContext()?.kind === "OPERATOR" ? topUpUnavailableReason?.replace(/\bSwiftline\b/g, "your operator") ?? null : topUpUnavailableReason,
     },
     topUps,
     qrAccounts,
@@ -196,7 +202,7 @@ export const submitWalletTopUpRequest = handler(async (request, response) => {
     request,
     String(request.params.businessAccountId),
   );
-  if (account.status !== "active")
+  if (!walletAccountEligible(account))
     throw new WalletError("This account cannot add wallet funds.", 403);
   const body = topUpSchema.parse(request.body);
   const key = request.header("Idempotency-Key")?.trim();
@@ -232,8 +238,15 @@ export const getWalletTopUpAcknowledgement = handler(
       .exec();
     if (!topUp)
       throw new WalletError("Verified top-up acknowledgement not found.", 404);
+    const context = getTenantContext();
+    const operatorIssuer = context?.kind === "OPERATOR" ? await Tenant.findOne({ _id: context.tenantId, kind: "OPERATOR", status: "ACTIVE" }).select("companyName branding.logo.storageKey").lean().exec() : null;
+    if (context?.kind === "OPERATOR" && !operatorIssuer) throw new WalletError("Operator not found.", 404);
+    const issuerLogo = operatorIssuer?.branding?.logo?.storageKey
+      ? await loadOperatorBrandLogo(String(operatorIssuer._id), operatorIssuer.branding.logo.storageKey)
+      : undefined;
     const pdf = await renderWalletAcknowledgementPdf({
-      reference: String(topUp._id), businessName: account.company?.companyName || "Business account",
+      ...(operatorIssuer ? { issuerName: operatorIssuer.companyName, issuerLogo } : {}),
+      reference: String(topUp._id), businessName: account.company?.companyName || (operatorIssuer ? [account.contact?.firstName, account.contact?.lastName].filter(Boolean).join(" ") : "") || "Business account",
       amountMinor: topUp.amountMinor, utr: topUp.utr, payeeName: topUp.payeeSnapshot.payeeName,
       upiId: topUp.payeeSnapshot.upiId, verifiedAt: topUp.reviewedAt,
     });
@@ -302,7 +315,7 @@ export const getWalletBookingAvailability = handler(
     response.json({
       success: true,
       enabled:
-        account.status === "active" &&
+        walletAccountEligible(account) &&
         wallet.spendingEnabled &&
         !wallet.openingReviewRequired &&
         wallet.status === "ACTIVE",
@@ -315,7 +328,8 @@ export const getWalletVerificationQueue = handler(async (request, response) => {
   actor(request);
   const branches = allowedBranchIds(request);
   const status = z
-    .enum(["SUBMITTED", "APPROVED", "REJECTED"])
+    .enum(["SUBMITTED", "APPROVED", "REJECTED", "ALL"])
+    .refine((value) => value !== "ALL" || operatorPaymentsActive(), "Select a valid payment status.")
     .parse(request.query.status ?? "SUBMITTED");
   const page = z.coerce
     .number()
@@ -325,13 +339,13 @@ export const getWalletVerificationQueue = handler(async (request, response) => {
     .parse(request.query.page ?? 1);
   const startedAt = await walletFreshStartDate();
   const scope = {
-    ...(startedAt ? { walletLaunchKey: walletFreshStartKey } : {}),
+    ...(startedAt ? { walletLaunchKey: currentWalletPolicyKey() } : {}),
     ...(branches === null ? {} : { branchId: { $in: branches } }),
   };
   // All status counts use the same tenant, branch and current-wallet boundary as
   // the table; a badge must never reveal another branch's financial activity.
   const [rows, submitted, approved, rejected] = await Promise.all([
-    WalletTopUp.find({ ...scope, status })
+    WalletTopUp.find({ ...scope, ...(status === "ALL" ? {} : { status }) })
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * 20)
       .limit(20)
@@ -346,17 +360,17 @@ export const getWalletVerificationQueue = handler(async (request, response) => {
     APPROVED: approved,
     REJECTED: rejected,
   };
-  const total = counts[status];
+  const total = status === "ALL" ? submitted + approved + rejected : counts[status];
   const accounts = await BusinessAccount.find({
     _id: { $in: rows.map((row) => row.businessAccountId) },
   })
-    .select("company.companyName accountId")
+    .select("company.companyName contact.firstName contact.lastName accountId")
     .lean()
     .exec();
   const names = new Map(
     accounts.map((account) => [
       String(account._id),
-      account.company?.companyName || account.accountId,
+      account.company?.companyName || (getTenantContext()?.kind === "OPERATOR" ? [account.contact?.firstName, account.contact?.lastName].filter(Boolean).join(" ") : "") || account.accountId,
     ]),
   );
   response.json({
@@ -400,11 +414,13 @@ export const reviewWalletTopUpRequest = handler(async (request, response) => {
 export const listWalletRecoveries = handler(async (request, response) => {
   actor(request);
   const page = z.coerce.number().int().min(1).max(100000).parse(request.query.page ?? 1);
-  const status = z.enum(["OPEN", "PARTIAL", "RESOLVED"]).optional().parse(request.query.status);
+  const status = z.enum(["OPEN", "PARTIAL", "RESOLVED", "ALL"])
+    .refine((value) => value !== "ALL" || operatorPaymentsActive(), "Select a valid recovery status.")
+    .optional().parse(request.query.status);
   const branchIds = allowedBranchIds(request);
   const filter = {
     ...(branchIds !== null ? { branchId: { $in: branchIds } } : {}),
-    ...(status ? { status } : { status: { $ne: "RESOLVED" as const } }),
+    ...(status === "ALL" ? {} : status ? { status } : { status: { $ne: "RESOLVED" as const } }),
   };
   const [rows, total] = await Promise.all([
     WalletRecovery.find(filter).sort({ createdAt: 1, _id: 1 }).skip((page - 1) * 20).limit(20).lean().exec(),
@@ -589,7 +605,7 @@ export const getWalletReconciliation = handler(async (request, response) => {
       const events = await PrepaidTransaction.find({
         businessAccountId: account._id,
         walletPolicyVersion: 1,
-        ...(startedAt ? { walletLaunchKey: walletFreshStartKey } : {}),
+        ...(startedAt ? { walletLaunchKey: currentWalletPolicyKey() } : {}),
       })
         .session(session)
         .lean()
@@ -597,7 +613,7 @@ export const getWalletReconciliation = handler(async (request, response) => {
       const holds = await WalletReservation.find({
         businessAccountId: account._id,
         status: "HELD",
-        ...(startedAt ? { walletLaunchKey: walletFreshStartKey } : {}),
+        ...(startedAt ? { walletLaunchKey: currentWalletPolicyKey() } : {}),
       })
         .session(session)
         .lean()

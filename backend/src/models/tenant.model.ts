@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import type { OperatorPaymentPolicy } from "../services/operatorPaymentPolicy.service.js";
 
 export const tenantKindValues = ["SWIFTLINE", "OPERATOR"] as const;
 export const tenantStatusValues = ["DRAFT", "ACTIVE", "SUSPENDED"] as const;
@@ -30,6 +31,7 @@ export interface ITenant extends mongoose.Document {
   status: TenantStatus;
   companyName: string;
   slug: string;
+  operatorPayments?: OperatorPaymentPolicy;
   branding?: { logo?: ITenantBrandLogo; banners?: ITenantBrandBanner[] };
   createdBy?: mongoose.Types.ObjectId | null;
   createdAt: Date;
@@ -41,6 +43,15 @@ const tenantSchema = new mongoose.Schema<ITenant>({
   status: { type: String, enum: tenantStatusValues, required: true, default: "DRAFT" },
   companyName: { type: String, required: true, trim: true, maxlength: 160 },
   slug: { type: String, required: true, trim: true, lowercase: true, maxlength: 63, match: tenantSlugPattern },
+  operatorPayments: {
+    type: new mongoose.Schema({
+      policyKey: { type: String, enum: ["operator-static-qr-wallet-v1"], required: true },
+      activatedAt: { type: Date, required: true },
+      topUpsEnabled: { type: Boolean, required: true, default: false },
+      spendingEnabled: { type: Boolean, required: true, default: false },
+    }, { _id: false }),
+    default: undefined,
+  },
   branding: {
     logo: {
       storageKey: { type: String, trim: true, maxlength: 1024 },

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
+import { currentWalletFlags, walletAccountEligible } from "../operatorPaymentPolicy.service.js";
 import { walletFreshStartDate } from "./walletCutover.service.js";
-import { walletFreshStartKey } from "./walletCutoverPolicy.js";
+import { currentWalletPolicyKey } from "./walletCutoverPolicy.js";
 import { BusinessAccount } from "../../models/businessAccount.model.js";
 import { PrepaidAccount } from "../../models/prepaidAccount.model.js";
 import { env } from "../../config/env.js";
@@ -32,6 +33,7 @@ import {
 import { createTopUpSpendRecoveries } from "./walletRecovery.service.js";
 
 export async function submitWalletTopUp(input: {
+  qrVersion?: number;
   businessAccountId: mongoose.Types.ObjectId;
   branchId: mongoose.Types.ObjectId;
   qrAccountId: mongoose.Types.ObjectId;
@@ -41,9 +43,8 @@ export async function submitWalletTopUp(input: {
   actor: mongoose.Types.ObjectId;
 }) {
   if (
-    !env.WALLET_TOPUPS_ENABLED ||
-    !env.WALLET_REFERENCE_REGISTRY_READY ||
-    getTenantContext()?.kind === "OPERATOR"
+    !currentWalletFlags().topUpsEnabled ||
+    !currentWalletFlags().referenceRegistryReady
   ) {
     throw new WalletError(
       "Wallet top-ups are not available right now.",
@@ -70,7 +71,7 @@ export async function submitWalletTopUp(input: {
         .exec();
       if (prior) {
         const startedAt = await walletFreshStartDate(session);
-        if (startedAt && prior.walletLaunchKey !== walletFreshStartKey)
+        if (startedAt && prior.walletLaunchKey !== currentWalletPolicyKey())
           throw new WalletError(
             "This request belongs to the retired wallet. Submit a new transfer reference for the current wallet.",
           );
@@ -93,6 +94,7 @@ export async function submitWalletTopUp(input: {
         _id: input.qrAccountId,
         branchId: input.branchId,
         isActive: true,
+        ...(getTenantContext()?.kind === "OPERATOR" ? { version: input.qrVersion } : {}),
       })
         .session(session)
         .exec();
@@ -100,6 +102,9 @@ export async function submitWalletTopUp(input: {
         throw new WalletError(
           "The selected payment QR is no longer available. Refresh and try again.",
         );
+      if (getTenantContext()?.kind === "OPERATOR" && (!Number.isInteger(input.qrVersion) || !qr.image?.storageKey)) {
+        throw new WalletError("Refresh the receiving QR account before submitting this transfer.", 409);
+      }
       // Defensive lookup also covers pre-registry data during a controlled rollout.
       if (
         await ShipmentQrPayment.exists({
@@ -125,7 +130,7 @@ export async function submitWalletTopUp(input: {
             recoveredMinor: 0,
             submittedBy: input.actor,
             walletLaunchKey: (await walletFreshStartDate(session))
-              ? walletFreshStartKey
+              ? currentWalletPolicyKey()
               : null,
             normalizedReference,
             currency: "INR",
@@ -182,7 +187,7 @@ export async function reviewWalletTopUp(input: {
   rejectionReason?: string;
 }) {
   // Reviews remain possible if new submissions/spending are paused.
-  if (input.decision === "APPROVE" && !env.WALLET_REFERENCE_REGISTRY_READY) {
+  if (input.decision === "APPROVE" && !currentWalletFlags().referenceRegistryReady) {
     throw new WalletError(
       "Wallet verification is paused until payment reference protection is ready.",
       423,
@@ -205,7 +210,7 @@ export async function reviewWalletTopUp(input: {
           404,
         );
       const startedAt = await walletFreshStartDate(session);
-      if (startedAt && topUp.walletLaunchKey !== walletFreshStartKey)
+      if (startedAt && topUp.walletLaunchKey !== currentWalletPolicyKey())
         throw new WalletError(
           "This top-up belongs to the retired wallet and cannot change the new wallet balance.",
         );
@@ -221,12 +226,11 @@ export async function reviewWalletTopUp(input: {
       if (next === "APPROVED") {
         const account = await BusinessAccount.findOne({
           _id: topUp.businessAccountId,
-          status: "active",
         })
           .session(session)
           .lean()
           .exec();
-        if (!account)
+        if (!account || !walletAccountEligible(account))
           throw new WalletError(
             "This business account cannot accept new wallet funds.",
             403,

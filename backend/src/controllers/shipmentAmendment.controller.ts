@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
+import { operatorPaymentsActive } from "../services/operatorPaymentPolicy.service.js";
 import { walletRefundSplit, settleWalletReservation, WalletError } from "../services/prepaid/wallet.service.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -715,10 +716,11 @@ export async function createShipmentAmendment(
     throw error;
   }
   const operatorTenant = getTenantContext()?.kind === "OPERATOR";
-  if (operatorTenant && !preview.fundingPreview.canFund) {
+  if (operatorTenant && !operatorPaymentsActive() && shipmentDraft.customerType !== "INDIVIDUAL" && preview.fundingPreview.deltaAmountMinor !== 0) {
     return response.status(402).json({
       success: false,
-      message: preview.fundingPreview.message,
+      code: "OPERATOR_PAYMENTS_NOT_ACTIVE",
+      message: "Business amendment charges and refunds are unavailable until the operator Payments launch.",
       fundingPreview: preview.fundingPreview
     });
   }
@@ -731,7 +733,7 @@ export async function createShipmentAmendment(
     });
   }
 
-  const requiresPrepaidDelta = !operatorTenant && preview.fundingPreview.deltaAmountMinor > 0;
+  const requiresPrepaidDelta = (!operatorTenant || operatorPaymentsActive()) && preview.fundingPreview.deltaAmountMinor > 0;
   let amendment: InstanceType<typeof ShipmentAmendment>;
   try {
     amendment = await ShipmentAmendment.create({
@@ -1158,7 +1160,7 @@ export async function approveShipmentAmendment(request: Request, response: Respo
   }
 
   const operatorTenant = getTenantContext()?.kind === "OPERATOR";
-  if (!operatorTenant) {
+  if (!operatorTenant || operatorPaymentsActive()) {
     const pendingRefund = await ShipmentAmendment.findById(amendmentId).exec();
     if (!pendingRefund) return response.status(404).json({ success: false, message: "Amendment not found" });
     if (!["REQUESTED", "AWAITING_PAYMENT", "PAYMENT_SECURED"].includes(pendingRefund.status)) {
@@ -1219,7 +1221,7 @@ export async function approveShipmentAmendment(request: Request, response: Respo
     await session.withTransaction(async () => {
       const amendment = await ShipmentAmendment.findById(amendmentId).session(session).exec();
       if (!amendment) throw new AmendmentReviewError(404, "Amendment not found");
-      if (getTenantContext()?.kind === "OPERATOR") {
+      if (getTenantContext()?.kind === "OPERATOR" && !operatorPaymentsActive()) {
         if (amendment.status !== "REQUESTED") {
           throw new AmendmentReviewError(409, "Only requested amendments can be approved.");
         }
@@ -1229,7 +1231,7 @@ export async function approveShipmentAmendment(request: Request, response: Respo
 
       const shipmentDraft = await ShipmentDraft.findById(amendment.shipmentDraftId).session(session).exec();
       if (!shipmentDraft) throw new AmendmentReviewError(404, "Shipment not found");
-      if (getTenantContext()?.kind !== "OPERATOR" && amendment.status === "AWAITING_PAYMENT") {
+      if ((getTenantContext()?.kind !== "OPERATOR" || operatorPaymentsActive()) && amendment.status === "AWAITING_PAYMENT") {
         throw new AmendmentReviewError(402, "Secure the additional amendment payment before approval.");
       }
 
@@ -1318,13 +1320,16 @@ export async function approveShipmentAmendment(request: Request, response: Respo
         }
         throw error;
       }
+      if (operatorTenant && !operatorPaymentsActive() && shipmentDraft.customerType !== "INDIVIDUAL" && billingAdjustment.deltaAmountMinor !== 0) {
+        throw new AmendmentReviewError(402, "Business amendment charges and refunds are unavailable until the operator Payments launch.");
+      }
 
       // Operator walk-ins retain their counter workflow, and a lower individual
       // amendment still requires a recorded payout. The movement is stored with
       // the revised invoice. `deltaAmountMinor` carries the direction: positive
       // means the customer paid more, negative means money went
       // back to them.
-      const requiresCounterMovement = operatorTenant || billingAdjustment.deltaAmountMinor < 0;
+      const requiresCounterMovement = (operatorTenant && !operatorPaymentsActive()) || billingAdjustment.deltaAmountMinor < 0;
       if (
         shipmentDraft.customerType === "INDIVIDUAL"
         && billingAdjustment.deltaAmountMinor !== 0
@@ -1421,7 +1426,7 @@ export async function approveShipmentAmendment(request: Request, response: Respo
         amendment.refundStatus = paymentState.refundStatus;
         amendment.refundCompletedAt = paymentState.refundCompletedAt;
       }
-      if (billingAdjustment.deltaAmountMinor > 0 && getTenantContext()?.kind !== "OPERATOR") {
+      if (billingAdjustment.deltaAmountMinor > 0 && (getTenantContext()?.kind !== "OPERATOR" || operatorPaymentsActive())) {
         amendment.paymentStatus = "COMPLETED";
         amendment.paymentCompletedAt = reviewedAt;
       }
@@ -1533,7 +1538,7 @@ export async function rejectShipmentAmendment(request: Request, response: Respon
       message: "A refund has already started for this amendment. Complete its existing review before changing the decision."
     });
   }
-  if (getTenantContext()?.kind !== "OPERATOR" && rejectionDeltaMinor < 0 && !rejectedReductionWallet?.walletMinor) {
+  if ((getTenantContext()?.kind !== "OPERATOR" || operatorPaymentsActive()) && rejectionDeltaMinor < 0 && !rejectedReductionWallet?.walletMinor) {
     if (amendment.refundStatus === "PENDING_VERIFICATION") {
       return response.status(409).json({
         success: false,

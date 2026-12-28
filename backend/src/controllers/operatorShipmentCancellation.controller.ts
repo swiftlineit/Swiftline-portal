@@ -1,5 +1,7 @@
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
+import { operatorPaymentsActive } from "../services/operatorPaymentPolicy.service.js";
+import { counterPaymentMethodValues } from "../models/counterPayment.model.js";
 import { z } from "zod";
 import { Branch } from "../models/branch.model.js";
 import { BusinessAccount } from "../models/businessAccount.model.js";
@@ -8,6 +10,10 @@ import { DpdShipment } from "../models/dpdShipment.model.js";
 import { ShipmentCancellation, shipmentCancellationStatusValues, type ShipmentCancellationStatus } from "../models/shipmentCancellation.model.js";
 import { ShipmentDraft } from "../models/shipmentDraft.model.js";
 import { ShipmentEvent } from "../models/shipmentEvent.model.js";
+import { ShipmentInvoice } from "../models/shipmentInvoice.model.js";
+import { ShipmentFunding } from "../models/shipmentFunding.model.js";
+import { walletRefundSplit } from "../services/prepaid/wallet.service.js";
+import { calculateCancellationAmounts, cancellationFinancialTreatment } from "../services/shipmentCancellation.service.js";
 import { getOperatorContext } from "../middleware/operatorContext.middleware.js";
 import {
   operatorCancellationActionAllowed,
@@ -36,9 +42,14 @@ const requestSchema = z.object({
 }).strict();
 
 const approveSchema = z.object({
+  refundPayout: z.object({
+    method: z.enum(counterPaymentMethodValues),
+    reference: z.string().trim().max(120).optional(),
+    note: z.string().trim().max(500).optional(),
+  }).optional(),
   feeBaseMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   feeReason: z.string().trim().max(500).optional().default(""),
-  settlementConfirmed: z.literal(true, { error: "Confirm the credit settlement before approval." }),
+  settlementConfirmed: z.literal(true, { error: "Confirm the payment settlement before approval." }),
   reviewNote: z.string().trim().max(500).optional().default("")
 }).strict();
 
@@ -130,7 +141,7 @@ async function currentEligibility(draftId: mongoose.Types.ObjectId) {
   return {
     eligibility,
     cancellation,
-    requestPending: cancellation?.status === "REQUESTED"
+    requestPending: cancellation?.status === "REQUESTED" || cancellation?.status === "AWAITING_REFUND_VERIFICATION"
   };
 }
 
@@ -304,12 +315,31 @@ export async function approveOperatorShipmentCancellation(request: Request, resp
     });
     return response.status(200).json({
       success: true,
-      message: "Cancellation completed and credit settlement recorded.",
+      message: "Cancellation completed.",
       cancellation: serializeShipmentCancellation(cancellation)
     });
   } catch (error) {
     return sendServiceError(error, response);
   }
+}
+
+export async function previewOperatorCancellationSettlement(request: Request, response: Response) {
+  const id = objectId(request.params.id);
+  if (!id || !await authorizeCancellationReview(request, id)) return response.status(404).json({ success: false, message: "Cancellation request not found." });
+  const fee = z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).parse(request.query.feeBaseMinor ?? 0);
+  const cancellation = await ShipmentCancellation.findById(id).lean().exec();
+  if (!cancellation) return response.status(404).json({ success: false, message: "Cancellation request not found." });
+  if (await cancellationFinancialTreatment(cancellation.shipmentDraftId) === "LEGACY_CREDIT_NO_SETTLEMENT") {
+    return response.json({ success: true, requestedFeeBaseMinor: fee, feeBaseMinor: 0, feeTotalMinor: 0, walletRefundMinor: 0, externalRefundMinor: 0, legacyUncollected: true });
+  }
+  if (await ShipmentFunding.exists({ shipmentDraftId: cancellation.shipmentDraftId, status: { $ne: "COMPLETED" } })) {
+    return response.status(409).json({ success: false, message: "Resolve payment verification or recovery before settling this cancellation." });
+  }
+  const invoice = await ShipmentInvoice.findOne({ _id: cancellation.shipmentInvoiceId, paymentStatus: { $ne: "VOID" } }).lean().exec();
+  if (!invoice) return response.status(409).json({ success: false, message: "The shipment invoice is unavailable." });
+  const amounts = calculateCancellationAmounts(invoice.totalAmountMinor, fee, invoice.taxTreatment ?? (invoice.gstRatePercent === 0 ? "NO_GST" : "GST_APPLICABLE"));
+  const split = await walletRefundSplit(cancellation.shipmentDraftId, amounts.refundableAmountMinor);
+  return response.json({ success: true, requestedFeeBaseMinor: fee, ...amounts, walletRefundMinor: split.walletMinor, externalRefundMinor: split.externalMinor, legacyUncollected: false });
 }
 
 export async function rejectOperatorShipmentCancellation(request: Request, response: Response): Promise<Response> {

@@ -62,7 +62,7 @@ try {
         'src/tests/shipmentDirectPaymentState.test.ts'
       ]
     : operatorBookingOnly
-      ? ['src/tests/operatorShipmentBooking.integration.test.ts']
+      ? ['src/tests/operatorShipmentBooking.integration.test.ts', 'src/tests/operatorWallet.offline.integration.test.ts']
       : [
         'src/tests/prepaidWorkflow.offline.integration.test.ts',
         'src/tests/shipmentCancellation.integration.test.ts',

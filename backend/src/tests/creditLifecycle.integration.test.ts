@@ -4,18 +4,17 @@ import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { env } from "../config/env.js";
 import {
+  activateAdminCreditAccount,
   approveAdminCreditAccount,
   closeAdminCreditAccount,
+  rejectAdminCreditAccount,
   reactivateAdminCreditAccount,
   suspendAdminCreditAccount
 } from "../controllers/adminCredit.controller.js";
-import { AuditLog } from "../models/auditLog.model.js";
 import { BalanceReservation } from "../models/balanceReservation.model.js";
-import { BusinessAccount } from "../models/businessAccount.model.js";
 import { BusinessCreditAccount } from "../models/businessCreditAccount.model.js";
 import { CreditBillingStatement } from "../models/creditBillingStatement.model.js";
 import { CreditLedgerEntry } from "../models/creditLedgerEntry.model.js";
-import { CreditLimitHistory } from "../models/creditLimitHistory.model.js";
 import { expireLapsedCreditAccounts } from "../services/creditAccount.service.js";
 import { expireStaleReservations } from "../services/creditBooking.service.js";
 import { writeOffCreditStatement } from "../services/creditBillingCycle.service.js";
@@ -58,8 +57,7 @@ before(async () => {
   await mongoose.connect(env.MONGODB_URI, { dbName: databaseName, family: 4, retryWrites: false });
   assert.equal(mongoose.connection.name, databaseName, "Integration tests must use the isolated credit lifecycle test database.");
   await Promise.all([
-    BusinessAccount.init(), BusinessCreditAccount.init(), CreditBillingStatement.init(),
-    CreditLedgerEntry.init(), CreditLimitHistory.init(), BalanceReservation.init(), AuditLog.init()
+    BusinessCreditAccount.init(), CreditBillingStatement.init(), CreditLedgerEntry.init(), BalanceReservation.init()
   ]);
 });
 
@@ -72,92 +70,29 @@ after(async () => {
 });
 
 describe("credit lifecycle", () => {
-  test("suspend, reactivate, and close follow the transition rules", async () => {
+  test("retired admin credit handlers reject writes without changing historical accounts", async () => {
     const adminId = new mongoose.Types.ObjectId();
-    const { businessAccountId } = await seedActiveCreditAccount();
+    const { businessAccountId, account } = await seedActiveCreditAccount();
+    const handlers = [
+      approveAdminCreditAccount,
+      activateAdminCreditAccount,
+      suspendAdminCreditAccount,
+      reactivateAdminCreditAccount,
+      closeAdminCreditAccount,
+      rejectAdminCreditAccount
+    ];
 
-    const suspend = createResponseRecorder();
-    await suspendAdminCreditAccount(controllerRequest({ userId: adminId, businessAccountId, body: { reason: "Overdue investigation" } }), suspend.response);
-    assert.equal(suspend.statusCode(), 200);
-    assert.equal((await BusinessCreditAccount.findOne({ businessAccountId }).lean().exec())?.status, "SUSPENDED");
+    for (const handler of handlers) {
+      const response = createResponseRecorder();
+      await handler(controllerRequest({ userId: adminId, businessAccountId, body: { reason: "No longer supported" } }), response.response);
+      assert.equal(response.statusCode(), 410);
+      assert.equal(response.body<{ code: string }>().code, "CREDIT_FACILITY_RETIRED");
+    }
 
-    // Suspending an already-suspended account is not a valid transition.
-    const suspendAgain = createResponseRecorder();
-    await suspendAdminCreditAccount(controllerRequest({ userId: adminId, businessAccountId, body: { reason: "Duplicate action" } }), suspendAgain.response);
-    assert.equal(suspendAgain.statusCode(), 409);
-
-    const reactivate = createResponseRecorder();
-    await reactivateAdminCreditAccount(controllerRequest({ userId: adminId, businessAccountId, body: { reason: "Cleared" } }), reactivate.response);
-    assert.equal(reactivate.statusCode(), 200);
-    const reactivated = await BusinessCreditAccount.findOne({ businessAccountId }).lean().exec();
-    assert.equal(reactivated?.status, "ACTIVE");
-    assert.equal(reactivated?.holdReason, "");
-
-    const close = createResponseRecorder();
-    await closeAdminCreditAccount(controllerRequest({ userId: adminId, businessAccountId, body: { reason: "Customer offboarded" } }), close.response);
-    assert.equal(close.statusCode(), 200);
-    assert.equal((await BusinessCreditAccount.findOne({ businessAccountId }).lean().exec())?.status, "CLOSED");
-
-    // CLOSED is terminal.
-    const reopen = createResponseRecorder();
-    await reactivateAdminCreditAccount(controllerRequest({ userId: adminId, businessAccountId, body: { reason: "Retry" } }), reopen.response);
-    assert.equal(reopen.statusCode(), 409);
+    const unchanged = await BusinessCreditAccount.findOne({ businessAccountId }).lean().exec();
+    assert.equal(unchanged?.status, "ACTIVE");
+    assert.equal(unchanged?.version, account.version);
   });
-
-  test("close is blocked while funds are reserved", async () => {
-    const adminId = new mongoose.Types.ObjectId();
-    const { businessAccountId } = await seedActiveCreditAccount({ reservedCreditMinor: 5000 });
-
-    const close = createResponseRecorder();
-    await closeAdminCreditAccount(controllerRequest({ userId: adminId, businessAccountId, body: { reason: "Offboard" } }), close.response);
-    assert.equal(close.statusCode(), 409);
-    assert.match(close.body<{ message: string }>().message, /in-flight/);
-  });
-
-  test("reactivation is blocked once validity has expired", async () => {
-    const adminId = new mongoose.Types.ObjectId();
-    const { businessAccountId } = await seedActiveCreditAccount({
-      status: "SUSPENDED",
-      validUntil: new Date(Date.now() - 24 * 60 * 60 * 1000)
-    });
-
-    const reactivate = createResponseRecorder();
-    await reactivateAdminCreditAccount(controllerRequest({ userId: adminId, businessAccountId, body: { reason: "Cleared" } }), reactivate.response);
-    assert.equal(reactivate.statusCode(), 409);
-    assert.match(reactivate.body<{ message: string }>().message, /validity/i);
-  });
-
-  test("editing a live account keeps it ACTIVE and blocks a limit below used credit", async () => {
-    const adminId = new mongoose.Types.ObjectId();
-    const businessAccountId = new mongoose.Types.ObjectId();
-    await BusinessAccount.create({
-      _id: businessAccountId,
-      accountId: "BA-2026-900001",
-      status: "active",
-      contact: { title: "mr.", firstName: "John", lastName: "Doe", email: "lc@acme.com", mobileType: "mobile", countryCode: "+91", mobileNumber: "9876543210", jobTitle: "Director", department: "Management", shipmentTypes: ["international_cargo"] },
-      company: { registrationCountry: "India", registrationId: "ABCDE1234F", companyType: "pvt_ltd", companyName: "Acme", registeredAddress: "1 St", city: "Delhi", stateOrProvince: "Delhi", postalCode: "110001", operatingCountries: ["India"], industry: "Retail", monthlyShipmentVolume: "1-50 shipments", requestedCreditLimit: { currency: "INR", amount: null } },
-      createdBy: adminId
-    });
-    await BusinessCreditAccount.create({ businessAccountId, status: "ACTIVE", approvedCreditLimitMinor: 100000, unbilledCreditMinor: 40000, activatedAt: new Date() });
-
-    const approveBody = {
-      approvedCreditLimitMinor: 30000, paymentTermsDays: 30, billingCycle: "MONTHLY",
-      gracePeriodDays: 0, maxOverdueDays: 30, creditWarningThresholdPercent: 70,
-      securityDepositRequiredMinor: 0, riskCategory: "LOW", internalRemarks: "", reason: "Reduce exposure"
-    };
-
-    // 30000 is below the 40000 already used → rejected.
-    const belowUsed = createResponseRecorder();
-    await approveAdminCreditAccount(controllerRequest({ userId: adminId, businessAccountId, body: approveBody }), belowUsed.response);
-    assert.equal(belowUsed.statusCode(), 409);
-
-    // A valid edit keeps the account ACTIVE (does not bounce it to APPROVED).
-    const raise = createResponseRecorder();
-    await approveAdminCreditAccount(controllerRequest({ userId: adminId, businessAccountId, body: { ...approveBody, approvedCreditLimitMinor: 80000 } }), raise.response);
-    assert.equal(raise.statusCode(), 200);
-    assert.equal((await BusinessCreditAccount.findOne({ businessAccountId }).lean().exec())?.status, "ACTIVE");
-  });
-
   test("expireLapsedCreditAccounts moves lapsed active facilities to EXPIRED", async () => {
     const past = await seedActiveCreditAccount({ validUntil: new Date(Date.now() - 60 * 60 * 1000) });
     const open = await seedActiveCreditAccount({ validUntil: new Date(Date.now() + 60 * 60 * 1000) });

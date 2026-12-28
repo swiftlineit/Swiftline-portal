@@ -1,10 +1,13 @@
 "use client";
 
+import OperatorCancellationSettlement from "./OperatorCancellationSettlement";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FiAlertCircle, FiCheck, FiX } from "react-icons/fi";
 import {
   approveOperatorShipmentCancellation,
+  previewOperatorCancellationSettlement,
+  type OperatorCancellationSettlement as CancellationSettlementPreview,
   listOperatorShipmentCancellations,
   OperatorCancellationRequestError,
   rejectOperatorShipmentCancellation,
@@ -57,6 +60,8 @@ export default function OperatorCancellationQueue({ operatorSlug }: { operatorSl
   const [feeReasons, setFeeReasons] = useState<Record<string, string>>({});
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [settlementConfirmed, setSettlementConfirmed] = useState<Record<string, boolean>>({});
+  const [settlements, setSettlements] = useState<Record<string, CancellationSettlementPreview>>({});
+  const [payouts, setPayouts] = useState<Record<string, { method: "CASH" | "UPI" | "BANK_TRANSFER"; reference: string }>>({});
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
@@ -129,18 +134,29 @@ export default function OperatorCancellationQueue({ operatorSlug }: { operatorSl
       return;
     }
     if (!settlementConfirmed[item.id]) {
-      setError("Confirm the credit settlement before approving this cancellation.");
+      setError("Confirm the payment settlement before approving this cancellation.");
+      return;
+    }
+    const settlement = settlements[item.id];
+    if (session?.operator.paymentsActive && (!settlement || settlement.requestedFeeBaseMinor !== feeBaseMinor)) {
+      setError("Review the current settlement amounts before approving this cancellation.");
+      return;
+    }
+    if (session?.operator.paymentsActive && settlement?.externalRefundMinor &&
+      (!payouts[item.id] || (payouts[item.id].method !== "CASH" && !payouts[item.id].reference.trim()))) {
+      setError("Record the outgoing payout reference before approving this cancellation.");
       return;
     }
     setBusyId(item.id);
     setError("");
     try {
-      await approveOperatorShipmentCancellation(operatorSlug, item.id, {
+      const result = await approveOperatorShipmentCancellation(operatorSlug, item.id, {
         feeBaseMinor,
         feeReason: (feeReasons[item.id] ?? "").trim(),
-        reviewNote: (reviewNotes[item.id] ?? "").trim()
+        reviewNote: (reviewNotes[item.id] ?? "").trim(),
+        ...(settlement?.externalRefundMinor ? { refundPayout: payouts[item.id] } : {}),
       });
-      setNotice(`Cancellation for ${item.trackingNumber || "the shipment"} completed. A credit note was generated.`);
+      setNotice(result.cancellation.status === "AWAITING_REFUND_VERIFICATION" ? "Refund recorded. Payment staff must verify the payout before the cancellation is settled." : `Cancellation for ${item.trackingNumber || "the shipment"} completed.`);
       setOpenId("");
       const remaining = await loadQueue();
       if (!remaining.length && page > 1) setPage((value) => value - 1);
@@ -192,7 +208,7 @@ export default function OperatorCancellationQueue({ operatorSlug }: { operatorSl
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-[-0.02em] text-slate-950">Cancellation review</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-5 text-slate-600">Review client requests, decide any fee for this case, and record the credit settlement.</p>
+            <p className="mt-2 max-w-2xl text-sm leading-5 text-slate-600">Review cancellation fees, wallet refunds and external payouts.</p>
           </div>
           <div className="flex items-center gap-3">
             {total ? <p className="text-sm font-medium tabular-nums text-slate-600">{total} pending {total === 1 ? "request" : "requests"}</p> : null}
@@ -212,6 +228,12 @@ export default function OperatorCancellationQueue({ operatorSlug }: { operatorSl
               {cancellations.map((item) => {
                 const feeMinor = parseRupees(feeRupees[item.id] ?? "0.00");
                 const actionOpen = openId === item.id;
+                const settlement = settlements[item.id];
+                const settlementMatches = settlement?.requestedFeeBaseMinor === feeMinor;
+                const externalPayoutReady = !settlement?.externalRefundMinor || Boolean(
+                  payouts[item.id] &&
+                  (payouts[item.id].method === "CASH" || payouts[item.id].reference.trim()),
+                );
                 return (
                   <li key={item.id} id={`cancellation-${item.id}`} className="p-4 sm:p-5">
                     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
@@ -252,7 +274,7 @@ export default function OperatorCancellationQueue({ operatorSlug }: { operatorSl
                                 <label htmlFor={`cancellation-fee-${item.id}`} className="mb-1.5 block text-sm font-medium text-slate-800">Cancellation fee before GST</label>
                                 <div className="relative max-w-sm">
                                   <span aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-500">₹</span>
-                                  <input id={`cancellation-fee-${item.id}`} type="number" min="0" max={(item.originalAmountMinor / 100).toFixed(2)} step="0.01" inputMode="decimal" value={feeRupees[item.id] ?? "0.00"} onChange={(event) => setFeeRupees((value) => ({ ...value, [item.id]: event.target.value }))} disabled={Boolean(busyId)} className="min-h-11 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-[#0D1282] focus:ring-2 focus:ring-[#0D1282]/20 disabled:bg-slate-50" />
+                                  <input id={`cancellation-fee-${item.id}`} type="number" min="0" max={(item.originalAmountMinor / 100).toFixed(2)} step="0.01" inputMode="decimal" value={feeRupees[item.id] ?? "0.00"} onChange={(event) => { setFeeRupees((value) => ({ ...value, [item.id]: event.target.value })); setSettlementConfirmed((value) => ({ ...value, [item.id]: false })); setPayouts((value) => { const next = { ...value }; delete next[item.id]; return next; }); }} disabled={Boolean(busyId)} className="min-h-11 w-full rounded-md border border-slate-300 bg-white pl-8 pr-3 text-sm tabular-nums text-slate-900 outline-none transition focus:border-[#0D1282] focus:ring-2 focus:ring-[#0D1282]/20 disabled:bg-slate-50" />
                                 </div>
                                 <p className="mt-1.5 max-w-xl text-xs leading-5 text-slate-500">Leave at ₹0.00 to waive the fee. GST is calculated when applicable; the total fee cannot exceed the original invoice.</p>
                               </div>
@@ -268,14 +290,18 @@ export default function OperatorCancellationQueue({ operatorSlug }: { operatorSl
                             </div>
                             <div className="flex flex-col justify-between gap-4 rounded-md bg-slate-50 p-4">
                               <div>
-                                <p className="text-sm font-semibold text-slate-900">Credit settlement</p>
-                                <p className="mt-1 text-sm leading-5 text-slate-600">Approval reverses the original invoice through a credit note and applies the approved fee to the operator account.</p>
+                                <p className="text-sm font-semibold text-slate-900">Payment settlement</p>{session?.operator.paymentsActive ? <OperatorCancellationSettlement settlement={settlements[item.id]} payout={payouts[item.id]} feeMinor={feeMinor} busy={Boolean(busyId)} onReview={async () => {
+                                  setError(""); setSettlementConfirmed((value) => ({ ...value, [item.id]: false }));
+                                  try { const result = await previewOperatorCancellationSettlement(operatorSlug, item.id, feeMinor ?? 0); setSettlements((value) => ({ ...value, [item.id]: result })); }
+                                  catch (caught) { setError(caught instanceof Error ? caught.message : "Settlement could not be calculated."); }
+                                }} onPayout={(payout) => { setPayouts((value) => ({ ...value, [item.id]: payout })); setSettlementConfirmed((value) => ({ ...value, [item.id]: false })); }} /> : null}
+                                <p className="mt-1 text-sm leading-5 text-slate-600">Wallet funds return to the same account. Any external payout must be recorded and verified.</p>
                               </div>
                               <label className="flex cursor-pointer items-start gap-3 rounded-md border border-slate-300 bg-white p-3 text-sm leading-5 text-slate-700">
                                 <input type="checkbox" checked={Boolean(settlementConfirmed[item.id])} onChange={(event) => setSettlementConfirmed((value) => ({ ...value, [item.id]: event.target.checked }))} disabled={Boolean(busyId)} className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-400 accent-[#0D1282] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282]" />
-                                <span>I verified the cancellation and credit settlement details.</span>
+                                <span>I verified the cancellation fee and payment settlement details.</span>
                               </label>
-                              <button type="button" onClick={() => void handleApprove(item)} disabled={Boolean(busyId) || !settlementConfirmed[item.id] || feeMinor === null} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-[#0D1282] px-4 text-sm font-semibold text-white transition hover:bg-[#10166F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282] disabled:cursor-not-allowed disabled:opacity-50">
+                              <button type="button" onClick={() => void handleApprove(item)} disabled={Boolean(busyId) || !settlementConfirmed[item.id] || feeMinor === null || Boolean(session?.operator.paymentsActive && (!settlementMatches || !externalPayoutReady))} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-[#0D1282] px-4 text-sm font-semibold text-white transition hover:bg-[#10166F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282] disabled:cursor-not-allowed disabled:opacity-50">
                                 <FiCheck aria-hidden="true" className="h-4 w-4" />{busyId === item.id ? "Completing cancellation…" : "Approve cancellation"}
                               </button>
                             </div>

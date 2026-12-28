@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { operatorPaymentsActive } from "../operatorPaymentPolicy.service.js";
 import { env } from "../../config/env.js";
 import { getTenantContext } from "../tenantScope.service.js";
 import { isShipmentFundingRecordCompleted } from "./shipmentFunding.service.js";
@@ -54,7 +55,10 @@ export async function canAccessShipmentLabel(input: {
   label: LabelPolicyDocument;
 }): Promise<boolean> {
   // Operator tenants retain their separately managed legacy payment policy.
-  if (getTenantContext()?.kind === "OPERATOR") return true;
+  if (getTenantContext()?.kind === "OPERATOR") {
+    if (!operatorPaymentsActive() || !input.shipment.labelPaymentPolicy) return true;
+    return isShipmentFundingRecordCompleted(input.shipment.shipmentDraftId);
+  }
 
   if (isHistoricalLabelBeforePaymentPolicy(input)) return true;
   return isShipmentFundingRecordCompleted(input.shipment.shipmentDraftId);

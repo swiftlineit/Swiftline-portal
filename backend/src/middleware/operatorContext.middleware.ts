@@ -6,6 +6,7 @@ import { TenantMembership, type TenantMembershipRole } from "../models/tenantMem
 import { resolveTenantSlug } from "../services/tenantRegistry.service.js";
 import { activeOperatorSupportSessionFilter } from "../services/operatorSupportSession.service.js";
 import { runWithTenantContext } from "../services/tenantScope.service.js";
+import type { OperatorPaymentPolicy } from "../services/operatorPaymentPolicy.service.js";
 
 export type OperatorAccessMode = "MEMBER" | "PLATFORM_SUPPORT";
 
@@ -15,6 +16,7 @@ export interface OperatorContext {
   role: TenantMembershipRole;
   assignedBranches: mongoose.Types.ObjectId[];
   accessMode: OperatorAccessMode;
+  paymentPolicy?: OperatorPaymentPolicy;
   supportSessionId?: mongoose.Types.ObjectId;
   supportExpiresAt?: Date;
 }
@@ -32,6 +34,7 @@ export function withOperatorTenantContext(handler: RequestHandler): RequestHandl
     const tenantContext = {
       tenantId: operatorContext.tenantId,
       kind: "OPERATOR" as const,
+      ...(operatorContext.paymentPolicy ? { operatorPayments: operatorContext.paymentPolicy } : {}),
       readOnly: operatorContext.accessMode === "PLATFORM_SUPPORT",
       ...(operatorContext.supportSessionId ? { supportSessionId: operatorContext.supportSessionId } : {})
     };
@@ -108,6 +111,7 @@ export async function requireOperatorContext(request: Request, response: Respons
     role: supportSession ? "OPERATOR_ADMIN" : membership!.role,
     assignedBranches: supportSession ? [] : membership!.assignedBranches,
     accessMode: supportSession ? "PLATFORM_SUPPORT" : "MEMBER",
+    ...(resolved.tenant.operatorPayments ? { paymentPolicy: resolved.tenant.operatorPayments } : {}),
     ...(supportSession ? {
       supportSessionId: supportSession._id,
       supportExpiresAt: supportSession.expiresAt
@@ -116,6 +120,7 @@ export async function requireOperatorContext(request: Request, response: Respons
   return runWithTenantContext({
     tenantId: resolved.tenant._id,
     kind: "OPERATOR",
+    ...(resolved.tenant.operatorPayments ? { operatorPayments: resolved.tenant.operatorPayments } : {}),
     readOnly: supportSession !== null,
     ...(supportSession ? { supportSessionId: supportSession._id } : {})
   }, next);

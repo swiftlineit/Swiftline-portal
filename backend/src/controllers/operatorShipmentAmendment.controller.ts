@@ -140,6 +140,9 @@ function serializeAmendment(amendment: Record<string, unknown>) {
     requestedBy: String(amendment.requestedBy),
     actorRole: amendment.actorRole,
     status: amendment.status,
+    paymentStatus: amendment.paymentStatus,
+    paymentAmountMinor: amendment.paymentAmountMinor,
+    paymentSource: amendment.paymentSource,
     reason: amendment.reason,
     requestedChanges: amendment.requestedChanges,
     changePreview: amendment.changePreview,
@@ -168,7 +171,7 @@ export async function getOperatorShipmentAmendments(request: Request, response: 
   const [eligibility, amendments] = await Promise.all([
     currentEligibility(access.context, draftId),
     ShipmentAmendment.find({ tenantId: access.context.tenantId, shipmentDraftId: draftId })
-      .select("shipmentDraftId dpdShipmentId businessAccountId branchId requestedBy actorRole status reason requestedChanges changePreview pricingImpact fundingPreview billingAdjustment reviewNote requestedAt reviewedAt appliedAt")
+      .select("shipmentDraftId dpdShipmentId businessAccountId branchId requestedBy actorRole status paymentStatus paymentAmountMinor paymentSource reason requestedChanges changePreview pricingImpact fundingPreview billingAdjustment reviewNote requestedAt reviewedAt appliedAt")
       .sort({ requestedAt: -1, _id: -1 }).limit(10).lean().exec()
   ]);
 
@@ -232,7 +235,7 @@ export async function listOperatorShipmentAmendments(request: Request, response:
 
   const filter: Record<string, unknown> = {
     tenantId: context.tenantId,
-    status: parsed.data.status,
+    status: parsed.data.status === "REQUESTED" ? { $in: ["REQUESTED", "AWAITING_PAYMENT", "PAYMENT_SECURED"] } : parsed.data.status,
     ...(context.role === "OPERATOR_ADMIN" ? {} : { branchId: { $in: context.assignedBranches } })
   };
   const total = await ShipmentAmendment.countDocuments(filter).exec();
@@ -240,7 +243,7 @@ export async function listOperatorShipmentAmendments(request: Request, response:
   const page = Math.min(parsed.data.page, totalPages);
   const skip = (page - 1) * parsed.data.pageSize;
   const amendments = await ShipmentAmendment.find(filter)
-      .select("shipmentDraftId dpdShipmentId businessAccountId branchId requestedBy actorRole status reason requestedChanges changePreview pricingImpact fundingPreview billingAdjustment reviewNote requestedAt reviewedAt appliedAt")
+      .select("shipmentDraftId dpdShipmentId businessAccountId branchId requestedBy actorRole status paymentStatus paymentAmountMinor paymentSource reason requestedChanges changePreview pricingImpact fundingPreview billingAdjustment reviewNote requestedAt reviewedAt appliedAt")
       .sort({ requestedAt: -1, _id: -1 }).skip(skip).limit(parsed.data.pageSize).lean().exec();
 
   const draftIds = amendments.map((item) => item.shipmentDraftId);

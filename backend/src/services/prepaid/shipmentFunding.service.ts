@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { operatorPaymentsActive } from "../operatorPaymentPolicy.service.js";
 import { WalletReservation } from "../../models/walletReservation.model.js";
 import { reserveWallet, settleWalletReservation, assertWalletSpendingEnabled, WalletError } from "./wallet.service.js";
 import { CashAllocationEvent } from "../../models/cashAllocationEvent.model.js";
@@ -541,7 +542,7 @@ export async function completedShipmentDraftIds(
   session?: mongoose.ClientSession
 ) {
   const completed = new Set<string>();
-  if (getTenantContext()?.kind === "OPERATOR") {
+  if (getTenantContext()?.kind === "OPERATOR" && !operatorPaymentsActive()) {
     shipmentDraftIds.forEach((id) => completed.add(String(id)));
     return completed;
   }

@@ -10,6 +10,7 @@ import { ShipmentInvoice } from "../models/shipmentInvoice.model.js";
 import { appendCreditLedgerEntry } from "./creditAccount.service.js";
 import { notifyBusinessFinancialMembers } from "./portalNotification.service.js";
 import { getCreditRestrictionState } from "./creditOverdue.service.js";
+import { getTenantContext } from "./tenantScope.service.js";
 import { formatIndiaDate } from "../utils/dateFormat.js";
 import { dateRangeCondition } from "../utils/dateRangeFilter.js";
 
@@ -136,6 +137,7 @@ export async function closeCreditBillingCycle(input: {
   closingDate?: Date;
   createdBy: mongoose.Types.ObjectId;
 }): Promise<CloseCreditBillingCycleResult> {
+  if (getTenantContext()?.kind === "OPERATOR") throw new CreditBillingCycleError(410, "Credit billing is not available in operator workspaces.");
   const issuedAt = input.closingDate ? new Date(input.closingDate) : new Date();
   if (Number.isNaN(issuedAt.getTime())) throw new CreditBillingCycleError(400, "Billing cycle closing date is invalid.");
 
@@ -382,6 +384,7 @@ export async function closeDueCreditBillingCycles(input: {
   now?: Date;
   lookbackPeriods?: number;
 }) {
+  if (getTenantContext()?.kind === "OPERATOR") return { closed: 0, statements: [] as ReturnType<typeof serializeCreditBillingStatement>[] };
   const now = input.now ?? new Date();
   const account = await BusinessCreditAccount.findOne({ businessAccountId: input.businessAccountId }).lean().exec();
   if (!account) return { closed: 0, statements: [] as ReturnType<typeof serializeCreditBillingStatement>[] };

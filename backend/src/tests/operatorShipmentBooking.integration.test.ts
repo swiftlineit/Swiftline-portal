@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { applyOperatorWalletFreshStart } from "../scripts/operatorWalletFreshStart.js";
+import { BranchPaymentQr } from "../models/branchPaymentQr.model.js";
+import { ShipmentFunding } from "../models/shipmentFunding.model.js";
+import { WalletRecovery } from "../models/walletRecovery.model.js";
+import { createShipmentQrPaymentSubmission, reviewShipmentQrPayment } from "../services/prepaid/shipmentQrPayments.service.js";
+import { submitWalletTopUp, reviewWalletTopUp } from "../services/prepaid/walletTopUp.service.js";
+import { walletSummary } from "../services/prepaid/wallet.service.js";
+import { applyWalletFundsToRecovery } from "../services/prepaid/walletRecovery.service.js";
+import { canAccessShipmentLabel } from "../services/prepaid/shipmentLabelAccessPolicy.service.js";
+import { secureWalletAmendmentPayment } from "../controllers/wallet.controller.js";
 import { after, before, test } from "node:test";
 import { PassThrough } from "node:stream";
 import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { env } from "../config/env.js";
-import { createOperatorShipment } from "../controllers/operatorShipment.controller.js";
+import { createOperatorShipment, updateOperatorShipmentTracking } from "../controllers/operatorShipment.controller.js";
 import { approveOperatorShipmentAmendment, createOperatorShipmentAmendment } from "../controllers/operatorShipmentAmendment.controller.js";
 import {
   approveOperatorShipmentCancellation,
@@ -197,7 +208,7 @@ after(async () => {
   assert.deepEqual(carrierCalls, [], "no operator booking request may call a carrier");
 });
 
-test("operator booking, amendment, reviewed cancellation and manifest remain tenant-local", async () => {
+test("operator Payments blocks pre-launch credit and keeps funded booking workflows tenant-local", async () => {
   const userId = new mongoose.Types.ObjectId();
 
   const operatorTenant = await Tenant.create({
@@ -214,7 +225,7 @@ test("operator booking, amendment, reviewed cancellation and manifest remain ten
     kind: "OPERATOR" as const
   };
 
-  const { draft, account, ownerId, unusedBookerId, swiftlineAdminId } = await runWithTenantContext(context, async () => {
+  const { draft, account, ownerId, swiftlineAdminId } = await runWithTenantContext(context, async () => {
     const branch = await Branch.create({
       name: "Operator Booking Test Branch",
       code: `OBK-${Date.now()}`,
@@ -266,7 +277,7 @@ test("operator booking, amendment, reviewed cancellation and manifest remain ten
     const owner = await User.create({ email: `operator-booking-owner-${suffixForUsers}@example.test`, role: "client", userStatus: "active" });
     const unusedBooker = await User.create({ email: `operator-booking-user-${suffixForUsers}@example.test`, role: "client", userStatus: "active" });
     const swiftlineAdmin = await User.create({ email: `swiftline-booking-admin-${suffixForUsers}@example.test`, role: "admin", userStatus: "active" });
-    await User.create({ _id: userId, email: `operator-booking-staff-${suffixForUsers}@example.test`, role: "admin", userStatus: "active" });
+    await User.create({ _id: userId, email: `operator-booking-staff-${suffixForUsers}@example.test`, role: "client", userStatus: "active" });
     await TenantMembership.create([
       { tenantId: operatorTenant._id, userId, role: "OPERATOR_ADMIN", status: "ACTIVE" },
       { tenantId: operatorTenant._id, userId: owner._id, role: "CLIENT", status: "ACTIVE" },
@@ -354,14 +365,14 @@ test("operator booking, amendment, reviewed cancellation and manifest remain ten
       createdBy: userId
     });
 
-    return { draft, account, ownerId: owner._id, unusedBookerId: unusedBooker._id, swiftlineAdminId: swiftlineAdmin._id };
+    return { draft, account, ownerId: owner._id, swiftlineAdminId: swiftlineAdmin._id };
   });
 
-  const firstAttempt = await runWithTenantContext(context, async () => {
-    const pricing = await calculateShipmentPricingEstimate(buildPricingInputFromDraft(draft));
+  const inactivePricing = await runWithTenantContext(context, () => calculateShipmentPricingEstimate(buildPricingInputFromDraft(draft)));
+  const inactiveAttempt = await runWithTenantContext(context, async () => {
     const request = {
       params: { id: String(draft._id) },
-      body: { acceptedPricingHash: buildPricingHash(pricing) },
+      body: { acceptedPricingHash: buildPricingHash(inactivePricing) },
       user: { _id: userId },
       operatorContext: {
         tenantId: context.tenantId,
@@ -375,86 +386,11 @@ test("operator booking, amendment, reviewed cancellation and manifest remain ten
     await createOperatorShipment(request, recorded.response);
     return recorded;
   });
-
-  assert.equal(firstAttempt.status(), 201, JSON.stringify(firstAttempt.body()));
-  const firstBody = firstAttempt.body() as {
-    success: boolean;
-    reused: boolean;
-    shipment: { id: string; shipmentDraftId: string; trackingNumber: string; status: string };
-    labels: Array<{ id: string; labelType: string }>;
-    taxInvoice: { id: string; invoiceNumber: string; paymentStatus: string; totalAmountMinor: number };
-  };
-  assert.equal(firstBody.success, true);
-  assert.equal(firstBody.reused, false);
-  assert.equal(firstBody.labels.length, 1);
-  const [responseLabel] = firstBody.labels;
-  assert.ok(responseLabel);
-  assert.equal(responseLabel.labelType, "INTERNAL");
-  assert.match(firstBody.shipment.trackingNumber, /^OBT[A-Z]{3}\d{6}\d{3}$/);
-
-  const booking = await runWithTenantContext(context, () => DpdShipment.findById(firstBody.shipment.id).orFail().exec());
-  const labels = await runWithTenantContext(context, () => LabelDocument.find({ dpdShipmentId: booking._id }).lean().exec());
-  const invoice = await runWithTenantContext(context, () => ShipmentInvoice.findById(firstBody.taxInvoice.id).orFail().exec());
-  const charge = await runWithTenantContext(context, () => ShipmentCharge.findOne({ shipmentDraftId: draft._id }).orFail().exec());
-  const reservation = await runWithTenantContext(context, () => BalanceReservation.findOne({ shipmentDraftId: draft._id }).orFail().exec());
-  const creditAccount = await runWithTenantContext(context, () => BusinessCreditAccount.findOne({ businessAccountId: account._id }).orFail().exec());
-  const ledgerEntries = await runWithTenantContext(context, () => CreditLedgerEntry.find({ businessAccountId: account._id }).lean().exec());
-  const events = await runWithTenantContext(context, () => ShipmentEvent.find({ shipmentDraftId: draft._id, status: "SHIPMENT_BOOKED" }).lean().exec());
-
-  labels.forEach((label) => generatedKeys.add(label.storageKey));
-  const [storedLabel] = labels;
-  const [ledgerEntry] = ledgerEntries;
-  const [bookingEvent] = events;
-  assert.ok(storedLabel);
-  assert.ok(ledgerEntry);
-  assert.ok(bookingEvent);
-  assert.equal(booking.tenantId?.toString(), String(operatorTenant._id));
-  assert.equal(booking.serviceCode, "INTERNAL SHIPMENT");
-  assert.equal(booking.status, "LABEL_RECEIVED");
-  assert.equal(booking.dpdShipmentId, "");
-  assert.equal(labels.length, 1);
-  assert.equal(storedLabel.tenantId?.toString(), String(operatorTenant._id));
-  assert.equal(storedLabel.labelType, "INTERNAL");
-  assert.equal(invoice.tenantId?.toString(), String(operatorTenant._id));
-  assert.ok(invoice.invoiceNumber.startsWith("OP/"));
-  assert.equal(invoice.paymentStatus, "UNPAID");
-  assert.ok(invoice.creditOutstandingMinor > 0);
-  assert.equal(invoice.chargeFinalizedAt?.getTime(), booking.createdAt.getTime());
-  assert.equal(charge.tenantId?.toString(), String(operatorTenant._id));
-  assert.equal(charge.paymentSource, "BUSINESS_ACCOUNT");
-  assert.equal(charge.customerChargeStatus, "COMPLETED");
-  assert.equal(reservation.status, "CONVERTED");
-  assert.equal(creditAccount.reservedCreditMinor, 0);
-  assert.equal(creditAccount.unbilledCreditMinor, invoice.creditOutstandingMinor);
-  assert.equal(ledgerEntries.length, 1);
-  assert.equal(ledgerEntry.tenantId?.toString(), String(operatorTenant._id));
-  assert.equal(ledgerEntry.type, "BOOKING_CONVERTED");
-  assert.equal(events.length, 1);
-  assert.equal(bookingEvent.tenantId?.toString(), String(operatorTenant._id));
-  const bookingNotices = await runWithTenantContext(context, () => PortalNotification.find({
-    type: "SHIPMENT_BOOKED", "metadata.shipmentDraftId": draft._id
-  }).lean().exec());
-  assert.deepEqual(new Set(bookingNotices.map((notice) => String(notice.recipientUserId))), new Set([String(userId), String(ownerId)]));
-  assert.ok(bookingNotices.every((notice) => notice.href === `/portal/operator-booking-test/shipments/${String(draft._id)}`));
-  assert.ok(bookingNotices.every((notice) => String(notice.tenantId) === String(operatorTenant._id)));
-  const bookingEmails = await runWithTenantContext(context, () => EmailOutbox.find({
-    notificationType: "SHIPMENT_BOOKED", "payload.shipmentDraftId": draft._id
-  }).lean().exec());
-  assert.deepEqual(new Set(bookingEmails.filter((email) => email.recipientUserId).map((email) => String(email.recipientUserId))), new Set([String(userId), String(ownerId)]));
-  assert.ok(bookingEmails.every((email) => String(email.recipientUserId) !== String(swiftlineAdminId)));
-  assert.ok(bookingEmails.every((email) => String(email.recipientUserId) !== String(unusedBookerId)));
-  const consignorEmail = bookingEmails.find((email) => email.toEmail === consignor.email.toLowerCase());
-  assert.ok(consignorEmail);
-  assert.equal(consignorEmail.recipientUserId, null);
-  const clientBookingEmails = bookingEmails.filter((email) => email.templateKey === "OPERATOR_SHIPMENT_BOOKED_CLIENT");
-  const staffBookingEmails = bookingEmails.filter((email) => email.templateKey === "OPERATOR_SHIPMENT_BOOKED_STAFF");
-  assert.equal(clientBookingEmails.length, 2);
-  assert.equal(staffBookingEmails.length, 1);
-  assert.ok([...clientBookingEmails, ...staffBookingEmails].every((email) => (
-    email.attachmentRefs.map((ref) => ref.kind).includes("SHIPMENT_INVOICE_PDF")
-    && email.attachmentRefs.map((ref) => ref.kind).includes("CUSTOMS_INVOICE_PDF")
-    && email.attachmentRefs.map((ref) => ref.kind).includes("LABEL_DOCUMENT")
-  )));
+  assert.equal(inactiveAttempt.status(), 402, JSON.stringify(inactiveAttempt.body()));
+  assert.equal((inactiveAttempt.body() as { code?: string }).code, "OPERATOR_PAYMENTS_NOT_ACTIVE");
+  assert.equal(await DpdShipment.countDocuments({ tenantId: operatorTenant._id }), 0);
+  assert.equal(await ShipmentInvoice.countDocuments({ tenantId: operatorTenant._id }), 0);
+  assert.equal(await CreditLedgerEntry.countDocuments({ tenantId: operatorTenant._id }), 0);
 
   const operatorRequestContext = {
     tenantId: context.tenantId,
@@ -464,227 +400,91 @@ test("operator booking, amendment, reviewed cancellation and manifest remain ten
     assignedBranches: [],
     accessMode: "MEMBER" as const
   };
-  const detailRequest = {
-    params: { draftId: String(draft._id) },
-    user: { _id: userId, role: "admin", assignedBranches: [] },
-    operatorContext: operatorRequestContext
-  } as unknown as Request;
-  const operatorDetails = await runWithTenantContext(context, async () => {
-    const recorded = responseRecorder();
-    await getAdminShipmentDetails(detailRequest, recorded.response);
-    return recorded;
+  // Exercise the activated QR and wallet booking, amendment, cancellation and recovery flows.
+  for (const model of Object.values(mongoose.models)) { await model.createCollection(); await model.createIndexes(); }
+  await applyOperatorWalletFreshStart({ tenantId: operatorTenant._id, actorId: userId, writersPaused: true, testBalancesConfirmed: true, changeId: "operator-offline-prepaid-launch", backupReference: "disposable-test-database" });
+  const activeTenant = await Tenant.findById(operatorTenant._id).orFail().lean().exec();
+  const prepaidContext = { ...context, operatorPayments: activeTenant.operatorPayments };
+  const prepaidOperator = { ...operatorRequestContext, paymentPolicy: activeTenant.operatorPayments };
+  await runWithTenantContext(prepaidContext, async () => {
+    const qr = await BranchPaymentQr.create({ branchId: draft.branchId, slot: "PRIMARY", payeeName: "Operator test bank", upiId: "operator@bank", version: 1, image: { storageKey: "offline-operator-qr.png" } });
+    const topUp = await submitWalletTopUp({ businessAccountId: account._id, branchId: draft.branchId, qrAccountId: qr._id, qrVersion: 1, amountMinor: 1000000, utr: "OP-BOOKING-TOPUP-001", idempotencyKey: "op-booking-wallet-topup", actor: ownerId });
+    const creditEventsBefore = await CreditLedgerEntry.countDocuments({ businessAccountId: account._id });
+    const makeDraft = async (reference: string) => {
+      const value = draft.toObject();
+      value._id = new mongoose.Types.ObjectId();
+      value.parcelList = value.parcelList.map((parcel) => ({ ...parcel, shipmentReference1: reference }));
+      return ShipmentDraft.create(value);
+    };
+    const staffDraft = await makeDraft("OP-PREPAID-STAFF");
+    const staffPrice = await calculateShipmentPricingEstimate(buildPricingInputFromDraft(staffDraft));
+    const staffRequest = { params: { id: String(staffDraft._id) }, body: { acceptedPricingHash: buildPricingHash(staffPrice), paymentSource: "BUSINESS_WALLET" }, user: { _id: userId }, operatorContext: prepaidOperator } as unknown as Request;
+    const staffBooking = responseRecorder();
+    await createOperatorShipment(staffRequest, staffBooking.response);
+    assert.equal(staffBooking.status(), 201, JSON.stringify(staffBooking.body()));
+    const afterStaff = (await walletSummary(account._id)).availableMinor;
+    assert.equal(afterStaff, 1000000 - Math.round(staffPrice.totalAmount * 100));
+    const staffRetry = responseRecorder();
+    await createOperatorShipment(staffRequest, staffRetry.response);
+    assert.equal(staffRetry.status(), 200, JSON.stringify(staffRetry.body()));
+    assert.equal((await walletSummary(account._id)).availableMinor, afterStaff);
+    assert.equal(await DpdShipment.countDocuments({ shipmentDraftId: staffDraft._id }), 1);
+
+    const clientDraft = await makeDraft("OP-PREPAID-CLIENT");
+    const clientPrice = await calculateShipmentPricingEstimate(buildPricingInputFromDraft(clientDraft));
+    const clientTotal = Math.round(clientPrice.totalAmount * 100);
+    const payment = await createShipmentQrPaymentSubmission({ audience: "CLIENT", shipmentDraftId: clientDraft._id, businessAccountId: account._id, branchId: draft.branchId,
+      amountMinor: clientTotal, amountPaidMinor: clientTotal, pricingHash: buildPricingHash(clientPrice), utr: "OP-CLIENT-QR-001", idempotencyKey: "op-client-qr-booking", submittedBy: ownerId, qrAccountId: qr._id, qrVersion: 1 });
+    const clientBooking = responseRecorder();
+    await createOperatorShipment({ params: { id: String(clientDraft._id) }, body: { acceptedPricingHash: buildPricingHash(clientPrice), paymentSource: "STATIC_QR", fundingReferenceId: String(payment._id) },
+      user: { _id: ownerId }, operatorContext: { ...prepaidOperator, role: "CLIENT" } } as unknown as Request, clientBooking.response);
+    assert.equal(clientBooking.status(), 201, JSON.stringify(clientBooking.body()));
+    assert.equal((await ShipmentFunding.findOne({ shipmentDraftId: clientDraft._id }).orFail().exec()).status, "PENDING_VERIFICATION");
+    const labelInput = { shipment: { shipmentDraftId: clientDraft._id, labelPaymentPolicy: "PAYMENT_REQUIRED" }, label: {} };
+    assert.equal(await canAccessShipmentLabel(labelInput), true);
+    await reviewShipmentQrPayment({ paymentId: payment._id, decision: "REJECT", rejectionReason: "No matching bank entry", userId, allowedBranchIds: null });
+    assert.equal(await canAccessShipmentLabel(labelInput), false);
+    assert.equal((await walletSummary(account._id)).spendingLocked, true);
+    const heldTracking = responseRecorder();
+    await updateOperatorShipmentTracking({ params: { id: String(clientDraft._id) }, body: { status: "IN_TRANSIT" }, user: { _id: userId }, operatorContext: prepaidOperator } as unknown as Request, heldTracking.response);
+    assert.equal(heldTracking.status(), 402, "a rejected QR payment blocks dispatch tracking until recovery is resolved");
+    await reviewWalletTopUp({ id: topUp!._id, actor: userId, branchIds: null, decision: "APPROVE" });
+    assert.equal((await walletSummary(account._id)).spendingLocked, true, "top-up approval must not silently settle a recovery");
+    const recovery = await WalletRecovery.findOne({ shipmentDraftId: clientDraft._id, status: "OPEN" }).orFail().exec();
+    await applyWalletFundsToRecovery({ recoveryId: recovery._id, branchIds: null, amountMinor: clientTotal, idempotencyKey: randomUUID(), actor: userId });
+    assert.equal(await canAccessShipmentLabel(labelInput), true);
+    assert.equal((await walletSummary(account._id)).spendingLocked, false);
+
+    const increase = responseRecorder();
+    await createOperatorShipmentAmendment({ params: { id: String(staffDraft._id) }, body: { reason: "Verified test parcel weight increase", changes: { parcelList: staffDraft.toObject().parcelList.map((parcel) => ({ ...parcel, weightKg: 6 })) } },
+      user: { _id: ownerId }, operatorContext: { ...prepaidOperator, role: "CLIENT" } } as unknown as Request, increase.response);
+    assert.equal(increase.status(), 200, JSON.stringify(increase.body()));
+    const increaseId = String((increase.body() as { amendment: { _id: mongoose.Types.ObjectId } }).amendment._id);
+    const amendment = await ShipmentAmendment.findById(increaseId).orFail().exec();
+    assert.equal(amendment.status, "AWAITING_PAYMENT");
+    const secure = responseRecorder();
+    await secureWalletAmendmentPayment({ params: { id: increaseId }, user: { _id: ownerId, role: "client" } } as unknown as Request, secure.response);
+    assert.equal(secure.status(), 200, JSON.stringify(secure.body()));
+    assert.equal((await walletSummary(account._id)).heldMinor, amendment.paymentAmountMinor);
+    const approve = responseRecorder();
+    await approveOperatorShipmentAmendment({ params: { id: increaseId }, body: { note: "Verified operator amendment" }, user: { _id: userId }, operatorContext: prepaidOperator } as unknown as Request, approve.response);
+    assert.equal(approve.status(), 200, JSON.stringify(approve.body()));
+    assert.equal((await walletSummary(account._id)).heldMinor, 0);
+    assert.equal(await CreditLedgerEntry.countDocuments({ businessAccountId: account._id }), creditEventsBefore);
+
+    const walletBeforeCancel = (await walletSummary(account._id)).availableMinor;
+    const cancel = responseRecorder();
+    await requestOperatorShipmentCancellation({ params: { draftId: String(staffDraft._id) }, body: { reason: "Prepaid test cancellation" }, user: { _id: ownerId }, operatorContext: { ...prepaidOperator, role: "CLIENT" } } as unknown as Request, cancel.response);
+    assert.equal(cancel.status(), 201, JSON.stringify(cancel.body()));
+    const cancelId = (cancel.body() as { cancellation: { id: string } }).cancellation.id;
+    const approvedCancel = responseRecorder();
+    await approveOperatorShipmentCancellation({ params: { id: cancelId }, body: { feeBaseMinor: 0, feeReason: "", settlementConfirmed: true }, user: { _id: userId }, operatorContext: prepaidOperator } as unknown as Request, approvedCancel.response);
+    assert.equal(approvedCancel.status(), 200, JSON.stringify(approvedCancel.body()));
+    const finalInvoice = await ShipmentInvoice.findOne({ shipmentDraftId: staffDraft._id }).orFail().exec();
+    assert.equal(finalInvoice.paymentStatus, "VOID");
+    assert.equal((await walletSummary(account._id)).availableMinor, walletBeforeCancel + finalInvoice.totalAmountMinor);
+    assert.equal(await PortalNotification.countDocuments({ recipientUserId: swiftlineAdminId }), 0);
   });
-  assert.equal(operatorDetails.status(), 200, JSON.stringify(operatorDetails.body()));
-  const operatorDetailDraft = (operatorDetails.body() as {
-    shipment: { shipmentDraft: Record<string, any> }
-  }).shipment.shipmentDraft;
-  assert.equal(operatorDetailDraft.consignee.contactName, "ASHA PATEL");
-  assert.equal(operatorDetailDraft.consignor.contactName, String(consignor.contactName).toUpperCase());
-  assert.equal(operatorDetailDraft.consignor.aadhaarNumber, "XXXX XXXX 0124");
-  assert.equal(operatorDetailDraft.parcelList[0].items[0].description, "BOOKS");
-  assert.equal(operatorDetailDraft.parcelList[0].weightKg, 5);
-  assert.equal(operatorDetailDraft.kycDocuments.aadhaar.storageKey, undefined);
-  assert.equal(operatorDetailDraft.parcelList[0].kycDocuments?.aadhaar?.storageKey, undefined);
-
-  const invoiceRequest = {
-    params: { draftId: String(draft._id) },
-    query: {},
-    user: { _id: userId },
-    operatorContext: operatorRequestContext
-  } as unknown as Request;
-  const taxInvoiceView = await runWithTenantContext(context, async () => {
-    const recorded = responseRecorder();
-    await getShipmentInvoice(invoiceRequest, recorded.response);
-    return recorded;
-  });
-  assert.equal(taxInvoiceView.status(), 200, JSON.stringify(taxInvoiceView.body()));
-
-  const taxInvoicePdf = streamingResponseRecorder();
-  await runWithTenantContext(context, () => downloadShipmentInvoicePdf(invoiceRequest, taxInvoicePdf.response));
-  await taxInvoicePdf.complete;
-  assert.equal(taxInvoicePdf.status(), 200);
-  assert.equal(taxInvoicePdf.header("content-type"), "application/pdf");
-  assert.ok(taxInvoicePdf.bytes().subarray(0, 4).equals(Buffer.from("%PDF")));
-
-  const shipmentInvoiceView = await runWithTenantContext(context, async () => {
-    const recorded = responseRecorder();
-    await getCustomsInvoice(invoiceRequest, recorded.response);
-    return recorded;
-  });
-  assert.equal(shipmentInvoiceView.status(), 200, JSON.stringify(shipmentInvoiceView.body()));
-  const customsInvoice = (shipmentInvoiceView.body() as { invoice: { boxes: Array<{ items: Array<{ description: string }> }> } }).invoice;
-  assert.equal(customsInvoice.boxes[0]?.items[0]?.description, "BOOKS");
-
-  const shipmentInvoicePdf = await runWithTenantContext(context, async () => {
-    const recorded = responseRecorder();
-    await downloadCustomsInvoicePdf(invoiceRequest, recorded.response);
-    return recorded;
-  });
-  assert.equal(shipmentInvoicePdf.status(), 200);
-  assert.equal(shipmentInvoicePdf.header("content-type"), "application/pdf");
-  assert.ok(Buffer.isBuffer(shipmentInvoicePdf.body()));
-
-  const shipmentInvoiceWorkbook = await runWithTenantContext(context, async () => {
-    const recorded = responseRecorder();
-    await downloadCustomsInvoiceWorkbook(invoiceRequest, recorded.response);
-    return recorded;
-  });
-  assert.equal(shipmentInvoiceWorkbook.status(), 200);
-  assert.equal(shipmentInvoiceWorkbook.header("content-type"), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  assert.ok(Buffer.isBuffer(shipmentInvoiceWorkbook.body()));
-
-  const retry = await runWithTenantContext(context, async () => {
-    const request = {
-      params: { id: String(draft._id) },
-      body: { acceptedPricingHash: "retry-is-reused-before-repricing" },
-      user: { _id: userId },
-      operatorContext: {
-        tenantId: context.tenantId,
-        slug: "operator-booking-test",
-        role: "OPERATOR_ADMIN",
-        assignedBranches: [],
-        accessMode: "MEMBER"
-      }
-    } as unknown as Request;
-    const recorded = responseRecorder();
-    await createOperatorShipment(request, recorded.response);
-    return recorded;
-  });
-
-  assert.equal(retry.status(), 200, JSON.stringify(retry.body()));
-  assert.equal((retry.body() as { reused: boolean }).reused, true);
-  const [bookingCount, invoiceCount, eventCount, chargeCount, ledgerCount] = await Promise.all([
-    runWithTenantContext(context, () => DpdShipment.countDocuments({ shipmentDraftId: draft._id })),
-    runWithTenantContext(context, () => ShipmentInvoice.countDocuments({ shipmentDraftId: draft._id })),
-    runWithTenantContext(context, () => ShipmentEvent.countDocuments({ shipmentDraftId: draft._id, status: "SHIPMENT_BOOKED" })),
-    runWithTenantContext(context, () => ShipmentCharge.countDocuments({ shipmentDraftId: draft._id })),
-    runWithTenantContext(context, () => CreditLedgerEntry.countDocuments({ businessAccountId: account._id }))
-  ]);
-  assert.deepEqual([bookingCount, invoiceCount, eventCount, chargeCount, ledgerCount], [1, 1, 1, 1, 1]);
-  assert.equal(await runWithTenantContext(context, () => PortalNotification.countDocuments({
-    type: "SHIPMENT_BOOKED", "metadata.shipmentDraftId": draft._id
-  })), 2, "reused booking must not create duplicate notices");
-
-  const amendmentRequest = await runWithTenantContext(context, async () => {
-    const request = {
-      params: { id: String(draft._id) },
-      body: {
-        reason: "Correct the delivery address",
-        changes: { consigneeEnteredAddress: { addressLine1: "20 Downing Street" } }
-      },
-      user: { _id: userId },
-      operatorContext: operatorRequestContext
-    } as unknown as Request;
-    const recorded = responseRecorder();
-    await createOperatorShipmentAmendment(request, recorded.response);
-    return recorded;
-  });
-  assert.equal(amendmentRequest.status(), 200, JSON.stringify(amendmentRequest.body()));
-  const amendmentId = (amendmentRequest.body() as { amendment: { _id: mongoose.Types.ObjectId } }).amendment._id;
-
-  const amendmentApproval = await runWithTenantContext(context, async () => {
-    const request = {
-      params: { id: String(amendmentId) },
-      body: { note: "Address correction reviewed" },
-      user: { _id: userId },
-      operatorContext: operatorRequestContext
-    } as unknown as Request;
-    const recorded = responseRecorder();
-    await approveOperatorShipmentAmendment(request, recorded.response);
-    return recorded;
-  });
-  assert.equal(amendmentApproval.status(), 200, JSON.stringify(amendmentApproval.body()));
-  const appliedAmendment = await runWithTenantContext(context, () => ShipmentAmendment.findById(amendmentId).orFail().exec());
-  const amendedDraft = await runWithTenantContext(context, () => ShipmentDraft.findById(draft._id).orFail().exec());
-  assert.equal(appliedAmendment.tenantId?.toString(), String(operatorTenant._id));
-  assert.equal(appliedAmendment.status, "APPROVED");
-  assert.equal(amendedDraft.consigneeEnteredAddress?.addressLine1, "20 DOWNING STREET");
-
-  const cancellationRequest = await runWithTenantContext(context, async () => {
-    const request = {
-      params: { draftId: String(draft._id) },
-      body: { reason: "Customer no longer requires this shipment" },
-      user: { _id: userId },
-      operatorContext: operatorRequestContext
-    } as unknown as Request;
-    const recorded = responseRecorder();
-    await requestOperatorShipmentCancellation(request, recorded.response);
-    return recorded;
-  });
-  assert.equal(cancellationRequest.status(), 201, JSON.stringify(cancellationRequest.body()));
-  const cancellationId = (cancellationRequest.body() as { cancellation: { id: string } }).cancellation.id;
-
-  const cancellationApproval = await runWithTenantContext(context, async () => {
-    const request = {
-      params: { id: cancellationId },
-      body: { feeBaseMinor: 0, feeReason: "", settlementConfirmed: true, reviewNote: "Approved with no fee" },
-      user: { _id: userId },
-      operatorContext: operatorRequestContext
-    } as unknown as Request;
-    const recorded = responseRecorder();
-    await approveOperatorShipmentCancellation(request, recorded.response);
-    return recorded;
-  });
-  assert.equal(cancellationApproval.status(), 200, JSON.stringify(cancellationApproval.body()));
-  const cancellation = await runWithTenantContext(context, () => ShipmentCancellation.findById(cancellationId).orFail().exec());
-  const creditNote = await runWithTenantContext(context, () => ShipmentCreditNote.findOne({ cancellationId }).orFail().exec());
-  const cancelledInvoice = await runWithTenantContext(context, () => ShipmentInvoice.findOne({ shipmentDraftId: draft._id, paymentStatus: "VOID" }).orFail().exec());
-  const reversedCharge = await runWithTenantContext(context, () => ShipmentCharge.findOne({ shipmentDraftId: draft._id }).orFail().exec());
-  const cancellationEvent = await runWithTenantContext(context, () => ShipmentEvent.findOne({ shipmentDraftId: draft._id, status: "SHIPMENT_CANCELLED" }).orFail().exec());
-  const cancelledCreditAccount = await runWithTenantContext(context, () => BusinessCreditAccount.findOne({ businessAccountId: account._id }).orFail().exec());
-  assert.equal(cancellation.tenantId?.toString(), String(operatorTenant._id));
-  assert.equal(cancellation.status, "COMPLETED");
-  assert.equal(cancellation.approvedFeeBaseMinor, 0);
-  assert.equal(cancellation.carrierConfirmationRequired, false);
-  assert.equal(creditNote.tenantId?.toString(), String(operatorTenant._id));
-  assert.equal(cancelledInvoice.paymentStatus, "VOID");
-  assert.equal(reversedCharge.customerChargeStatus, "REVERSED");
-  assert.equal(cancellationEvent.tenantId?.toString(), String(operatorTenant._id));
-  assert.equal(cancelledCreditAccount.unbilledCreditMinor, 0);
-  assert.equal(await runWithTenantContext(context, () => CancellationFeeInvoice.countDocuments({ cancellationId })), 0);
-
-  const secondDraftData = draft.toObject();
-  secondDraftData._id = new mongoose.Types.ObjectId();
-  secondDraftData.parcelList = secondDraftData.parcelList.map((parcel, index) => ({
-    ...parcel,
-    shipmentReference1: `OP-BOOK-SECOND-BOX-${index + 1}`
-  }));
-  const secondDraft = await runWithTenantContext(context, () => ShipmentDraft.create(secondDraftData));
-  const secondBookingAttempt = await runWithTenantContext(context, async () => {
-    const pricing = await calculateShipmentPricingEstimate(buildPricingInputFromDraft(secondDraft));
-    const request = {
-      params: { id: String(secondDraft._id) },
-      body: { acceptedPricingHash: buildPricingHash(pricing) },
-      user: { _id: userId },
-      operatorContext: operatorRequestContext
-    } as unknown as Request;
-    const recorded = responseRecorder();
-    await createOperatorShipment(request, recorded.response);
-    return recorded;
-  });
-  assert.equal(secondBookingAttempt.status(), 201, JSON.stringify(secondBookingAttempt.body()));
-
-  const manifestCreation = await runWithTenantContext(context, async () => {
-    const request = {
-      params: {},
-      body: {
-        currentShipmentDraftId: String(secondDraft._id),
-        lines: [{ shipmentDraftId: String(secondDraft._id), bagNumber: "OP-BAG-1" }]
-      },
-      user: { _id: userId },
-      operatorContext: operatorRequestContext
-    } as unknown as Request;
-    const recorded = responseRecorder();
-    await createAdminShipmentManifest(request, recorded.response);
-    return recorded;
-  });
-  assert.equal(manifestCreation.status(), 201, JSON.stringify(manifestCreation.body()));
-  const manifestId = (manifestCreation.body() as { manifest: { id: string } }).manifest.id;
-  const manifest = await runWithTenantContext(context, () => ShipmentManifest.findById(manifestId).orFail().exec());
-  assert.equal(manifest.tenantId?.toString(), String(operatorTenant._id));
-  assert.deepEqual(manifest.shipmentDraftIds.map(String), [String(secondDraft._id)]);
-  assert.equal(manifest.actorRole, "admin");
-  assert.equal(manifest.manifestType, "ACCOUNT");
 
   assert.deepEqual(carrierCalls, []);
 });

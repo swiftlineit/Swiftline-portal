@@ -125,7 +125,7 @@ export default function OperatorAmendmentQueue({ operatorSlug }: { operatorSlug:
       if (action === "approve") await approveOperatorShipmentAmendment(operatorSlug, item.id, note);
       else await rejectOperatorShipmentAmendment(operatorSlug, item.id, note);
       setNotice(action === "approve"
-        ? `Amendment for ${item.trackingNumber || "the shipment"} was approved. Its invoice and credit balance were updated.`
+        ? `Amendment for ${item.trackingNumber || "the shipment"} was approved. Its invoice and payment adjustment were updated.`
         : `Amendment request for ${item.trackingNumber || "the shipment"} was declined.`);
       setOpenId("");
       const remaining = await loadQueue();
@@ -152,7 +152,7 @@ export default function OperatorAmendmentQueue({ operatorSlug }: { operatorSlug:
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-[-0.02em] text-slate-950">Amendment review</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-5 text-slate-600">Review requested shipment changes and their credit impact before applying them.</p>
+            <p className="mt-2 max-w-2xl text-sm leading-5 text-slate-600">Review requested shipment changes and their payment impact before applying them.</p>
           </div>
           <div className="flex items-center gap-3">
             {total ? <p className="text-sm font-medium tabular-nums text-slate-600">{total} pending {total === 1 ? "request" : "requests"}</p> : null}
@@ -226,7 +226,7 @@ export default function OperatorAmendmentQueue({ operatorSlug }: { operatorSlug:
                             <button type="button" onClick={() => void finishAction(item, "reject")} disabled={Boolean(busyId) || (notes[item.id] ?? "").trim().length < 5} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-rose-300 px-4 text-sm font-semibold text-rose-800 transition hover:bg-rose-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:cursor-not-allowed disabled:opacity-50">
                               <FiX aria-hidden="true" className="h-4 w-4" />{busyId === item.id ? "Declining…" : "Decline amendment"}
                             </button>
-                            <button type="button" onClick={() => void finishAction(item, "approve")} disabled={Boolean(busyId) || item.fundingPreview?.canFund === false} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-[#0D1282] px-4 text-sm font-semibold text-white transition hover:bg-[#10166F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282] disabled:cursor-not-allowed disabled:opacity-50">
+                            <button type="button" onClick={() => void finishAction(item, "approve")} disabled={Boolean(busyId) || item.status === "AWAITING_PAYMENT" || item.fundingPreview?.canFund === false} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-[#0D1282] px-4 text-sm font-semibold text-white transition hover:bg-[#10166F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282] disabled:cursor-not-allowed disabled:opacity-50">
                               <FiCheck aria-hidden="true" className="h-4 w-4" />{busyId === item.id ? "Applying…" : "Approve and apply"}
                             </button>
                           </div>
@@ -241,7 +241,7 @@ export default function OperatorAmendmentQueue({ operatorSlug }: { operatorSlug:
             <div className="px-5 py-12 text-center sm:py-16">
               <FiCheck aria-hidden="true" className="mx-auto h-7 w-7 text-emerald-700" />
               <h2 className="mt-3 text-base font-semibold text-slate-950">No amendment requests need review</h2>
-              <p className="mx-auto mt-2 max-w-lg text-sm leading-5 text-slate-600">New requests from this operator’s clients will appear here. Invoices and credit change only after approval.</p>
+              <p className="mx-auto mt-2 max-w-lg text-sm leading-5 text-slate-600">New requests from this operator’s clients will appear here. Invoices and payment allocations change only after approval.</p>
             </div>
           )}
 

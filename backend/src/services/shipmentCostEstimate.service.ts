@@ -1,10 +1,7 @@
 import crypto from "node:crypto";
 import mongoose from "mongoose";
-import { BusinessCreditAccount } from "../models/businessCreditAccount.model.js";
+import { operatorPaymentsActive } from "./operatorPaymentPolicy.service.js";
 import type { ShipmentDraft } from "../models/shipmentDraft.model.js";
-import { getCreditBalances } from "./creditAccount.service.js";
-import { allocateBookingAmount } from "./creditBooking.service.js";
-import { getCreditRestrictionState } from "./creditOverdue.service.js";
 import { getTenantContext } from "./tenantScope.service.js";
 import {
   buildPricingInputFromDraft,
@@ -25,10 +22,10 @@ export const PRICE_LOCK_TTL_MS = 15 * 60 * 1000;
 /**
  * How the shipment will be paid for.
  *
- * Swiftline bookings use an exact online payment or receipted cash. Operator
- * workspaces keep their existing credit and counter policy.
+ * Swiftline bookings use their existing payment workflow. Operator business
+ * bookings use Payments after the operator-specific launch is activated.
  */
-export type ShipmentFundingMode = "BUSINESS_ACCOUNT" | "DIRECT_RAZORPAY" | "COUNTER";
+export type ShipmentFundingMode = "BUSINESS_ACCOUNT" | "DIRECT_RAZORPAY" | "COUNTER" | "OPERATOR_PAYMENTS_PENDING";
 
 export type ShipmentFundingPreview = {
   mode: ShipmentFundingMode;
@@ -101,106 +98,29 @@ function toMinor(amount: number) {
   return Math.round(amount * 100);
 }
 
-/**
- * Splits the total across the Customer Advance balance and the credit facility,
- * exactly as `reserveBookingCapacity` will at booking, but without reserving
- * anything.
- *
- * A preview must never take capacity: a customer looking at a price has not
- * committed to it, and holding funds for every page view would starve real
- * bookings. The trade-off is that a preview can go stale, which the price lock
- * and the reservation itself both catch.
- */
-async function previewBusinessAccountFunding(input: {
-  businessAccountId: mongoose.Types.ObjectId;
-  totalMinor: number;
-  session?: mongoose.ClientSession;
-}): Promise<ShipmentFundingPreview> {
-  if (getTenantContext()?.kind !== "OPERATOR") {
+function previewBusinessAccountFunding(totalMinor: number): ShipmentFundingPreview {
+  if (getTenantContext()?.kind === "OPERATOR" && !operatorPaymentsActive()) {
     return {
-      mode: "DIRECT_RAZORPAY",
-      totalPayableMinor: input.totalMinor,
+      mode: "OPERATOR_PAYMENTS_PENDING",
+      totalPayableMinor: totalMinor,
       advanceDeductionMinor: 0,
       creditUsageMinor: 0,
       availableAdvanceMinor: 0,
       availableCreditMinor: 0,
-      canFund: true,
-      message: "Pay the full amount online when you book this shipment."
+      canFund: false,
+      message: "Business shipment payments are not active yet. They will be available after the operator Payments launch."
     };
   }
-
-  const empty = {
-    mode: "BUSINESS_ACCOUNT" as const,
-    totalPayableMinor: input.totalMinor,
+  return {
+    mode: "DIRECT_RAZORPAY",
+    totalPayableMinor: totalMinor,
     advanceDeductionMinor: 0,
     creditUsageMinor: 0,
     availableAdvanceMinor: 0,
-    availableCreditMinor: 0
+    availableCreditMinor: 0,
+    canFund: true,
+    message: "Pay the full amount online when you book this shipment."
   };
-
-  const query = BusinessCreditAccount.findOne({ businessAccountId: input.businessAccountId });
-  if (input.session) query.session(input.session);
-  const account = await query.exec();
-
-  if (!account) {
-    return {
-      ...empty,
-      canFund: false,
-      message: "This business account has no credit account yet. Add a Customer Advance or request a credit limit to book."
-    };
-  }
-
-  const balances = getCreditBalances(account);
-  const restriction = await getCreditRestrictionState({
-    businessAccountId: input.businessAccountId,
-    gracePeriodDays: account.gracePeriodDays,
-    maxOverdueDays: account.maxOverdueDays,
-    session: input.session
-  });
-
-  // Overdue statements can block credit, or bookings altogether. Mirrored from
-  // reserveBookingCapacity so the estimate refuses for the same reasons booking
-  // would, rather than quoting a price that cannot be paid.
-  if (restriction.level === "ALL_BOOKINGS_BLOCKED") {
-    return {
-      ...empty,
-      availableAdvanceMinor: balances.availableAdvanceMinor,
-      canFund: false,
-      message: "Bookings are on hold because of an overdue statement. Clear the outstanding balance to continue."
-    };
-  }
-
-  const creditBlocked = restriction.level === "CREDIT_BLOCKED";
-  const availableCreditMinor = creditBlocked ? 0 : balances.availableCreditMinor;
-  const availableAdvanceMinor = balances.availableAdvanceMinor;
-
-  try {
-    const allocation = allocateBookingAmount(input.totalMinor, availableAdvanceMinor, availableCreditMinor);
-    return {
-      mode: "BUSINESS_ACCOUNT",
-      totalPayableMinor: input.totalMinor,
-      advanceDeductionMinor: allocation.advanceAmountMinor,
-      creditUsageMinor: allocation.creditAmountMinor,
-      availableAdvanceMinor,
-      availableCreditMinor,
-      canFund: true,
-      message: allocation.creditAmountMinor > 0
-        ? "Customer Advance is used first; the balance is charged to your credit facility and appears on your next statement."
-        : "This booking is covered by your Customer Advance balance."
-    };
-  } catch {
-    // allocateBookingAmount throws when the amount cannot be covered, or when the
-    // total is not a positive integer number of paise.
-    return {
-      ...empty,
-      availableAdvanceMinor,
-      availableCreditMinor,
-      canFund: false,
-      message: creditBlocked
-        ? "Credit is on hold because of an overdue statement, and the Customer Advance balance does not cover this shipment."
-        : "Available Customer Advance and credit do not cover this shipment. Add an advance or contact your assigned branch."
-    };
-  }
 }
 
 /**
@@ -257,11 +177,7 @@ export async function buildShipmentCostEstimate(input: {
       canFund: true,
       message: "Collect this amount from the customer before booking."
     }
-    : await previewBusinessAccountFunding({
-      businessAccountId: input.draft.businessAccountId,
-      totalMinor,
-      session: input.session
-    });
+    : previewBusinessAccountFunding(totalMinor);
 
   return {
     pricing,

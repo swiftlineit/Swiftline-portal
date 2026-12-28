@@ -39,23 +39,6 @@ function request(input: Partial<Request> & { user?: { _id: mongoose.Types.Object
   return input as unknown as Request;
 }
 
-function validApprovalBody() {
-  return {
-    approvedCreditLimitMinor: 10_000_00,
-    paymentTermsDays: 30,
-    billingCycle: "MONTHLY",
-    validFrom: "2026-07-16",
-    validUntil: "2027-07-16",
-    gracePeriodDays: 0,
-    maxOverdueDays: 30,
-    creditWarningThresholdPercent: 70,
-    securityDepositRequiredMinor: 0,
-    riskCategory: "MEDIUM",
-    internalRemarks: "Verified test account",
-    reason: "Approved after finance review"
-  };
-}
-
 describe("credit balance policy", () => {
   test("combines available advance and active approved credit", () => {
     const balances = getCreditBalances({
@@ -275,38 +258,23 @@ describe("friendly API validation and authorization", () => {
     assert.equal(recorder.statusCode(), 200);
   });
 
-  test("approval rejects bad amounts and inverted validity dates before database access", async () => {
+  test("retired admin credit approval endpoint rejects new facility writes", async () => {
     const user = { _id: new mongoose.Types.ObjectId(), role: "admin" };
     const businessAccountId = new mongoose.Types.ObjectId().toString();
 
-    const badAmount = createResponseRecorder();
-    await approveAdminCreditAccount(request({ user, params: { businessAccountId }, body: { ...validApprovalBody(), approvedCreditLimitMinor: 0 } }), badAmount.response);
-    assert.equal(badAmount.statusCode(), 400);
-    assert.match(String((badAmount.body() as { message: string }).message), /greater than zero/i);
-
-    const excessiveAmount = createResponseRecorder();
-    await approveAdminCreditAccount(request({ user, params: { businessAccountId }, body: { ...validApprovalBody(), approvedCreditLimitMinor: maxCreditLimitMinor + 1 } }), excessiveAmount.response);
-    assert.equal(excessiveAmount.statusCode(), 400);
-    assert.ok(String((excessiveAmount.body() as { message: string }).message).includes(maxCreditLimitLabel));
-
-    const badDates = createResponseRecorder();
-    await approveAdminCreditAccount(request({ user, params: { businessAccountId }, body: { ...validApprovalBody(), validFrom: "2027-07-16", validUntil: "2026-07-16" } }), badDates.response);
-    assert.equal(badDates.statusCode(), 400);
-    assert.equal((badDates.body() as { message: string }).message, "Credit expiry must be after its start date.");
+    const retired = createResponseRecorder();
+    await approveAdminCreditAccount(request({ user, params: { businessAccountId }, body: {} }), retired.response);
+    assert.equal(retired.statusCode(), 410);
+    assert.equal((retired.body() as { code: string }).code, "CREDIT_FACILITY_RETIRED");
   });
 
-  test("client requests and terms acceptance return friendly validation errors", async () => {
+  test("retired client credit requests fail closed and terms validation remains friendly", async () => {
     const user = { _id: new mongoose.Types.ObjectId(), role: "client" };
 
     const creditRequest = createResponseRecorder();
     await requestClientCredit(request({ user, body: { businessAccountId: "", requestedCreditLimitMinor: 0, reason: "short" } }), creditRequest.response);
-    assert.equal(creditRequest.statusCode(), 400);
-    assert.notEqual((creditRequest.body() as { message: string }).message, "Internal server error");
-
-    const excessiveRequest = createResponseRecorder();
-    await requestClientCredit(request({ user, body: { businessAccountId: "valid", requestedCreditLimitMinor: maxCreditLimitMinor + 1, reason: "Regular international shipment volume" } }), excessiveRequest.response);
-    assert.equal(excessiveRequest.statusCode(), 400);
-    assert.ok(String((excessiveRequest.body() as { message: string }).message).includes(maxCreditLimitLabel));
+    assert.equal(creditRequest.statusCode(), 410);
+    assert.equal((creditRequest.body() as { code: string }).code, "CREDIT_FACILITY_RETIRED");
 
     const terms = createResponseRecorder();
     await acceptClientPaymentTerms(request({ user, body: { businessAccountId: "", termsVersion: "" } }), terms.response);

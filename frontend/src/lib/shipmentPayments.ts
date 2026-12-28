@@ -6,6 +6,7 @@ export type ShipmentPaymentAudience = "client" | "staff";
 export type ShipmentPaymentSource = "DIRECT_RAZORPAY" | "CASH_RECEIPT" | "STATIC_QR" | "BUSINESS_WALLET_QR";
 
 export type BranchPaymentQrAccount = {
+  version?: number;
   id: string;
   slot: "PRIMARY" | "BACKUP";
   payeeName: string;

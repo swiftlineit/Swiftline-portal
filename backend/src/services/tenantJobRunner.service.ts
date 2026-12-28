@@ -1,11 +1,13 @@
 import mongoose from "mongoose";
 import { Tenant, type TenantKind, type TenantStatus } from "../models/tenant.model.js";
 import { runWithTenantContext } from "./tenantScope.service.js";
+import type { OperatorPaymentPolicy } from "./operatorPaymentPolicy.service.js";
 
 export type TenantJobTarget = {
   tenantId: mongoose.Types.ObjectId;
   kind: TenantKind;
   slug: string;
+  operatorPayments?: OperatorPaymentPolicy;
 };
 
 export type TenantJobSummary = {
@@ -21,7 +23,7 @@ export type TenantJobSummary = {
  */
 export async function listOperationalTenantTargets(): Promise<TenantJobTarget[]> {
   const tenants = await Tenant.find({ status: { $in: ["ACTIVE", "SUSPENDED"] satisfies TenantStatus[] } })
-    .select("_id kind slug status")
+    .select("_id kind slug status operatorPayments")
     .sort({ kind: 1, slug: 1 })
     .lean()
     .exec();
@@ -34,7 +36,8 @@ export async function listOperationalTenantTargets(): Promise<TenantJobTarget[]>
   return tenants.map((tenant) => ({
     tenantId: tenant._id as mongoose.Types.ObjectId,
     kind: tenant.kind as TenantKind,
-    slug: tenant.slug
+    slug: tenant.slug,
+    ...(tenant.kind === "OPERATOR" && tenant.operatorPayments ? { operatorPayments: tenant.operatorPayments } : {}),
   }));
 }
 
@@ -50,7 +53,7 @@ export async function runTenantJob<T>(
   for (const target of targets) {
     try {
       await runWithTenantContext(
-        { tenantId: target.tenantId, kind: target.kind },
+        { tenantId: target.tenantId, kind: target.kind, ...(target.operatorPayments ? { operatorPayments: target.operatorPayments } : {}) },
         () => work(target)
       );
       succeeded.push(target.slug);

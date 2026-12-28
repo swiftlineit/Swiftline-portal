@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   approveOperatorShipmentCancellation,
+  previewOperatorCancellationSettlement,
   getOperatorCancellationCreditNotePdf,
   getOperatorCancellationFeeInvoicePdf,
   getOperatorShipmentCancellation,
@@ -11,6 +12,7 @@ import {
 import { requireOperatorRole } from "../middleware/operatorContext.middleware.js";
 
 export const operatorShipmentCancellationRouter = Router();
+operatorShipmentCancellationRouter.get("/cancellations/:id/settlement", requireOperatorRole("OPERATOR_ADMIN", "OPERATIONS", "FINANCE"), previewOperatorCancellationSettlement);
 
 operatorShipmentCancellationRouter.get(
   "/shipments/:draftId/cancellation",

@@ -419,7 +419,7 @@ export default function OperatorShipmentDetail({ operatorSlug, shipmentDraftId }
               <div className="border-b border-slate-200 px-4 py-4 sm:px-5"><h2 id="operator-documents-heading" className="text-base font-semibold text-slate-950">Shipment documents</h2><p className="mt-1 text-sm text-slate-600">Documents are available as soon as booking is complete.</p></div>
               <div className="divide-y divide-slate-200">
                 <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                  <div className="min-w-0"><p className="font-semibold text-slate-900">Tax invoice</p><p className="mt-1 break-all text-sm text-slate-600">{shipment.taxInvoiceNumber || shipment.shipmentInvoice?.invoiceNumber || "Issued at booking"}{shipment.shipmentInvoice?.totalAmountMinor != null ? ` · ${formatMoney(shipment.shipmentInvoice.totalAmountMinor, shipment.shipmentInvoice.currency || "INR")}` : ""}</p><p className="mt-1 text-xs text-slate-500">Freight charges and credit billing</p></div>
+                  <div className="min-w-0"><p className="font-semibold text-slate-900">Tax invoice</p><p className="mt-1 break-all text-sm text-slate-600">{shipment.taxInvoiceNumber || shipment.shipmentInvoice?.invoiceNumber || "Issued at booking"}{shipment.shipmentInvoice?.totalAmountMinor != null ? ` · ${formatMoney(shipment.shipmentInvoice.totalAmountMinor, shipment.shipmentInvoice.currency || "INR")}` : ""}</p><p className="mt-1 text-xs text-slate-500">Freight charges and payment details</p></div>
                   <button type="button" onClick={() => void handleDocumentDownload("tax-invoice")} disabled={Boolean(busyAction)} className="inline-flex min-h-10 w-full shrink-0 items-center justify-center gap-2 rounded-md border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282] disabled:opacity-55 sm:w-[236px]"><FiDownload aria-hidden="true" className="h-4 w-4" />{busyAction === "tax-invoice" ? "Preparing PDF…" : "Download tax invoice"}</button>
                 </div>
                 <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -479,6 +479,7 @@ export default function OperatorShipmentDetail({ operatorSlug, shipmentDraftId }
                   address={shipment.shipmentDraft.consignee}
                   parcelList={shipment.shipmentDraft.parcelList}
                   serviceType={shipment.shipmentDraft.serviceType ?? "COURIER"}
+                  business={shipment.shipmentDraft.customerType === "BUSINESS"}
                 />
                 <OperatorShipmentCancellationPanel operatorSlug={operatorSlug} draftId={shipmentDraftId} />
               </div>

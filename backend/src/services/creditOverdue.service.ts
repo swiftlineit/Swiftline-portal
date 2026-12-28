@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { CreditBillingStatement } from "../models/creditBillingStatement.model.js";
+import { getTenantContext } from "./tenantScope.service.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -52,6 +53,7 @@ export function calculateCreditRestriction(input: {
 // scheduled job so an account becomes restricted on time instead of only when a
 // page happens to load and lazily triggers the same update.
 export async function markOverdueCreditStatements(now = new Date()) {
+  if (getTenantContext()?.kind === "OPERATOR") return { markedOverdue: 0 };
   const result = await CreditBillingStatement.updateMany(
     {
       outstandingAmountMinor: { $gt: 0 },

@@ -13,7 +13,10 @@ export type OperatorShipmentAmendment = {
   branchId: string;
   requestedBy: string;
   actorRole: "admin" | "client";
-  status: "REQUESTED" | "APPROVED" | "REJECTED" | "APPLIED";
+  status: "REQUESTED" | "AWAITING_PAYMENT" | "PAYMENT_SECURED" | "APPROVED" | "REJECTED" | "APPLIED";
+  paymentStatus?: string;
+  paymentAmountMinor?: number;
+  paymentSource?: string;
   reason: string;
   requestedChanges: Record<string, unknown>;
   changePreview: ShipmentAmendmentChange[];

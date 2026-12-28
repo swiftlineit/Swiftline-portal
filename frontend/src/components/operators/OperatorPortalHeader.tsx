@@ -12,6 +12,7 @@ import { useOperatorWorkspaceSession } from "@/components/operators/OperatorWork
 import NotificationBell from "@/components/NotificationBell";
 import PortalThemeToggle from "@/components/PortalThemeToggle";
 import OperatorWorkspaceSearch from "@/components/operators/OperatorWorkspaceSearch";
+import OperatorHeaderWallet from "@/components/operators/OperatorHeaderWallet";
 
 function initials(value: string) {
   const parts = value.trim().split(/\s+/).filter(Boolean);
@@ -178,6 +179,7 @@ export default function OperatorPortalHeader({
         </div>
 
         <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
+          {operator?.membership.role === "CLIENT" && operator.operator.paymentsActive && operator.access.mode === "MEMBER" ? <OperatorHeaderWallet key={`wallet:${operatorSlug}`} slug={operatorSlug} /> : null}
           <div className="origin-right scale-90 sm:scale-100">
             <PortalThemeToggle />
           </div>

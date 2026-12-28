@@ -3,9 +3,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { BusinessAccount, businessAccountStatuses } from "../models/businessAccount.model.js";
 import { BusinessAccountMember } from "../models/businessAccountMember.model.js";
-import { BusinessCreditAccount } from "../models/businessCreditAccount.model.js";
 import { Branch, branchStatusValues } from "../models/branch.model.js";
-import { getCreditBalances } from "../services/creditAccount.service.js";
 import { getOperatorContext } from "../middleware/operatorContext.middleware.js";
 import { resolveClientAccountBranchScopes } from "../utils/clientScope.js";
 import { TenantMembership } from "../models/tenantMembership.model.js";
@@ -110,24 +108,9 @@ export async function listOperatorBusinessAccounts(request: Request, response: R
       .lean()
       .exec()
   ]);
-  const creditAccounts = context.role !== "CLIENT" && accounts.length
-    ? await BusinessCreditAccount.find({ businessAccountId: { $in: accounts.map(({ _id }) => _id) } })
-      .select("businessAccountId status validFrom validUntil approvedCreditLimitMinor reservedCreditMinor unbilledCreditMinor invoicedOutstandingMinor customerAdvanceBalanceMinor reservedAdvanceMinor")
-      .lean().exec()
-    : [];
-  const creditByAccountId = new Map(creditAccounts.map((credit) => [String(credit.businessAccountId), getCreditBalances(credit)]));
-
   return response.status(200).json({
     success: true,
-    accounts: accounts.map((account) => ({
-      ...account,
-      creditSummary: creditByAccountId.get(String(account._id))
-        ? {
-            availableCreditMinor: creditByAccountId.get(String(account._id))!.availableCreditMinor,
-            outstandingMinor: creditByAccountId.get(String(account._id))!.totalOwedMinor
-          }
-        : null
-    })),
+    accounts,
     pagination: {
       page: filters.page,
       pageSize: filters.pageSize,

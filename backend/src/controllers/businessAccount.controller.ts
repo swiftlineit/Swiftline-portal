@@ -818,11 +818,12 @@ function buildAccountPayload(data: BusinessAccountBody, existingEncryptedRegistr
       industry: data.company.industry,
     monthlyShipmentVolume: data.company.monthlyShipmentVolume
   };
-  const isOperatorTenant = getTenantContext()?.kind === "OPERATOR";
+  const tenantKind = getTenantContext()?.kind;
+  const isOperatorTenant = tenantKind === "OPERATOR";
   if (isOperatorTenant || newAccount) {
     companyPayload.requestedCreditLimit = {
-      currency: isOperatorTenant ? data.company.requestedCreditCurrency : "INR",
-      amount: isOperatorTenant ? data.company.requestedCreditLimit ?? null : null
+      currency: "INR",
+      amount: null
     };
   }
 
@@ -1589,6 +1590,8 @@ export async function updateBusinessAccount(request: Request, response: Response
   });
   if (getTenantContext()?.kind !== "OPERATOR") {
     account.company.requestedCreditLimit = legacyRequestedCreditLimit;
+  } else {
+    account.company.requestedCreditLimit = { currency: "INR", amount: null };
   }
 
   // A replaced document or an edited contact/company field group must not keep a

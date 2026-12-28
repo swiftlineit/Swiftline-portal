@@ -48,6 +48,8 @@ export interface IShipmentQrPayment extends mongoose.Document, TenantOwnedFields
   currency: PrepaidCurrency;
   pricingHash: string;
   pricingRevision: number;
+  qrAccountId?: mongoose.Types.ObjectId | null;
+  payeeSnapshot?: { payeeName: string; upiId: string; slot: string; version: number } | null;
   utr: string;
   normalizedReference: string;
   status: ShipmentQrPaymentStatus;
@@ -95,6 +97,16 @@ const shipmentQrPaymentSchema = new mongoose.Schema<IShipmentQrPayment>({
   currency: { type: String, enum: prepaidCurrencyValues, default: "INR", required: true },
   pricingHash: { type: String, required: true, trim: true, maxlength: 128 },
   pricingRevision: { type: Number, min: 0, default: 0 },
+  qrAccountId: { type: mongoose.Schema.Types.ObjectId, ref: "BranchPaymentQr", default: null },
+  payeeSnapshot: {
+    type: new mongoose.Schema({
+      payeeName: { type: String, required: true, maxlength: 160 },
+      upiId: { type: String, required: true, maxlength: 160 },
+      slot: { type: String, enum: ["PRIMARY", "BACKUP"], required: true },
+      version: { type: Number, required: true, min: 0 },
+    }, { _id: false }),
+    default: null,
+  },
   utr: { type: String, required: true, trim: true, maxlength: 120 },
   normalizedReference: { type: String, required: true, trim: true, uppercase: true, maxlength: 120 },
   status: { type: String, enum: shipmentQrPaymentStatusValues, required: true, default: "SUBMITTED", index: true },

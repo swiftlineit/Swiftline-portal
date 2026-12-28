@@ -3,6 +3,14 @@ import { fetchWithAuth } from "@/lib/shipmentsList";
 import type { OperatorSession } from "@/lib/operatorDirectory";
 
 export type OperatorHomeData = {
+  payments?: {
+    walletAvailableMinor: number | null;
+    walletHeldMinor: number | null;
+    pendingQrPayments: number;
+    pendingTopUps: number;
+    pendingRefunds: number;
+    openRecoveries: number;
+  };
   success: true;
   role: OperatorSession["membership"]["role"];
   shipmentCount: number;
@@ -24,7 +32,6 @@ export type OperatorHomeData = {
     bookedAt: string | null;
   }>;
   accountStatuses?: Array<{ status: string; count: number }>;
-  creditStatuses?: Record<string, number>;
   operations?: {
     pendingAccountReviews: number;
     pendingChanges: number;
@@ -34,19 +41,6 @@ export type OperatorHomeData = {
     pendingAccounts: Array<{ id: string; name: string; createdAt: string }>;
     latestQueries: Array<{ id: string; subject: string; accountName: string; kind: string; createdAt: string }>;
   };
-  finance?: {
-    activeCreditAccounts: number;
-    pendingCreditReviews: number;
-    outstandingMinor: number;
-    overdueMinor: number;
-    overdueStatements: number;
-  };
-  credit?: {
-    availableCapacityMinor: number;
-    totalOwedMinor: number;
-    usedCreditMinor: number;
-    creditLimitMinor: number;
-  } | null;
 };
 
 export async function getOperatorHome(operatorSlug: string, signal?: AbortSignal): Promise<OperatorHomeData> {

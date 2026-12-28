@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { getOperatorContext } from "../middleware/operatorContext.middleware.js";
 import { Tenant } from "../models/tenant.model.js";
+import { operatorPaymentsActive } from "../services/operatorPaymentPolicy.service.js";
 
 export async function getOperatorSession(request: Request, response: Response) {
   const context = getOperatorContext(request);
@@ -14,7 +15,7 @@ export async function getOperatorSession(request: Request, response: Response) {
 
   return response.json({
     success: true,
-    operator: { id: String(context.tenantId), slug: context.slug, companyName: tenant.companyName },
+    operator: { id: String(context.tenantId), slug: context.slug, companyName: tenant.companyName, paymentsActive: operatorPaymentsActive() },
     membership: {
       role: context.role,
       assignedBranches: context.assignedBranches.map(String)

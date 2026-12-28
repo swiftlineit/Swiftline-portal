@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { env } from "../../config/env.js";
+import { currentWalletFlags, operatorPaymentsActive, walletAccountEligible } from "../operatorPaymentPolicy.service.js";
 import { PrepaidAccount } from "../../models/prepaidAccount.model.js";
 import {
   PrepaidTransaction,
@@ -13,9 +13,8 @@ import { WalletRecoveryPayment } from "../../models/walletRecoveryPayment.model.
 import { ShipmentFunding } from "../../models/shipmentFunding.model.js";
 import { BusinessAccount } from "../../models/businessAccount.model.js";
 import { walletFreshStartDate } from "./walletCutover.service.js";
-import { walletFreshStartKey } from "./walletCutoverPolicy.js";
+import { currentWalletPolicyKey } from "./walletCutoverPolicy.js";
 import {
-  getTenantContext,
   getTenantIdForWrite,
 } from "../tenantScope.service.js";
 
@@ -27,6 +26,10 @@ export class WalletError extends Error {
   ) {
     super(message);
   }
+}
+
+function paymentSupportLabel() {
+  return operatorPaymentsActive() ? "your operator" : "Swiftline";
 }
 
 function assertTransaction(session: mongoose.ClientSession) {
@@ -61,9 +64,8 @@ export function verifiedWalletAvailableMinor(wallet: {
 
 export function assertWalletSpendingEnabled() {
   if (
-    !env.WALLET_SPENDING_ENABLED ||
-    !env.WALLET_REFERENCE_REGISTRY_READY ||
-    getTenantContext()?.kind === "OPERATOR"
+    !currentWalletFlags().spendingEnabled ||
+    !currentWalletFlags().referenceRegistryReady
   ) {
     throw new WalletError(
       "Wallet payments are not available right now.",
@@ -85,12 +87,12 @@ export async function loadWallet(
     _id: businessAccountId,
     accountKind: { $ne: "INDIVIDUAL_SENTINEL" },
   })
-    .select("_id status suspension.mode")
+    .select("_id status suspension.mode kycReview.overallStatus")
     .session(session)
     .lean()
     .exec();
   if (!account) throw new WalletError("Business account not found.", 404);
-  if (!allowInactive && account.status !== "active")
+  if (!allowInactive && !walletAccountEligible(account))
     throw new WalletError("This account cannot use the wallet.", 403);
   let wallet = await PrepaidAccount.findOne({ businessAccountId })
     .session(session)
@@ -243,7 +245,7 @@ export async function moveWallet(input: Movement) {
         shipmentDraftId: input.shipmentDraftId ?? null,
         walletPolicyVersion: 1,
         walletLaunchKey: (await walletFreshStartDate(input.session))
-          ? walletFreshStartKey
+          ? currentWalletPolicyKey()
           : null,
         transactionType: input.type,
         direction:
@@ -289,7 +291,7 @@ export async function reserveWallet(input: {
   assertWalletSpendingEnabled();
   assertWalletAmount(input.amountMinor);
   const launchKey = (await walletFreshStartDate(input.session))
-    ? walletFreshStartKey
+    ? currentWalletPolicyKey()
     : null;
   const targetKey = input.amendmentId
     ? `AMENDMENT:${input.amendmentId}`
@@ -325,7 +327,7 @@ export async function reserveWallet(input: {
   const wallet = await loadWallet(input.businessAccountId, input.session);
   if (wallet.spendingLockedAt || await WalletRecovery.exists({ businessAccountId: input.businessAccountId, status: { $ne: "RESOLVED" } }).session(input.session)) {
     throw new WalletError(
-      "Wallet spending is paused while Swiftline reviews an outstanding payment. Add funds or contact Swiftline for help.",
+      `Wallet spending is paused while ${paymentSupportLabel()} reviews an outstanding payment. Add funds or contact ${paymentSupportLabel()} for help.`,
       423,
       "WALLET_RECOVERY_LOCKED",
     );
@@ -414,7 +416,7 @@ export async function settleWalletReservation(
   if (reservation.status !== "HELD")
     throw new WalletError("Wallet reservation is no longer held.");
   const launchKey = (await walletFreshStartDate(session))
-    ? walletFreshStartKey
+    ? currentWalletPolicyKey()
     : null;
   if ((reservation.walletLaunchKey ?? null) !== launchKey)
     throw new WalletError(
@@ -424,7 +426,7 @@ export async function settleWalletReservation(
   for (const allocation of reservation.provisionalAllocations ?? []) {
     const lot = await WalletTopUp.findById(allocation.topUpId).session(session).exec();
     if (!lot || lot.reservedMinor < allocation.amountMinor) {
-      throw new WalletError("The reserved top-up allocation could not be verified. Contact Swiftline.");
+      throw new WalletError(`The reserved top-up allocation could not be verified. Contact ${paymentSupportLabel()}.`);
     }
     const isPending = lot.status === "SUBMITTED" && lot.walletPolicyVersion === 2;
     await WalletTopUp.updateOne(
@@ -478,7 +480,7 @@ export async function walletRefundSplit(
   const reservations = await WalletReservation.find({
     shipmentDraftId,
     status: "COMPLETED",
-    ...(startedAt ? { walletLaunchKey: walletFreshStartKey } : {}),
+    ...(startedAt ? { walletLaunchKey: currentWalletPolicyKey() } : {}),
   })
     .session(session ?? null)
     .lean()
@@ -500,7 +502,7 @@ export async function walletRefundSplit(
       branchId: completedWalletFunding.branchId,
       amountMinor: completedWalletFunding.walletAmountMinor || completedWalletFunding.amountMinor,
       status: "HELD",
-      ...(startedAt ? { walletLaunchKey: walletFreshStartKey } : {}),
+      ...(startedAt ? { walletLaunchKey: currentWalletPolicyKey() } : {}),
     }).session(session ?? null).lean().exec();
     if (held) reservations.push(held);
   }
@@ -522,7 +524,7 @@ export async function walletRefundSplit(
     PrepaidTransaction.find({
     shipmentDraftId,
     walletPolicyVersion: 1,
-    ...(startedAt ? { walletLaunchKey: walletFreshStartKey } : {}),
+    ...(startedAt ? { walletLaunchKey: currentWalletPolicyKey() } : {}),
     transactionType: {
       $in: ["AMENDMENT_ADJUSTMENT_CREDITED", "SHIPMENT_CANCELLATION_REFUND", "WALLET_REFUND_APPLIED_TO_RECOVERY"],
     },
@@ -676,7 +678,7 @@ export async function walletSummary(
       : (wallet?.cashBalanceMinor ?? 0) - (wallet?.reservedBalanceMinor ?? 0),
     pendingVerificationMinor: openingReviewRequired ? 0 : (wallet?.provisionalBalanceMinor ?? 0),
     spendingLocked: recoveryLocked,
-    spendingLockReason: recoveryLocked ? (wallet?.spendingLockReason || "Wallet spending is paused while Swiftline reviews an outstanding payment.") : "",
+    spendingLockReason: recoveryLocked ? (wallet?.spendingLockReason || `Wallet spending is paused while ${paymentSupportLabel()} reviews an outstanding payment.`) : "",
     status: wallet?.status ?? "ACTIVE",
     openingReviewRequired,
     // Expose the recorded balance only to the existing financial-account reader.
@@ -685,8 +687,8 @@ export async function walletSummary(
       ? (wallet?.cashBalanceMinor ?? null)
       : null,
     topUpsEnabled:
-      env.WALLET_TOPUPS_ENABLED && env.WALLET_REFERENCE_REGISTRY_READY,
+      currentWalletFlags().topUpsEnabled && currentWalletFlags().referenceRegistryReady,
     spendingEnabled:
-      env.WALLET_SPENDING_ENABLED && env.WALLET_REFERENCE_REGISTRY_READY && !recoveryLocked,
+      currentWalletFlags().spendingEnabled && currentWalletFlags().referenceRegistryReady && !recoveryLocked,
   };
 }

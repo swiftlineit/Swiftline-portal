@@ -192,7 +192,6 @@ html[data-portal-theme="dark"] .operator-workspace-content [data-portal-theme-da
   textarea
 ) {
   border-radius: 0.75rem;
-  border-color: var(--op-input-border);
   background-color: var(--op-input-bg);
   color: var(--op-text);
 }
@@ -202,8 +201,17 @@ html[data-portal-theme="dark"] .operator-workspace-content [data-portal-theme-da
   select,
   textarea
 ):focus {
-  border-color: #0d1282;
-  box-shadow: 0 0 0 3px rgba(13, 18, 130, 0.12);
+  box-shadow: none !important;
+  outline: none;
+}
+
+.operator-workspace-content select:not([multiple]):not(.appearance-none) {
+  appearance: none;
+  padding-right: 2.5rem !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364758b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 0.875rem center;
+  background-repeat: no-repeat;
+  background-size: 1rem;
 }
 
 .operator-workspace-content :is(input:disabled, select:disabled, textarea:disabled) {
@@ -211,9 +219,14 @@ html[data-portal-theme="dark"] .operator-workspace-content [data-portal-theme-da
   opacity: 0.65;
 }
 
-.operator-workspace-content :is(a, button, input, select, textarea):focus-visible {
+.operator-workspace-content :is(a, button):focus-visible {
   outline: 2px solid #657da8;
   outline-offset: 3px;
+}
+
+.operator-workspace-content :is(input, select, textarea):focus-visible {
+  outline: 1px dashed currentColor;
+  outline-offset: 2px;
 }
 
 html[data-portal-theme="dark"] .operator-workspace-content :is(
@@ -221,9 +234,24 @@ html[data-portal-theme="dark"] .operator-workspace-content :is(
   select,
   textarea
 ) {
-  border-color: var(--op-input-border) !important;
   background-color: var(--op-input-bg) !important;
   color: var(--op-text) !important;
+}
+
+html[data-portal-theme="dark"] .operator-workspace-content :is(input, select, textarea):not([aria-invalid="true"]):not([class*="border-rose"]):not([class*="border-red"]) {
+  border-color: var(--op-input-border);
+}
+
+.operator-workspace-content :is(input, select, textarea)[aria-invalid="true"] {
+  border-color: #e11d48 !important;
+}
+
+.operator-workspace-content :is(input, select, textarea)[class*="border-red-"]:focus {
+  border-color: #dc2626 !important;
+}
+
+.operator-workspace-content :is(input, select, textarea)[class*="border-rose-"]:focus {
+  border-color: #e11d48 !important;
 }
 
 html[data-portal-theme="dark"] .operator-workspace-content :is(input, textarea)::placeholder {
@@ -231,6 +259,15 @@ html[data-portal-theme="dark"] .operator-workspace-content :is(input, textarea):
 }
 
 /* Tables */
+.operator-workspace-content table {
+  width: 100%;
+}
+
+.operator-payment-table th:last-child:not([colspan]),
+.operator-payment-table td:last-child:not([colspan]) {
+  text-align: right;
+  padding-right: 0;
+}
 .operator-workspace-content table thead,
 .operator-workspace-content table thead[class~="bg-slate-50"],
 .operator-workspace-content table thead[class~="bg-slate-100"] {

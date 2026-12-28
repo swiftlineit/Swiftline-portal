@@ -132,7 +132,7 @@ import {
   saveCountryRouteCharge,
   updateCountryRateCard
 } from "../controllers/countryRateCard.controller.js";
-import { operatorCreditRouter } from "./operatorCredit.routes.js";
+import { operatorPaymentRouter } from "./operatorPayment.routes.js";
 import { operatorShipmentManifestRouter } from "./operatorShipmentManifest.routes.js";
 import { operatorShipmentCancellationRouter } from "./operatorShipmentCancellation.routes.js";
 import { operatorShipmentAmendmentRouter } from "./operatorShipmentAmendment.routes.js";
@@ -203,7 +203,7 @@ const requireOperatorMemberAccess: RequestHandler = (request, response, next) =>
 };
 
 operatorRouter.use(attachUser, requireOperatorContext, requireOperatorSupportReadOnly, auditOperatorSupportAccess);
-operatorRouter.use("/credit", operatorCreditRouter);
+operatorRouter.use("/payments", operatorPaymentRouter);
 operatorRouter.use("/manifests", operatorShipmentManifestRouter);
 operatorRouter.use(operatorShipmentAmendmentRouter);
 operatorRouter.use(operatorShipmentCancellationRouter);

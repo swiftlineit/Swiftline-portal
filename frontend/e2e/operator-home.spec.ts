@@ -91,8 +91,17 @@ for (const role of ["OPERATOR_ADMIN", "CLIENT"] as const) {
     await expect(page.getByRole("heading", { name: "Booking activity" })).toBeVisible();
     await expect(page.getByRole("link", { name: "NSCDEL311026001" }).filter({ visible: true })).toBeVisible();
     if (role === "CLIENT") {
-      await expect(page.getByText("Available to book")).toBeVisible();
-      await expect(page.getByRole("heading", { name: "Credit usage" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Wallet available", exact: true })).toBeVisible();
+      const overview = page.getByRole("region", { name: "Workspace overview", exact: true });
+      await expect(overview.getByRole("heading", { name: "Payments", exact: true })).toHaveCount(0);
+      await expect(overview.getByRole("heading", { name: "In transit", exact: true }).locator("..").locator("p").first()).toHaveText("2");
+      await expect(overview.getByRole("article")).toHaveCount(4);
+      await expect(page.getByRole("heading", { name: "Business wallet", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Payments setup", exact: true })).toHaveCount(0);
+      const chart = page.getByRole("region", { name: "Booking activity", exact: true });
+      const chartBounds = await chart.boundingBox();
+      const rowBounds = await chart.locator("..").boundingBox();
+      expect(Math.abs(chartBounds!.width - rowBounds!.width)).toBeLessThanOrEqual(1);
       await expect(page.getByRole("heading", { name: "Needs attention" })).toHaveCount(0);
     } else {
       await expect(page.getByRole("heading", { name: "Business accounts" })).toBeVisible();

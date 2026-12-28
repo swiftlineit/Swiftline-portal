@@ -126,7 +126,7 @@ export type ShipmentPricing = {
 };
 
 export type ShipmentFundingPreview = {
-  mode: "BUSINESS_ACCOUNT" | "DIRECT_RAZORPAY" | "COUNTER";
+  mode: "BUSINESS_ACCOUNT" | "DIRECT_RAZORPAY" | "COUNTER" | "OPERATOR_PAYMENTS_PENDING";
   totalPayableMinor: number;
   advanceDeductionMinor: number;
   creditUsageMinor: number;

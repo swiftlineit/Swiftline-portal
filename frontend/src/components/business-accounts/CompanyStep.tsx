@@ -16,12 +16,10 @@ import {
   registrationTypeOptionsByCountry,
   companyTypeOptions,
   countryOptions,
-  currencyOptions,
   industries,
   registrationConfig,
   shipmentVolumes,
   toOptions,
-  getCurrencyCode,
 } from "@/components/business-accounts/FormFieldControls";
 import { AddressAutocompleteField } from "@/components/business-accounts/AddressAutocompleteField";
 import {
@@ -69,7 +67,6 @@ import {
   getPrimaryRegistrationRule,
   getSecondaryRegistrationRule,
 } from "@/lib/businessAccountRegistrationRules";
-import { BUSINESS_ACCOUNT_CREDIT_LIMIT_MAX } from "@/lib/businessAccountContactRules";
 
 // Company step UI for registration and address details.
 export function CompanyStep({
@@ -85,7 +82,6 @@ export function CompanyStep({
   onFieldBlur,
   hideGstTreatmentSection = false,
   operatorBillingAddressForNoCompany = false,
-  allowCreditRequest = false,
 }: {
   formData: BusinessAccountFormData;
   validationErrors: Record<string, string>;
@@ -102,7 +98,6 @@ export function CompanyStep({
   onFieldBlur: (...keys: string[]) => void;
   hideGstTreatmentSection?: boolean;
   operatorBillingAddressForNoCompany?: boolean;
-  allowCreditRequest?: boolean;
 }) {
   const selectedRegistrationCountry = formData.company.registrationCountry;
   const selectedRegistrationConfig =
@@ -1055,40 +1050,6 @@ export function CompanyStep({
             disabled={noCompanyChecked}
             required={!noCompanyChecked}
           />
-          {allowCreditRequest ? <div className="grid grid-cols-[200px_1fr] gap-3">
-            <SearchableSelect
-              label="Currency"
-              info={companyTooltips.requestedCreditCurrency}
-              value={formData.company.requestedCreditCurrency}
-              onChange={(value) => {
-                onFieldBlur("requestedCreditCurrency");
-                onCompanyChange(
-                  "requestedCreditCurrency",
-                  getCurrencyCode(value),
-                );
-              }}
-              options={currencyOptions}
-              error={validationErrors.requestedCreditCurrency}
-              status={fieldStatus.requestedCreditCurrency}
-              disabled={noCompanyChecked}
-              required
-            />
-            <Field
-              label="Requested Credit "
-              placeholder={`Max ${BUSINESS_ACCOUNT_CREDIT_LIMIT_MAX}`}
-              type="number"
-              value={formData.company.requestedCreditLimit}
-              onChange={(value) =>
-                onCompanyChange("requestedCreditLimit", value)
-              }
-              onBlur={() => onFieldBlur("requestedCreditLimit")}
-              error={validationErrors.requestedCreditLimit}
-              status={fieldStatus.requestedCreditLimit}
-              info={`Optional. The credit you would like on the account, up to ${BUSINESS_ACCOUNT_CREDIT_LIMIT_MAX}. Subject to review.`}
-              disabled={noCompanyChecked}
-              max={BUSINESS_ACCOUNT_CREDIT_LIMIT_MAX}
-            />
-          </div> : null}
         </div>
       </section>
     </div>

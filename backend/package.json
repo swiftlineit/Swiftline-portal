@@ -149,7 +149,6 @@
     "test:credit:booking-integration": "tsx --test src/tests/creditBooking.integration.test.ts",
     "test:credit:agreement": "tsx --test src/tests/creditAgreement.test.ts",
     "test:credit:agreement-pdf": "tsx --test --test-name-pattern=PDF src/tests/creditAgreement.test.ts",
-    "test:credit:integration": "tsx --test src/tests/creditAccount.integration.test.ts",
     "test:shipment-invoice-revisions": "tsx --test src/tests/shipmentInvoiceRevision.test.ts",
     "test:credit:billing": "tsx --test src/tests/creditBillingCycle.test.ts",
     "test:credit:billing-integration": "tsx --test src/tests/creditBillingCycle.integration.test.ts",
@@ -219,7 +218,9 @@
     "test:shipment:als-tracking-rate-limit-integration": "tsx --test src/tests/alsTrackingRateLimit.integration.test.ts",
     "test:async-concurrency": "tsx --test src/tests/runWithConcurrency.test.ts",
     "test:wallet:offline": "node src/scripts/runPrepaidOfflineTests.mjs --wallet-only",
-    "audit:static-qr-wallet": "tsx src/scripts/prepareStaticQrWallet.ts"
+    "audit:static-qr-wallet": "tsx src/scripts/prepareStaticQrWallet.ts",
+    "audit:operator-wallet-fresh-start": "tsx src/scripts/migrateOperatorWalletFreshStart.ts",
+    "migrate:operator-wallet-fresh-start": "tsx src/scripts/migrateOperatorWalletFreshStart.ts --apply"
   },
   "keywords": [],
   "author": "",

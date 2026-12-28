@@ -8,6 +8,7 @@ import { FiChevronDown, FiChevronLeft, FiDownload, FiEdit3, FiEye, FiSearch, FiX
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import BusinessAccountSuspensionDialog from "@/components/business-accounts/BusinessAccountSuspensionDialog";
 import { useOperatorSupportReadOnly } from "@/components/operators/OperatorSupportBoundary";
+import BranchPaymentQrSection from "@/components/branches/BranchPaymentQrSection";
 import OperatorPageLoading from "@/components/operators/OperatorLoadingState";
 import {
   formatBranchLabel,
@@ -34,15 +35,11 @@ import {
 
 const PAGE_SIZE = 20;
 const EMPTY_PAGINATION: OperatorDirectoryPagination = { page: 1, pageSize: PAGE_SIZE, total: 0, totalPages: 0 };
-type BranchTab = "overview" | "accounts" | "users";
+type BranchTab = "overview" | "accounts" | "users" | "payments";
 
 const branchStatusActions: Record<BranchStatus, string> = {
   DRAFT: "Move to draft", ACTIVE: "Activate", INACTIVE: "Deactivate", SUSPENDED: "Suspend", CLOSED: "Close"
 };
-
-function formatMoney(minor?: number): string {
-  return minor == null ? "-" : new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(minor / 100);
-}
 
 function branchStatusClass(status: BranchStatus | string): string {
   switch (status) {
@@ -153,12 +150,10 @@ function BranchAccountRows({ accounts, operatorSlug, canOpen, canManage, busy, o
   return <>
     <div className="hidden overflow-x-auto lg:block"><table className="w-full min-w-[900px] border-collapse text-left text-sm">
       <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-600"><tr>
-        <th className="px-4 py-3">Business account</th><th className="px-4 py-3">Available credit</th><th className="px-4 py-3">Outstanding</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">KYC status</th><th className="px-4 py-3">Created</th><th className="px-4 py-3 text-right">Actions</th>
+        <th className="px-4 py-3">Business account</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">KYC status</th><th className="px-4 py-3">Created</th><th className="px-4 py-3 text-right">Actions</th>
       </tr></thead>
       <tbody>{accounts.map((account) => <tr key={account._id} className="border-t border-slate-200 align-middle">
         <td className="px-4 py-4"><p className="font-semibold text-slate-950">{businessAccountName(account)}</p><p className="mt-1 text-xs text-slate-600">{account.accountId}</p></td>
-        <td className="px-4 py-4 tabular-nums text-slate-800">{formatMoney(account.creditSummary?.availableCreditMinor)}</td>
-        <td className="px-4 py-4 tabular-nums text-slate-800">{formatMoney(account.creditSummary?.outstandingMinor)}</td>
         <td className="px-4 py-4 text-slate-700">{formatBranchLabel(account.status)}</td>
         <td className="px-4 py-4 text-slate-700">{formatBranchLabel(account.kycReview?.overallStatus || "documents_pending")}</td>
         <td className="px-4 py-4 text-slate-700">{new Date(account.createdAt).toLocaleDateString("en-IN")}</td>
@@ -167,7 +162,7 @@ function BranchAccountRows({ accounts, operatorSlug, canOpen, canManage, busy, o
     </table></div>
     <ul className="divide-y divide-slate-200 lg:hidden">{accounts.map((account) => <li key={account._id} className="space-y-3 px-4 py-4">
       <div className="flex items-start justify-between gap-3"><div><p className="font-semibold text-slate-950">{businessAccountName(account)}</p><p className="mt-1 text-xs text-slate-600">{account.accountId}</p></div>{actions(account)}</div>
-      <dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-slate-500">Available credit</dt><dd className="font-medium tabular-nums">{formatMoney(account.creditSummary?.availableCreditMinor)}</dd></div><div><dt className="text-slate-500">Outstanding</dt><dd className="font-medium tabular-nums">{formatMoney(account.creditSummary?.outstandingMinor)}</dd></div><div><dt className="text-slate-500">Status</dt><dd>{formatBranchLabel(account.status)}</dd></div><div><dt className="text-slate-500">KYC</dt><dd>{formatBranchLabel(account.kycReview?.overallStatus || "documents_pending")}</dd></div><div><dt className="text-slate-500">Created</dt><dd>{new Date(account.createdAt).toLocaleDateString("en-IN")}</dd></div></dl>
+      <dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-slate-500">Status</dt><dd>{formatBranchLabel(account.status)}</dd></div><div><dt className="text-slate-500">KYC</dt><dd>{formatBranchLabel(account.kycReview?.overallStatus || "documents_pending")}</dd></div><div><dt className="text-slate-500">Created</dt><dd>{new Date(account.createdAt).toLocaleDateString("en-IN")}</dd></div></dl>
     </li>)}</ul>
   </>;
 }
@@ -378,7 +373,7 @@ export default function OperatorBranchDetailPage({ operatorSlug, branchId, initi
   }
 
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    const tabs: BranchTab[] = ["overview", "accounts", "users"];
+    const tabs: BranchTab[] = ["overview", "accounts", "users", ...(operator?.membership.role === "OPERATOR_ADMIN" && !supportReadOnly ? ["payments" as const] : [])];
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     const currentIndex = tabs.indexOf(activeTab);
@@ -445,7 +440,7 @@ export default function OperatorBranchDetailPage({ operatorSlug, branchId, initi
         {branch ? (
           <>
             <div role="tablist" aria-label="Branch sections" className="flex gap-1 overflow-x-auto border-b border-slate-300">
-              {([ ["overview", "Overview"], ["accounts", "Business accounts"], ["users", "Users"] ] as const).map(([tab, label]) => (
+              {([ ["overview", "Overview"], ["accounts", "Business accounts"], ["users", "Users"], ...(operator?.membership.role === "OPERATOR_ADMIN" && !supportReadOnly ? [["payments", "Payments"] as const] : []) ] as const).map(([tab, label]) => (
                 <button key={tab} id={`branch-tab-${tab}`} type="button" role="tab" tabIndex={activeTab === tab ? 0 : -1} aria-selected={activeTab === tab} aria-controls={`branch-panel-${tab}`} onClick={() => selectTab(tab)} onKeyDown={handleTabKeyDown} className={`min-h-11 whitespace-nowrap border-b-2 px-3 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0D1282] sm:px-4 ${activeTab === tab ? "border-[#0D1282] text-[#0D1282]" : "border-transparent text-slate-600 hover:border-slate-400 hover:text-slate-950"}`}>{label}</button>
               ))}
             </div>
@@ -513,6 +508,11 @@ export default function OperatorBranchDetailPage({ operatorSlug, branchId, initi
               {usersError ? <div role="alert" className="flex flex-col gap-3 px-4 py-8 sm:flex-row sm:items-center sm:justify-between sm:px-5"><p className="text-sm text-rose-800">{usersError}</p><button type="button" onClick={() => { setUsersLoading(true); setUsersError(""); setUsersRetryKey((current) => current + 1); }} className="min-h-9 rounded-md border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">Try again</button></div> : usersLoading ? <LoadingRows /> : branchUsers.length === 0 ? <div className="px-5 py-12 text-center"><p className="text-sm font-semibold text-slate-900">No users with access</p><p className="mt-2 text-sm text-slate-600">Team members and account clients with branch access will appear here.</p></div> : <BranchUserRows users={branchUsers} operatorSlug={operatorSlug} branchId={branchId} />}
               {!usersLoading && !usersError ? <DirectoryPagination pagination={usersPagination} onPageChange={(nextPage) => { setUsersLoading(true); setUsersError(""); setUserPage(nextPage); }} /> : null}
             </section>
+            {operator?.membership.role === "OPERATOR_ADMIN" && !supportReadOnly ? (
+              <section id="branch-panel-payments" role="tabpanel" aria-labelledby="branch-tab-payments" hidden={activeTab !== "payments"}>
+                {activeTab === "payments" ? <BranchPaymentQrSection branchId={branchId} operatorSlug={operatorSlug} /> : null}
+              </section>
+            ) : null}
           </>
         ) : null}
       </div>

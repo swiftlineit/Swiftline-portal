@@ -50,9 +50,13 @@ async function insertNotifications(
   session?: mongoose.ClientSession
 ) {
   const tenantContext = getTenantContext();
-  if (tenantContext?.kind === "OPERATOR" && !await Tenant.exists({
-    _id: tenantContext.tenantId, kind: "OPERATOR", status: "ACTIVE"
-  }).session(session ?? null)) return;
+  if (tenantContext?.kind === "OPERATOR") {
+    const tenant = await Tenant.findOne({ _id: tenantContext.tenantId, kind: "OPERATOR", status: "ACTIVE" }).select("slug").session(session ?? null).lean().exec();
+    if (!tenant) return;
+    if (/^\/(client\/payments|dashboard\/payments)(\/|\?|$)/.test(input.href)) {
+      input = { ...input, href: `/portal/${encodeURIComponent(tenant.slug)}/payments` };
+    }
+  }
 
   const uniqueRecipients = [...new Map(recipientUserIds.map((id) => [String(id), id])).values()];
   const operations = uniqueRecipients.map((recipientUserId) => ({
@@ -207,29 +211,12 @@ export async function notifyActiveAdmins(input: NotificationInput, session?: mon
   await insertNotifications(admins.map((admin) => admin._id), input, session);
 }
 
-/** Credit requests reach Swiftline admins or the owning operator's reviewers. */
+/** Retired Swiftline credit requests may only notify the global admin audience. */
 export async function notifyCreditFacilityReviewers(input: NotificationInput, session?: mongoose.ClientSession) {
   const tenantContext = getTenantContext();
   if (!tenantContext) throw new Error("Credit review notifications require an explicit tenant context.");
-  if (tenantContext.kind === "SWIFTLINE") {
-    await notifyActiveAdmins(input, session);
-    return;
-  }
-
-  const [tenant, memberships] = await Promise.all([
-    Tenant.findById(tenantContext.tenantId).select("slug").lean().exec(),
-    TenantMembership.find({
-      tenantId: tenantContext.tenantId,
-      role: { $in: ["OPERATOR_ADMIN", "FINANCE"] },
-      status: "ACTIVE"
-    }).select("userId").session(session ?? null).lean().exec()
-  ]);
-  if (!tenant?.slug) throw new Error("The operator credit review notification has no tenant slug.");
-
-  await insertNotifications(memberships.map((membership) => membership.userId), {
-    ...input,
-    href: `/portal/${tenant.slug}/credit`
-  }, session);
+  if (tenantContext.kind !== "SWIFTLINE") throw new Error("Credit review notifications are not available in operator workspaces.");
+  await notifyActiveAdmins(input, session);
 }
 
 /** Local business-account review notices must reach only the owning operator admins. */
@@ -361,7 +348,25 @@ export async function notifyFlightOperationsStaff(
 }
 
 /** Branch-owned operational events such as public bookings and payment holds. */
-export const notifyBranchOperationsStaff = notifyFlightOperationsStaff;
+export async function notifyBranchOperationsStaff(
+  branchId: mongoose.Types.ObjectId,
+  input: NotificationInput,
+  session?: mongoose.ClientSession
+) {
+  const context = getTenantContext();
+  if (context?.kind !== "OPERATOR") return notifyFlightOperationsStaff(branchId, input, session);
+  const tenant = await Tenant.findOne({ _id: context.tenantId, kind: "OPERATOR", status: "ACTIVE" }).select("slug").session(session ?? null).lean().exec();
+  const members = await TenantMembership.find({
+    tenantId: context.tenantId,
+    status: "ACTIVE",
+    $or: [{ role: "OPERATOR_ADMIN" }, { role: "OPERATIONS", assignedBranches: branchId }],
+  }).select("userId").session(session ?? null).lean().exec();
+  if (!tenant) return;
+  await insertNotifications(members.map((member) => member.userId), {
+    ...input,
+    href: `/portal/${encodeURIComponent(tenant.slug)}/payments`,
+  }, session);
+}
 
 /**
  * Pickup notifications are intentionally narrower than the general branch

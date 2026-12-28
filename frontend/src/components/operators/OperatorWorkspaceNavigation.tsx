@@ -7,7 +7,7 @@ import type { IconType } from "react-icons";
 import {
   FiBriefcase,
   FiChevronDown,
-  FiCreditCard,
+  FiDollarSign,
   FiFileText,
   FiGitBranch,
   FiGrid,
@@ -68,7 +68,7 @@ export function navigationFor(operator: OperatorSession, operatorSlug: string): 
     }
   }
 
-  accounts.push({ label: "Credit", path: `${base}/credit`, icon: FiCreditCard });
+  accounts.push({ label: "Payments", path: `${base}/payments`, icon: FiDollarSign });
 
   return [
     { label: "Operations", links: operations },
@@ -82,7 +82,7 @@ export function quickActionsFor(operator: OperatorSession, operatorSlug: string)
   if (supportReadOnly) {
     return [
       { label: "Shipments", path: `${base}/shipments`, icon: FiPackage },
-      { label: "Credit", path: `${base}/credit`, icon: FiCreditCard }
+      { label: "Payments", path: `${base}/payments`, icon: FiDollarSign }
     ];
   }
 
@@ -100,7 +100,7 @@ export function quickActionsFor(operator: OperatorSession, operatorSlug: string)
     case "FINANCE":
       return [
         { label: "Shipments", path: `${base}/shipments`, icon: FiPackage },
-        { label: "Credit", path: `${base}/credit`, icon: FiCreditCard }
+        { label: "Payments", path: `${base}/payments`, icon: FiDollarSign }
       ];
     default:
       return [];

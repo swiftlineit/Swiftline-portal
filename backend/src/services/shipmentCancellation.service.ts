@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { operatorPaymentsActive } from "./operatorPaymentPolicy.service.js";
 import { walletRefundSplit, refundWallet } from "./prepaid/wallet.service.js";
 import { isHistoricalWalletBooking, assertHistoricalRefundNotStarted, hasVerifiedHistoricalInvoicePayment } from "./prepaid/walletCutover.service.js";
 import { AuditLog } from "../models/auditLog.model.js";
@@ -117,17 +118,17 @@ export function isLegacyCreditOnlyFunding(input: {
   chargePaymentSource?: string | null;
   fundingSource?: string | null;
 }) {
-  return input.tenantKind === "SWIFTLINE"
+  return (input.tenantKind === "SWIFTLINE" || (input.tenantKind === "OPERATOR" && operatorPaymentsActive()))
     && input.chargePaymentSource === "BUSINESS_ACCOUNT"
     && !input.fundingSource;
 }
 
-async function cancellationFinancialTreatment(
+export async function cancellationFinancialTreatment(
   shipmentDraftId: mongoose.Types.ObjectId,
   session?: mongoose.ClientSession
 ): Promise<CancellationFinancialTreatment> {
   const tenantContext = getTenantContext();
-  if (tenantContext?.kind !== "SWIFTLINE") return "STANDARD";
+  if (!tenantContext || (tenantContext.kind !== "SWIFTLINE" && !operatorPaymentsActive())) return "STANDARD";
   const ownerFilter = { tenantId: tenantContext.tenantId };
   // Sessions must not run queries concurrently inside a financial transaction.
   const charge = await ShipmentCharge.findOne({ shipmentDraftId, ...ownerFilter })
@@ -733,6 +734,9 @@ export async function approveShipmentCancellation(input: {
     });
   }
   if (tenantContext?.kind === "OPERATOR") {
+    if (operatorPaymentsActive() && await ShipmentFunding.exists({ shipmentDraftId: preflightCancellation.shipmentDraftId, status: { $ne: "COMPLETED" } })) {
+      throw new ShipmentCancellationError(409, "Resolve payment verification or recovery before settling this cancellation.");
+    }
     if (input.feeBaseMinor > 0 && input.feeReason.trim().length < 5) {
       throw new ShipmentCancellationError(400, "Explain the operator cancellation fee.");
     }
@@ -907,6 +911,14 @@ export async function approveShipmentCancellation(input: {
         shipmentDraftId: cancellation.shipmentDraftId,
         status: "COMPLETED"
       }).session(session).exec();
+      if (operatorPaymentsActive()) {
+        const currentFunding = await ShipmentFunding.findOne({ shipmentDraftId: cancellation.shipmentDraftId }).session(session).exec();
+        if (currentFunding && currentFunding.status !== "COMPLETED") throw new ShipmentCancellationError(409, "Resolve payment verification or recovery before cancellation settlement.");
+        if (currentFunding) {
+          const locked = await ShipmentFunding.updateOne({ _id: currentFunding._id, status: "COMPLETED", version: currentFunding.version }, { $inc: { version: 1 } }, { session });
+          if (locked.modifiedCount !== 1) throw new ShipmentCancellationError(409, "Payment funding changed while reviewing cancellation.");
+        }
+      }
       const legacyWalletFunding = prepaidFunding?.source === "BUSINESS_WALLET";
       const manualHistoricalRefund = !cancellation.gatewayRefundPlan && await isHistoricalWalletBooking(cancellation.shipmentDraftId, session);
       const refundSplit = await walletRefundSplit(cancellation.shipmentDraftId, amounts.refundableAmountMinor, session);

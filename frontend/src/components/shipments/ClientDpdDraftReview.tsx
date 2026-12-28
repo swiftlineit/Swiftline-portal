@@ -46,6 +46,7 @@ import {
 } from "@/lib/clientDashboard";
 import { getDraftRateCardContext, type ClientCountryRateCard } from "@/lib/countryRateCards";
 import { getOperatorSession } from "@/lib/operatorDirectory";
+import OperatorBookingPayment, { type OperatorBookingPaymentHandle } from "@/components/operators/OperatorBookingPayment";
 import {
   autocompleteOperatorAddress,
   autocompleteOperatorConsignorAddress,
@@ -451,6 +452,9 @@ export default function ClientDpdDraftReview({
   const deferredPricingParcels = useDeferredValue(parcelForms);
   const [parcelCountInput, setParcelCountInput] = useState(String(parcelForms.length));
   const [counterMethod, setCounterMethod] = useState<CounterPaymentInput["method"]>("CASH");
+  const [operatorPaymentsActive, setOperatorPaymentsActive] = useState(false);
+  const [operatorCashSelected, setOperatorCashSelected] = useState(false);
+  const operatorPayment = useRef<OperatorBookingPaymentHandle>(null);
   const [counterReference, setCounterReference] = useState("");
   const [counterNote, setCounterNote] = useState("");
   const [selectedPaymentSource, setSelectedPaymentSource] = useState<"STATIC_QR" | "BUSINESS_WALLET" | "BUSINESS_WALLET_QR">("STATIC_QR");
@@ -862,6 +866,7 @@ export default function ClientDpdDraftReview({
 
       try {
         const operatorSession = operatorSlug ? await getOperatorSession(operatorSlug) : null;
+        setOperatorPaymentsActive(operatorSession?.operator.paymentsActive === true);
         const currentUser = operatorSlug
           ? ({ email: "", role: "client" } as ClientShellUser)
           : await loadCurrentUser();
@@ -1329,7 +1334,9 @@ export default function ClientDpdDraftReview({
         : undefined;
       let result;
       if (operatorSlug) {
-        result = await createOperatorShipment(operatorSlug, currentDraft._id, acceptedPricingHash ?? costEstimate.pricingHash, counterPayment);
+        const funding = operatorPaymentsActive ? await operatorPayment.current?.prepare() : undefined;
+        if (operatorPaymentsActive && funding === undefined) throw new Error("Payment details are still loading. Try again.");
+        result = await createOperatorShipment(operatorSlug, currentDraft._id, acceptedPricingHash ?? costEstimate.pricingHash, funding ? undefined : counterPayment, funding ?? undefined);
       } else {
         const pricingHash = acceptedPricingHash ?? costEstimate.pricingHash;
         if (paymentSource === "STATIC_QR" || paymentSource === "BUSINESS_WALLET_QR") {
@@ -1853,7 +1860,9 @@ export default function ClientDpdDraftReview({
               <section className={operatorSlug
                 ? "border border-slate-200 bg-white p-4 rounded-2xl"
                 : "rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"}>
-                {operatorIndividualBooking ? (
+                {operatorPaymentsActive && operatorSlug && draft && costEstimate ? <OperatorBookingPayment ref={operatorPayment} slug={operatorSlug} draftId={draft._id} pricingHash={costEstimate.pricingHash} beforeLoad={draftChanged ? flushDraftChanges : undefined} business={draft.customerType === "BUSINESS"} disabled={busy} onCashChange={setOperatorCashSelected} /> : null}
+                {operatorSlug && !operatorPaymentsActive && !operatorIndividualBooking ? <p role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-950">Business shipment booking will be available after this operator workspace launches Payments. Staff can continue recording cash and other walk-in payments.</p> : null}
+                {operatorIndividualBooking && (!operatorPaymentsActive || operatorCashSelected) ? (
                   <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
                     <h3 className="text-sm font-semibold text-amber-950">Payment received</h3>
                     <p className="mt-1 text-xs leading-5 text-amber-900">Record the walk-in customer&apos;s external payment method. The full payable amount is recorded after booking succeeds.</p>
@@ -1897,8 +1906,8 @@ export default function ClientDpdDraftReview({
                   <button
                     type="button"
                     onClick={() => void (operatorSlug ? handleCreateLabel() : handleCreateLabel(undefined, false, selectedPaymentSource))}
-                    disabled={busy || isCurrentCountryPaused || (selectedPaymentSource === "BUSINESS_WALLET" && walletPaymentBlocked)}
-                    title={isCurrentCountryPaused ? "Booking paused for this destination" : undefined}
+                    disabled={busy || isCurrentCountryPaused || (operatorSlug && !operatorPaymentsActive && !operatorIndividualBooking) || (selectedPaymentSource === "BUSINESS_WALLET" && walletPaymentBlocked)}
+                    title={isCurrentCountryPaused ? "Booking paused for this destination" : operatorSlug && !operatorPaymentsActive && !operatorIndividualBooking ? "Payments must be launched before business shipments can be booked" : undefined}
                     className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-900 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-400"
                   >
                     {!operatorSlug ? <FiCreditCard aria-hidden="true" className="h-4 w-4" /> : null}
@@ -1946,7 +1955,7 @@ export default function ClientDpdDraftReview({
                   forceGst={forceGst}
                   onForceGstChange={setForceGst}
                   busy={busy}
-                  showFunding={!operatorIndividualBooking}
+                  showFunding={!operatorSlug && !operatorIndividualBooking}
                 />
                 {/* The full restricted-goods list lives in a modal so the booking
                     panel stays compact. It sits last, above the declaration. */}

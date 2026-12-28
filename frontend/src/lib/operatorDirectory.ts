@@ -10,7 +10,7 @@ export type OperatorDirectoryPagination = {
 
 export type OperatorSession = {
   success: true;
-  operator: { id: string; slug: string; companyName: string };
+  operator: { id: string; slug: string; companyName: string; paymentsActive?: boolean };
   membership: { role: "OPERATOR_ADMIN" | "OPERATIONS" | "FINANCE" | "CLIENT"; assignedBranches: string[] };
   access: { mode: "MEMBER" | "PLATFORM_SUPPORT"; readOnly: boolean; expiresAt?: string };
 };
@@ -25,10 +25,19 @@ export type OperatorBusinessAccount = {
   company?: { companyName?: string };
   kycReview?: { overallStatus?: string };
   assignedBranch?: { _id: string; name: string; code: string; status: string } | null;
-  creditSummary?: { availableCreditMinor: number; outstandingMinor: number } | null;
   createdAt: string;
   updatedAt: string;
 };
+
+export function operatorBusinessAccountName(account: {
+  accountId: string;
+  company?: { companyName?: string };
+  contact?: { firstName?: string; lastName?: string };
+}) {
+  return account.company?.companyName?.trim()
+    || [account.contact?.firstName, account.contact?.lastName].filter(Boolean).join(" ").trim()
+    || account.accountId;
+}
 
 export type OperatorBranch = {
   _id: string;

@@ -2,10 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import mongoose from "mongoose";
 import { env } from "../config/env.js";
 import { getSwiftlineTenantId } from "./swiftlineTenant.service.js";
+import type { OperatorPaymentPolicy } from "./operatorPaymentPolicy.service.js";
 
 export type TenantContext = {
   tenantId: mongoose.Types.ObjectId;
   kind: "SWIFTLINE" | "OPERATOR";
+  operatorPayments?: OperatorPaymentPolicy;
   /** Platform support sessions can read tenant data but must never change it. */
   readOnly?: boolean;
   supportSessionId?: mongoose.Types.ObjectId;

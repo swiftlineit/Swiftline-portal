@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { allowedBranchIds } from "../middleware/branchAccess.middleware.js";
+import { getTenantContext } from "../services/tenantScope.service.js";
 import {
   bulkReviewShipmentQrPayments,
   countShipmentQrPayments,
@@ -39,9 +40,13 @@ export async function listPaymentVerificationQueue(request: Request, response: R
     countShipmentQrPayments({ status: "APPROVED", branchIds }),
     countShipmentQrPayments({ status: "REJECTED", branchIds })
   ]);
+  const total = getTenantContext()?.kind === "OPERATOR"
+    ? await countShipmentQrPayments({ status, branchIds })
+    : undefined;
   return response.status(200).json({
     success: true,
     payments,
+    ...(total !== undefined ? { total, totalPages: Math.max(1, Math.ceil(total / limit)) } : {}),
     counts: { SUBMITTED: submitted, APPROVED: approved, REJECTED: rejected }
   });
 }

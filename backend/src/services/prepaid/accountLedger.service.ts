@@ -10,9 +10,11 @@ import { ShipmentRefundPayout } from "../../models/shipmentRefundPayout.model.js
 import { WalletRecoveryPayment } from "../../models/walletRecoveryPayment.model.js";
 import { WalletTopUp } from "../../models/walletTopUp.model.js";
 import { walletFreshStartDate } from "./walletCutover.service.js";
-import { walletFreshStartKey } from "./walletCutoverPolicy.js";
+import { currentWalletPolicyKey } from "./walletCutoverPolicy.js";
 import { attachLedgerShipments, type LedgerDocument } from "./ledgerReferences.service.js";
-import { getDataAccessTenantId } from "../tenantScope.service.js";
+import { getDataAccessTenantId, getTenantContext } from "../tenantScope.service.js";
+import { OperatorCounterPayment } from "../../models/operatorCounterPayment.model.js";
+import { ShipmentDraft } from "../../models/shipmentDraft.model.js";
 
 export type AccountLedgerRow = {
   _id: string; createdAt: Date; transactionType: string; direction: "CREDIT" | "DEBIT" | "NONE";
@@ -69,7 +71,7 @@ export async function listAccountLedger(input: {
         description: { $literal: "Offline payment received and applied to an outstanding shipment payment." } } },
     ] } },
     { $unionWith: { coll: PrepaidTransaction.collection.name, pipeline: [
-      { $match: { ...scope, walletPolicyVersion: 1, ...(startedAt ? { walletLaunchKey: walletFreshStartKey } : {}) } },
+      { $match: { ...scope, walletPolicyVersion: 1, ...(startedAt ? { walletLaunchKey: currentWalletPolicyKey() } : {}) } },
       { $project: { _id: { $concat: ["wallet:", { $toString: "$_id" }] }, createdAt: 1, transactionType: 1,
         direction: 1, amountMinor: 1, currency: 1, shipmentDraftId: 1, referenceType: 1, referenceId: 1,
         description: 1, reference: "$idempotencyKey", cashBalanceAfterMinor: 1, reservedBalanceAfterMinor: 1,
@@ -77,7 +79,7 @@ export async function listAccountLedger(input: {
     ] } },
     { $unionWith: { coll: PrepaidTransaction.collection.name, pipeline: [
       { $match: { ...scope, transactionType: { $in: historicalPaymentTypes }, amountMinor: { $gt: 0 },
-        $or: [{ walletPolicyVersion: { $ne: 1 } }, ...(startedAt ? [{ walletPolicyVersion: 1, walletLaunchKey: { $ne: walletFreshStartKey } }] : [])] } },
+        $or: [{ walletPolicyVersion: { $ne: 1 } }, ...(startedAt ? [{ walletPolicyVersion: 1, walletLaunchKey: { $ne: currentWalletPolicyKey() } }] : [])] } },
       // Historical funding, top-ups and reset adjustments are deliberately not
       // carried into the new wallet view or its running balance.
       { $project: { _id: { $concat: ["historical-wallet:", { $toString: "$_id" }] }, createdAt: 1,
@@ -119,6 +121,21 @@ export async function listAccountLedger(input: {
         currency: 1, shipmentDraftId: 1, paymentSource: "$method", status: { $literal: "VERIFIED" }, reference: 1,
         description: { $literal: "Amendment reduction paid outside the wallet and verified by staff." } } },
     ] } },
+    ...(getTenantContext()?.kind === "OPERATOR" ? [{ $unionWith: {
+      coll: OperatorCounterPayment.collection.name,
+      pipeline: [
+        { $match: { tenantId: input.tenantId } },
+        { $lookup: { from: ShipmentDraft.collection.name, localField: "shipmentDraftId", foreignField: "_id", pipeline: [{ $match: scope }], as: "ownedDraft" } },
+        { $match: { "ownedDraft.0": { $exists: true } } },
+        { $project: {
+          _id: { $concat: ["operator-counter:", { $toString: "$_id" }] }, createdAt: "$recordedAt",
+          transactionType: { $cond: [{ $eq: ["$direction", "REFUNDED"] }, "OPERATOR_COUNTER_REFUND", "OPERATOR_COUNTER_COLLECTION"] },
+          direction: { $cond: [{ $eq: ["$direction", "REFUNDED"] }, "DEBIT", "CREDIT"] },
+          amountMinor: 1, currency: { $literal: "INR" }, shipmentDraftId: 1, reference: 1,
+          paymentSource: "$method", status: { $literal: "RECORDED" }, description: "$note",
+        } },
+      ],
+    } }] : []),
     ...(input.walletOnly ? [{ $match: { paymentSource: "BUSINESS_WALLET" } }] : []),
     ...(input.from || input.to ? [{ $match: { createdAt: { ...(input.from ? { $gte: input.from } : {}), ...(input.to ? { $lte: input.to } : {}) } } }] : []),
     { $sort: { createdAt: -1, _id: -1 } }

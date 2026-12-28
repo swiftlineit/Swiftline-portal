@@ -1,5 +1,7 @@
 "use client";
 
+import { OperatorLoadingIndicator } from "./OperatorLoadingState";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -137,7 +139,7 @@ const draftStatusOptions = [
 function formatDate(value: string) {
   if (!value) return "-";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "-" : new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(date);
+  return Number.isNaN(date.getTime()) ? "-" : new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(date);
 }
 
 function formatMoney(amountMinor: number | null, currency: string) {
@@ -225,7 +227,8 @@ export default function OperatorShipmentWorkspace({ operatorSlug }: { operatorSl
         return;
       }
       setError(cause instanceof Error ? cause.message : "Unable to load shipments for this operator.");
-    }).finally(() => { if (active) setLoading(false); });
+      setLoading(false);
+    });
     return () => { active = false; controller.abort(); };
   }, [operatorSlug, router]);
 
@@ -460,9 +463,7 @@ export default function OperatorShipmentWorkspace({ operatorSlug }: { operatorSl
 
         <section aria-label={tab === "booked" ? "Booked shipments" : "Shipment drafts"} className="mt-5 overflow-hidden rounded-lg border border-slate-200 bg-white">
           {loading ? (
-            <div aria-label="Loading shipments" className="animate-pulse space-y-3 p-4 sm:p-5">
-              <div className="h-11 rounded bg-slate-100" /><div className="h-14 rounded bg-slate-100" /><div className="h-14 rounded bg-slate-100" />
-            </div>
+            <OperatorLoadingIndicator label="Loading shipments" className="min-h-64 p-5" />
           ) : visibleRows.length === 0 ? (
             <div className="px-5 py-12 text-center">
               <p className="text-base font-semibold text-slate-900">{tab === "booked" ? "No booked shipments yet" : "No shipment drafts"}</p>

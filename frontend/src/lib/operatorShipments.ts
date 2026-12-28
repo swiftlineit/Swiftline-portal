@@ -166,7 +166,8 @@ export function createOperatorShipment(
   operatorSlug: string,
   shipmentDraftId: string,
   acceptedPricingHash: string,
-  counterPayment?: CounterPaymentInput
+  counterPayment?: CounterPaymentInput,
+  funding?: { paymentSource: "STATIC_QR" | "BUSINESS_WALLET" | "BUSINESS_WALLET_QR"; fundingReferenceId?: string }
 ) {
   return requestOperatorJson<{
     success: true;
@@ -183,7 +184,7 @@ export function createOperatorShipment(
   }>(
     operatorSlug,
     `dpd-labels/drafts/${encodeURIComponent(shipmentDraftId)}/create-shipment`,
-    jsonBody({ acceptedPricingHash, ...(counterPayment ? { counterPayment } : {}) })
+      jsonBody({ acceptedPricingHash, ...(counterPayment ? { counterPayment } : {}), ...funding })
   );
 }
 

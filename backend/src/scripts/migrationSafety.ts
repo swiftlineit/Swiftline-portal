@@ -21,7 +21,8 @@ export const standaloneProductionTenantMigrationSteps = [
   "offline-payment-indexes",
   "activity-log-indexes",
   "prepaid-release-indexes",
-  "static-qr-wallet-fresh-start"
+  "static-qr-wallet-fresh-start",
+  "operator-static-qr-wallet-fresh-start",
 ] as const;
 
 export type ProductionTenantMigrationStep =

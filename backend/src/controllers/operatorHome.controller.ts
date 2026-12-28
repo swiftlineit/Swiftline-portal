@@ -3,9 +3,9 @@ import mongoose from "mongoose";
 import type { QueryFilter } from "mongoose";
 import { getOperatorContext } from "../middleware/operatorContext.middleware.js";
 import { BusinessAccount, type IBusinessAccount } from "../models/businessAccount.model.js";
-import { BusinessAccountMember } from "../models/businessAccountMember.model.js";
-import { BusinessCreditAccount } from "../models/businessCreditAccount.model.js";
-import { CreditBillingStatement } from "../models/creditBillingStatement.model.js";
+import { BusinessAccountMember, financialRoles } from "../models/businessAccountMember.model.js";
+import { operatorPaymentsActive } from "../services/operatorPaymentPolicy.service.js";
+import { summarizeOperatorPayments } from "../services/operatorPaymentSummary.service.js";
 import { DpdShipment } from "../models/dpdShipment.model.js";
 import { OperatorContactQuery } from "../models/operatorContactQuery.model.js";
 import { ShipmentAmendment } from "../models/shipmentAmendment.model.js";
@@ -14,7 +14,6 @@ import { ShipmentDraft, type IShipmentDraft } from "../models/shipmentDraft.mode
 import { ShipmentEvent } from "../models/shipmentEvent.model.js";
 import { ShipmentInvoice, type IShipmentInvoice } from "../models/shipmentInvoice.model.js";
 import { Tenant } from "../models/tenant.model.js";
-import { getCreditBalances, getMemberCreditPermissions } from "../services/creditAccount.service.js";
 import { buildOperatorAccountAccessFilter } from "../services/operatorDirectory.service.js";
 import { availableClientAccountIds } from "../services/businessAccountSuspension.service.js";
 
@@ -69,13 +68,13 @@ export async function getOperatorHome(request: Request, response: Response) {
   const isAdmin = context.role === "OPERATOR_ADMIN";
   const memberRows = isClient ? await BusinessAccountMember.find({
     tenantId, user: new mongoose.Types.ObjectId(String(user._id)), status: "active"
-  }).select("businessAccount role creditPermissions").lean().exec() : [];
+  }).select("businessAccount role").lean().exec() : [];
   const clientAccountIds = isClient
     ? await availableClientAccountIds(memberRows.map((member) => member.businessAccount))
     : [];
   const financialAccountIds = memberRows
     .filter((member) => clientAccountIds.some((accountId) => String(accountId) === String(member.businessAccount))
-      && getMemberCreditPermissions(member.role, member.creditPermissions).includes("viewCreditDetails"))
+      && financialRoles.includes(member.role))
     .map((member) => member.businessAccount);
   const accountFilter: QueryFilter<IBusinessAccount> = {
     tenantId,
@@ -180,62 +179,32 @@ export async function getOperatorHome(request: Request, response: Response) {
     return { day, count: row?.count || 0, ...(!isClient ? { amountMinor: row?.amountMinor || 0 } : {}) };
   });
 
+  const payments = operatorPaymentsActive() ? await summarizeOperatorPayments({
+    tenantId,
+    financialAccountIds: isClient ? financialAccountIds : await BusinessAccount.distinct("_id", accountFilter).exec() as mongoose.Types.ObjectId[],
+    paymentScope: isClient ? { businessAccountId: { $in: financialAccountIds } } : context.role === "OPERATOR_ADMIN" ? {} : { branchId: { $in: context.assignedBranches } },
+    financialAccess: !isClient || financialAccountIds.length > 0,
+  }) : undefined;
+
   if (isClient) {
-    const creditAccounts = financialAccountIds.length
-      ? await BusinessCreditAccount.find({ tenantId, businessAccountId: { $in: financialAccountIds } })
-        .select("businessAccountId status validFrom validUntil approvedCreditLimitMinor reservedCreditMinor unbilledCreditMinor invoicedOutstandingMinor customerAdvanceBalanceMinor reservedAdvanceMinor")
-        .lean().exec()
-      : [];
-    const credit = creditAccounts.reduce((sum, account) => {
-      const balances = getCreditBalances(account, now);
-      sum.availableCapacityMinor += balances.availableBookingCapacityMinor;
-      sum.totalOwedMinor += balances.totalOwedMinor;
-      sum.usedCreditMinor += balances.usedCreditMinor;
-      sum.creditLimitMinor += account.approvedCreditLimitMinor;
-      return sum;
-    }, { availableCapacityMinor: 0, totalOwedMinor: 0, usedCreditMinor: 0, creditLimitMinor: 0 });
     return response.json({
       success: true, role: context.role, shipmentCount, bookedToday, bookedThisMonth, inTransit,
       banners: (tenant?.branding?.banners ?? []).map((banner) => ({
         id: String(banner._id), heading: banner.heading || "", description: banner.description || ""
       })),
       trend, recentShipments,
-      credit: financialAccountIds.length ? credit : null
+      ...(payments ? { payments } : {})
     });
   }
 
   if (isFinance) {
-    const accountIds = await BusinessAccount.distinct("_id", accountFilter).exec() as mongoose.Types.ObjectId[];
-    const creditRows = accountIds.length ? await BusinessCreditAccount.find({
-      tenantId, businessAccountId: { $in: accountIds }
-    }).select("businessAccountId status unbilledCreditMinor invoicedOutstandingMinor")
-      .lean().exec() : [];
-    const creditStatuses = creditRows.reduce<Record<string, number>>((result, row) => {
-      result[row.status] = (result[row.status] || 0) + 1;
-      return result;
-    }, {});
-    const outstandingMinor = creditRows.reduce((sum, row) => sum + row.unbilledCreditMinor + row.invoicedOutstandingMinor, 0);
-    const overdue = accountIds.length ? await CreditBillingStatement.aggregate<{ _id: null; amountMinor: number; count: number }>([
-      { $match: {
-        tenantId, businessAccountId: { $in: accountIds }, dueAt: { $lt: now },
-        outstandingAmountMinor: { $gt: 0 }, status: { $nin: ["PAID", "VOID"] }
-      } },
-      { $group: { _id: null, amountMinor: { $sum: "$outstandingAmountMinor" }, count: { $sum: 1 } } }
-    ]).exec() : [];
     return response.json({
       success: true, role: context.role, shipmentCount, bookedToday, bookedThisMonth, inTransit,
       banners: (tenant?.branding?.banners ?? []).map((banner) => ({
         id: String(banner._id), heading: banner.heading || "", description: banner.description || ""
       })),
       trend, recentShipments,
-      creditStatuses,
-      finance: {
-        activeCreditAccounts: creditStatuses.ACTIVE || 0,
-        pendingCreditReviews: creditStatuses.PENDING_REVIEW || 0,
-        outstandingMinor,
-        overdueMinor: overdue[0]?.amountMinor || 0,
-        overdueStatements: overdue[0]?.count || 0
-      }
+      ...(payments ? { payments } : {})
     });
   }
 
@@ -260,6 +229,7 @@ export async function getOperatorHome(request: Request, response: Response) {
     })),
     trend, recentShipments,
     accountStatuses: accountStatuses.map((row) => ({ status: row._id, count: row.count })),
+    ...(payments ? { payments } : {}),
     operations: {
       pendingAccountReviews: pendingAccountCount,
       pendingChanges: amendments + cancellations,

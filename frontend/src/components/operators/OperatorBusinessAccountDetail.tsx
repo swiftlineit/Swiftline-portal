@@ -89,15 +89,6 @@ function formatAddress(address?: BusinessAddress | null) {
   ].filter(Boolean).join(", ");
 }
 
-function accountMoney(amount: number | null | undefined, currency: string | undefined) {
-  if (amount == null) return "Not provided";
-  try {
-    return new Intl.NumberFormat("en-IN", { style: "currency", currency: currency || "INR", maximumFractionDigits: 2 }).format(amount);
-  } catch {
-    return `${currency || "INR"} ${amount.toLocaleString("en-IN")}`;
-  }
-}
-
 function accountDate(value?: string | null) {
   if (!value) return "Not recorded";
   const date = new Date(value);
@@ -359,7 +350,6 @@ export default function OperatorBusinessAccountDetail({ operatorSlug, accountId 
                   <AccountDetailField label="Website" value={account.company.website} />
                   <AccountDetailField label="Industry" value={account.company.industry} />
                   <AccountDetailField label="Monthly shipment volume" value={account.company.monthlyShipmentVolume} />
-                  <AccountDetailField label="Requested credit limit" value={accountMoney(account.company.requestedCreditLimit.amount, account.company.requestedCreditLimit.currency)} />
                   <AccountDetailField label="Operating countries" value={(account.company.operatingCountries?.length ? account.company.operatingCountries : [account.company.operatingCountry]).filter(Boolean).join(", ")} />
                   <AccountDetailField label="Account origin" value={account.origin} />
                   <AccountDetailField label="Shipment types" value={account.contact.shipmentTypes?.map(displayStatus).join(", ")} />
@@ -390,10 +380,9 @@ export default function OperatorBusinessAccountDetail({ operatorSlug, accountId 
               ) : null}
 
               <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-                <div className="border-b border-slate-200 px-4 py-4 sm:px-5"><h2 className="font-semibold text-slate-950">Account setup and billing</h2><p className="mt-1 text-sm text-slate-600">Operator-local branch, credit, and tax billing configuration.</p></div>
+                <div className="border-b border-slate-200 px-4 py-4 sm:px-5"><h2 className="font-semibold text-slate-950">Account setup and billing</h2><p className="mt-1 text-sm text-slate-600">Operator branch and tax billing configuration.</p></div>
                 <dl className="grid gap-x-6 gap-y-5 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-3">
                   <AccountDetailField label="Assigned branch" value={account.assignedBranch && typeof account.assignedBranch !== "string" ? `${account.assignedBranch.name} (${account.assignedBranch.code})` : "Not assigned"} />
-                  <AccountDetailField label="Credit limit review" value={account.creditLimitStatus} />
                   <AccountDetailField label="Deposit status" value={account.depositStatus} />
                   <AccountDetailField label="Agreement status" value={account.agreementStatus} />
                   <AccountDetailField label="GST billing preference" value={account.gstBilling?.requestedTreatment} />

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { operatorPaymentsActive } from "./operatorPaymentPolicy.service.js";
 import { walletRefundSplit } from "./prepaid/wallet.service.js";
 import { BusinessCreditAccount } from "../models/businessCreditAccount.model.js";
 import { CreditBillingAdjustment } from "../models/creditBillingAdjustment.model.js";
@@ -199,7 +200,7 @@ export async function previewAmendmentFunding(input: {
 
   const amendedAmountMinor = toMinor(input.pricing.totalAmount);
   if (
-    getTenantContext()?.kind !== "OPERATOR"
+    (getTenantContext()?.kind !== "OPERATOR" || operatorPaymentsActive())
     && input.customerType !== "BUSINESS"
     && rootDirectPaymentSources.has(charge.paymentSource)
   ) {
@@ -229,11 +230,11 @@ export async function previewAmendmentFunding(input: {
     };
   }
 
-  const rootDirectAmendmentPayment = getTenantContext()?.kind !== "OPERATOR"
+  const rootDirectAmendmentPayment = (getTenantContext()?.kind !== "OPERATOR" || operatorPaymentsActive())
     && input.purpose === "AMENDMENT"
     && charge.paymentSource === "ADMIN_DIRECT";
   if (
-    getTenantContext()?.kind !== "OPERATOR"
+    (getTenantContext()?.kind !== "OPERATOR" || operatorPaymentsActive())
     && (
       paidShipmentSources.has(charge.paymentSource)
       || rootDirectAmendmentPayment
@@ -410,11 +411,11 @@ async function applyShipmentBillingAdjustment(input: {
   }
 
   const amendedAmountMinor = toMinor(input.pricing.totalAmount);
-  const rootBusinessAmendment = getTenantContext()?.kind !== "OPERATOR"
+  const rootBusinessAmendment = (getTenantContext()?.kind !== "OPERATOR" || operatorPaymentsActive())
     && draft?.customerType === "BUSINESS"
     && input.purpose === "AMENDMENT";
   if (
-    getTenantContext()?.kind !== "OPERATOR"
+    (getTenantContext()?.kind !== "OPERATOR" || operatorPaymentsActive())
     && (paidShipmentSources.has(charge.paymentSource) || rootBusinessAmendment)
   ) {
     const adjustment = calculatePrepaidAdjustment(invoice, amendedAmountMinor);

@@ -21,54 +21,12 @@ const input = {
 };
 
 describe("credit facility notification audience", () => {
-  test("operator credit requests go only to that tenant's active admin and finance memberships", async (context) => {
+  test("operator workspaces cannot send credit facility review notifications", async () => {
     const tenantId = new mongoose.Types.ObjectId();
-    const operatorAdminId = new mongoose.Types.ObjectId();
-    const financeId = new mongoose.Types.ObjectId();
-    let membershipFilter: Record<string, unknown> | undefined;
-    let recipients: Array<{ id: mongoose.Types.ObjectId; href: string }> = [];
-
-    context.mock.method(Tenant, "findById", () => {
-      const query = { select: () => query, lean: () => query, exec: async () => ({ slug: "north-star" }) };
-      return query as never;
-    });
-    context.mock.method(Tenant, "exists", () => ({
-      session: async () => ({ _id: tenantId })
-    }) as never);
-    context.mock.method(TenantMembership, "find", (filter: unknown) => {
-      membershipFilter = filter as Record<string, unknown>;
-      const query = {
-        select: () => query,
-        session: () => query,
-        lean: () => query,
-        exec: async () => [{ userId: operatorAdminId }, { userId: financeId }]
-      };
-      return query as never;
-    });
-    context.mock.method(PortalNotification, "bulkWrite", async (operations: unknown[]) => {
-      recipients = (operations as unknown as NotificationOperation[])
-        .map((operation) => ({
-          id: operation.updateOne.update.$setOnInsert.recipientUserId,
-          href: operation.updateOne.update.$setOnInsert.href
-        }));
-      return {} as never;
-    });
-    context.mock.method(User, "find", () => {
-      const query = { select: () => query, session: () => query, lean: () => query, exec: async () => [] };
-      return query as never;
-    });
-
-    await runWithTenantContext({ tenantId, kind: "OPERATOR" }, () => notifyCreditFacilityReviewers(input));
-
-    assert.deepEqual(membershipFilter, {
-      tenantId,
-      role: { $in: ["OPERATOR_ADMIN", "FINANCE"] },
-      status: "ACTIVE"
-    });
-    assert.deepEqual(recipients, [
-      { id: operatorAdminId, href: "/portal/north-star/credit" },
-      { id: financeId, href: "/portal/north-star/credit" }
-    ]);
+    await assert.rejects(
+      runWithTenantContext({ tenantId, kind: "OPERATOR" }, () => notifyCreditFacilityReviewers(input)),
+      /not available in operator workspaces/i
+    );
   });
 
   test("Swiftline keeps its existing global administrator audience and link", async (context) => {

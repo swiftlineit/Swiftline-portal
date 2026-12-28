@@ -1,6 +1,6 @@
 import { fetchWithAuth } from "@/lib/shipmentsList";
 
-export type OperatorCancellationStatus = "REQUESTED" | "COMPLETED" | "REJECTED";
+export type OperatorCancellationStatus = "REQUESTED" | "AWAITING_REFUND_VERIFICATION" | "COMPLETED" | "REJECTED";
 
 export type OperatorShipmentCancellation = {
   id: string;
@@ -104,12 +104,27 @@ export function approveOperatorShipmentCancellation(operatorSlug: string, cancel
   feeBaseMinor: number;
   feeReason: string;
   reviewNote: string;
+  refundPayout?: { method: "CASH" | "UPI" | "BANK_TRANSFER"; reference?: string; note?: string };
 }) {
   return requestOperatorJson<{ success: true; cancellation: OperatorShipmentCancellation }>(
     operatorSlug,
     `cancellations/${encodeURIComponent(cancellationId)}/approve`,
     postJson({ ...input, settlementConfirmed: true })
   );
+}
+
+export type OperatorCancellationSettlement = {
+  success: true;
+  requestedFeeBaseMinor: number;
+  feeBaseMinor: number;
+  feeTotalMinor: number;
+  walletRefundMinor: number;
+  externalRefundMinor: number;
+  legacyUncollected: boolean;
+};
+
+export function previewOperatorCancellationSettlement(slug: string, id: string, feeBaseMinor: number) {
+  return requestOperatorJson<OperatorCancellationSettlement>(slug, `cancellations/${encodeURIComponent(id)}/settlement?feeBaseMinor=${feeBaseMinor}`);
 }
 
 export function rejectOperatorShipmentCancellation(operatorSlug: string, cancellationId: string, reviewNote: string) {

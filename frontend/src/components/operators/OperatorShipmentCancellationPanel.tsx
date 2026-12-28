@@ -141,7 +141,7 @@ export default function OperatorShipmentCancellationPanel({
                       ? "bg-rose-50 text-rose-800 ring-rose-200"
                       : "bg-amber-50 text-amber-900 ring-amber-200"
                 }`}>
-                  {cancellation.status === "REQUESTED" ? "Awaiting operator review" : cancellation.status === "COMPLETED" ? "Cancelled" : "Request declined"}
+                  {cancellation.status === "REQUESTED" ? "Awaiting operator review" : cancellation.status === "AWAITING_REFUND_VERIFICATION" ? "Awaiting refund verification" : cancellation.status === "COMPLETED" ? "Cancelled" : "Request declined"}
                 </span>
                 <span className="text-xs text-slate-500">Requested {formatDate(cancellation.requestedAt)}</span>
               </div>
@@ -149,7 +149,7 @@ export default function OperatorShipmentCancellationPanel({
                 <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Original invoice</dt><dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatMoney(cancellation.originalAmountMinor)}</dd></div>
                 {cancellation.status === "COMPLETED" ? <>
                   <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Cancellation fee</dt><dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatMoney(cancellation.feeTotalMinor ?? 0)}</dd></div>
-                  <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Credit released</dt><dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatMoney(cancellation.refundableAmountMinor ?? 0)}</dd></div>
+                  <div><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Refundable amount</dt><dd className="mt-1 font-semibold tabular-nums text-slate-900">{formatMoney(cancellation.refundableAmountMinor ?? 0)}</dd></div>
                 </> : null}
               </dl>
               <div className="rounded-md border border-slate-200 px-3 py-3 text-sm leading-5 text-slate-700 sm:px-4">
@@ -192,7 +192,7 @@ export default function OperatorShipmentCancellationPanel({
                   aria-describedby={`cancellation-help-${draftId}`}
                   className="w-full resize-y rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm leading-5 text-slate-900 outline-none transition focus:border-[#0D1282] focus:ring-2 focus:ring-[#0D1282]/20"
                 />
-                <p id={`cancellation-help-${draftId}`} className="mt-1.5 text-xs leading-5 text-slate-500">Operator staff will review the request and any financial adjustment before the invoice or credit balance changes. {500 - reason.length} characters remaining.</p>
+                <p id={`cancellation-help-${draftId}`} className="mt-1.5 text-xs leading-5 text-slate-500">Operator staff will review the request and any financial adjustment before any invoice or payment adjustment. {500 - reason.length} characters remaining.</p>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-xs leading-5 text-slate-500">Minimum 5 characters. Maximum 500.</p>

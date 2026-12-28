@@ -273,3 +273,18 @@ test("branch details show named accounts and open read-only branch-user profiles
   expect(branchApiRequests.some((request) => request.path.endsWith(`/branches/${branchId}/users/${clientMembershipId}`))).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test("operator branch QR configuration lives in its Payments tab", async ({ page }, testInfo) => {
+  await mockOperatorBranchApi(page, "OPERATOR_ADMIN", "ACTIVE");
+  await page.route(`**/api/v1/operators/${operatorSlug}/payments/branches/${branchId}/qr`, (route) => json(route, { success: true, accounts: [] }));
+  await page.goto(`/portal/${operatorSlug}/branches/${branchId}`);
+  await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "Static UPI QR accounts" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Payments", exact: true }).click();
+  await expect(page.getByRole("tabpanel", { name: "Payments", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Static UPI QR accounts" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("branch-payments.png"), fullPage: true });
+  await page.getByRole("tab", { name: "Users", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Static UPI QR accounts" })).toHaveCount(0);
+});

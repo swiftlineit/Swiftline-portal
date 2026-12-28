@@ -1,5 +1,5 @@
+import { currentWalletFlags, operatorPaymentsActive } from "../operatorPaymentPolicy.service.js";
 import mongoose from "mongoose";
-import { env } from "../../config/env.js";
 import { AuditLog } from "../../models/auditLog.model.js";
 import { DpdShipment } from "../../models/dpdShipment.model.js";
 import { PrepaidAccount } from "../../models/prepaidAccount.model.js";
@@ -19,6 +19,9 @@ import { claimQrReference } from "./qrPaymentReference.service.js";
 import { normalizeQrPaymentReference } from "../../models/shipmentQrPayment.model.js";
 
 export const paymentRecoveryClientReason = "Payment verification was unsuccessful. Please contact Swiftline for help.";
+const currentPaymentRecoveryReason = () => operatorPaymentsActive()
+  ? "Payment verification was unsuccessful. Please contact your operator for help."
+  : paymentRecoveryClientReason;
 
 function assertTransaction(session: mongoose.ClientSession) {
   if (!session.inTransaction()) throw new WalletError("Payment recovery requires a database transaction.", 500);
@@ -48,7 +51,7 @@ async function addPaymentHold(input: {
     status: "ON_HOLD",
     holdReason: "payment_issue",
     holdCategory: "PAYMENT",
-    note: paymentRecoveryClientReason,
+    note: currentPaymentRecoveryReason(),
     source: "SYSTEM",
     sourceReference: `PAYMENT_RECOVERY:${String(input.recoveryId)}`,
     customerVisible: true,
@@ -65,7 +68,7 @@ async function lockWallet(input: {
   if (!wallet) return;
   if (!wallet.spendingLockedAt) {
     wallet.spendingLockedAt = new Date();
-    wallet.spendingLockReason = paymentRecoveryClientReason;
+    wallet.spendingLockReason = currentPaymentRecoveryReason();
     await wallet.save({ session: input.session });
   }
 }
@@ -76,7 +79,7 @@ async function markShipmentPaymentReviewRequired(input: {
 }) {
   await ShipmentFunding.updateOne(
     { shipmentDraftId: input.shipmentDraftId, status: { $ne: "RELEASED" } },
-    { $set: { status: "REVIEW_REQUIRED", releaseReason: paymentRecoveryClientReason }, $inc: { version: 1 } },
+    { $set: { status: "REVIEW_REQUIRED", releaseReason: currentPaymentRecoveryReason() }, $inc: { version: 1 } },
     { session: input.session, runValidators: true },
   ).exec();
   await ShipmentCharge.updateOne(
@@ -199,7 +202,7 @@ async function createRecovery(input: {
   let recovery: InstanceType<typeof WalletRecovery>;
   let createdNew = false;
   if (existing) {
-    if (existing.amountMinor !== input.amountMinor) throw new WalletError("An existing payment recovery has a different amount. Contact Swiftline.", 409);
+    if (existing.amountMinor !== input.amountMinor) throw new WalletError(`An existing payment recovery has a different amount. Contact ${operatorPaymentsActive() ? "your operator" : "Swiftline"}.`, 409);
     recovery = existing;
   } else {
     const [created] = await WalletRecovery.create([{
@@ -295,7 +298,7 @@ export async function createTopUpSpendRecoveries(input: {
       sourceType: "WALLET_TOP_UP",
       sourceId: input.topUp._id as mongoose.Types.ObjectId,
       amountMinor,
-      reason: paymentRecoveryClientReason,
+      reason: currentPaymentRecoveryReason(),
       actor: input.actor,
       session: input.session,
     });
@@ -318,7 +321,7 @@ export async function createQrPaymentRecovery(input: {
     ...input,
     sourceType: "SHIPMENT_QR_PAYMENT",
     sourceId: input.paymentId,
-    reason: paymentRecoveryClientReason,
+    reason: currentPaymentRecoveryReason(),
   });
 }
 
@@ -652,7 +655,7 @@ export async function recordOfflineRecoveryPayment(input: {
   reference: string;
   actor: mongoose.Types.ObjectId;
 }) {
-  if (!env.WALLET_REFERENCE_REGISTRY_READY) throw new WalletError("Offline recovery recording is paused until payment reference protection is ready.", 423);
+  if (!currentWalletFlags().referenceRegistryReady) throw new WalletError("Offline recovery recording is paused until payment reference protection is ready.", 423);
   const session = await mongoose.startSession();
   try {
     return await session.withTransaction(async () => {

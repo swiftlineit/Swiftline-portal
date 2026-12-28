@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { operatorPaymentsActive } from "../operatorPaymentPolicy.service.js";
 import { DpdShipment } from "../../models/dpdShipment.model.js";
 import { ShipmentDirectPayment } from "../../models/shipmentDirectPayment.model.js";
 import { PublicShipmentPayment } from "../../models/publicShipmentPayment.model.js";
@@ -26,7 +27,9 @@ export class HistoricalRefundReviewError extends Error {
 export async function walletFreshStartDate(
   session?: mongoose.ClientSession,
 ): Promise<Date | null> {
-  if (getTenantContext()?.kind === "OPERATOR") return null;
+  if (getTenantContext()?.kind === "OPERATOR") {
+    return operatorPaymentsActive() ? getTenantContext()!.operatorPayments!.activatedAt : null;
+  }
   const tenantId = await getTenantIdForWrite();
   const marker = await mongoose.connection
     .collection(walletFreshStartCollection)

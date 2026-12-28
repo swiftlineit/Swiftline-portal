@@ -46,7 +46,7 @@ function requestFor(tenantId: mongoose.Types.ObjectId, role: string, userId: mon
   } as unknown as Request;
 }
 
-test("home metrics and charts follow operator, branch, client and credit permissions", async () => {
+test("home metrics and charts follow operator, branch and client scopes without credit metrics", async () => {
   const tenant = new mongoose.Types.ObjectId();
   const otherTenant = new mongoose.Types.ObjectId();
   const branchA = new mongoose.Types.ObjectId();
@@ -118,18 +118,17 @@ test("home metrics and charts follow operator, branch, client and credit permiss
 
   const finance = await home("FINANCE", staff, [branchA]);
   assert.equal(finance.shipmentCount, 1);
-  assert.equal(finance.finance.activeCreditAccounts, 1);
-  assert.equal(finance.finance.overdueMinor, 3000);
-  assert.equal(finance.finance.outstandingMinor, 10000);
+  assert.equal(finance.finance, undefined);
+  assert.equal(finance.creditStatuses, undefined);
 
   const client = await home("CLIENT", owner);
   assert.equal(client.shipmentCount, 1);
   assert.equal(client.recentShipments[0].awb, "HOM1");
   assert.equal(client.trend.reduce((sum: number, row: { count: number }) => sum + row.count, 0), 1);
   assert.equal(client.trend.some((row: { amountMinor?: number }) => row.amountMinor !== undefined), false);
-  assert.equal(client.credit.availableCapacityMinor, 90000);
+  assert.equal(client.credit, undefined);
 
   const restrictedClient = await home("CLIENT", bookingUser);
   assert.equal(restrictedClient.shipmentCount, 1);
-  assert.equal(restrictedClient.credit, null);
+  assert.equal(restrictedClient.credit, undefined);
 });

@@ -1,4 +1,4 @@
-import OperatorCreditPage from "@/components/operators/OperatorCreditPage";
+import { redirect } from "next/navigation";
 
 export default async function OperatorCreditRoute({
   params
@@ -6,5 +6,5 @@ export default async function OperatorCreditRoute({
   params: Promise<{ operatorSlug: string }>;
 }) {
   const { operatorSlug } = await params;
-  return <OperatorCreditPage key={operatorSlug} operatorSlug={operatorSlug} />;
+  redirect(`/portal/${encodeURIComponent(operatorSlug)}/payments`);
 }

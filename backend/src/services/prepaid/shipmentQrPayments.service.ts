@@ -1,4 +1,4 @@
-import { env } from "../../config/env.js";
+import { currentWalletFlags, operatorPaymentsActive } from "../operatorPaymentPolicy.service.js";
 import mongoose from "mongoose";
 import { claimQrReference, releaseQrReference } from "./qrPaymentReference.service.js";
 import { BranchPaymentQr, type BranchPaymentQrSlot } from "../../models/branchPaymentQr.model.js";
@@ -22,7 +22,7 @@ import { enqueueEmails } from "../email/enqueue.js";
 import { notifyBusinessShipmentMembers, notifyBranchOperationsStaff } from "../portalNotification.service.js";
 import { getObjectBuffer } from "../storage/storage.service.js";
 import { StorageObjectNotFoundError } from "../storage/types.js";
-import { getTenantIdForWrite } from "../tenantScope.service.js";
+import { getTenantContext, getTenantIdForWrite } from "../tenantScope.service.js";
 import { createQrPaymentRecovery, markShipmentPaymentReviewRequiredForRecovery } from "./walletRecovery.service.js";
 import { settleWalletReservation } from "./wallet.service.js";
 
@@ -119,14 +119,16 @@ export async function listBranchPaymentQrs(branchId: mongoose.Types.ObjectId, in
 /** The active collection accounts a customer may see for this branch, primary first. */
 export async function getBranchPaymentQrOptions(branchId: mongoose.Types.ObjectId) {
   const rows = sortBranchPaymentQrsBySlot(await BranchPaymentQr.find({ branchId, isActive: true }).exec());
-  return Promise.all(rows.map(async (row) => ({
+  const options = await Promise.all(rows.map(async (row) => ({
     id: String(row._id),
     slot: row.slot,
     payeeName: row.payeeName,
     upiId: row.upiId,
     instructions: row.instructions,
+    ...(getTenantContext()?.kind === "OPERATOR" ? { version: row.version } : {}),
     image: serializeImage(row.image, await imageBase64(row.image))
   })));
+  return operatorPaymentsActive() ? options.filter((option) => Boolean(option.image)) : options;
 }
 
 export async function upsertBranchPaymentQr(input: {
@@ -153,9 +155,10 @@ export async function upsertBranchPaymentQr(input: {
         branchId: input.branchId,
         slot: input.slot,
         createdBy: input.userId,
-        version: 0,
+        ...(getTenantContext()?.kind === "OPERATOR" ? {} : { version: 0 }),
         tenantId
-      }
+      },
+      ...(getTenantContext()?.kind === "OPERATOR" ? { $inc: { version: 1 } } : {}),
     },
     { upsert: true, returnDocument: "after", runValidators: true, setDefaultsOnInsert: true }
   ).exec();
@@ -188,9 +191,10 @@ export async function setBranchPaymentQrImage(input: {
         branchId: input.branchId,
         slot: input.slot,
         createdBy: input.userId,
-        version: 0,
+        ...(getTenantContext()?.kind === "OPERATOR" ? {} : { version: 0 }),
         tenantId
-      }
+      },
+      ...(getTenantContext()?.kind === "OPERATOR" ? { $inc: { version: 1 } } : {}),
     },
     { upsert: true, returnDocument: "after", runValidators: true, setDefaultsOnInsert: true }
   ).exec();
@@ -237,6 +241,8 @@ async function nextAttemptNumber(
 }
 
 type ShipmentQrPaymentSubmissionInput = {
+  qrAccountId?: mongoose.Types.ObjectId;
+  qrVersion?: number;
   audience: ShipmentQrPaymentAudience;
   shipmentDraftId: mongoose.Types.ObjectId;
   amendmentId?: mongoose.Types.ObjectId | null;
@@ -268,6 +274,9 @@ async function createShipmentQrPaymentSubmissionInTransaction(
 ): Promise<{ payment: InstanceType<typeof ShipmentQrPayment>; created: boolean }> {
   minor(input.amountMinor);
   minor(input.amountPaidMinor);
+  if (operatorPaymentsActive() && input.amountPaidMinor !== input.amountMinor) {
+    throw new ShipmentQrPaymentError("Pay the exact amount shown for this booking or amendment.", 409, "QR_PAYMENT_AMOUNT_MISMATCH");
+  }
   const walletAmountMinor = input.walletAmountMinor ?? 0;
   const shipmentTotalMinor = input.shipmentTotalMinor ?? input.amountMinor;
   if (!Number.isSafeInteger(walletAmountMinor) || walletAmountMinor < 0 || !Number.isSafeInteger(shipmentTotalMinor) || shipmentTotalMinor <= 0) {
@@ -341,6 +350,12 @@ async function createShipmentQrPaymentSubmissionInTransaction(
 
   const tenantId = await getTenantIdForWrite();
   const attemptNumber = await nextAttemptNumber(targetKey, input.shipmentDraftId, session);
+  const selectedQr = operatorPaymentsActive()
+    ? await BranchPaymentQr.findOne({ _id: input.qrAccountId, branchId: input.branchId, version: input.qrVersion, isActive: true }).session(session).lean().exec()
+    : null;
+  if (operatorPaymentsActive() && (!selectedQr?.payeeName || !selectedQr.upiId || !selectedQr.image?.storageKey)) {
+    throw new ShipmentQrPaymentError("The receiving QR account changed or is unavailable. Refresh the payment details.", 409, "QR_ACCOUNT_CHANGED");
+  }
   let payment: InstanceType<typeof ShipmentQrPayment> | undefined;
   [payment] = await ShipmentQrPayment.create([{
       tenantId,
@@ -362,6 +377,10 @@ async function createShipmentQrPaymentSubmissionInTransaction(
       currency: "INR",
       pricingHash: input.pricingHash,
       pricingRevision: input.pricingRevision ?? 0,
+      ...(selectedQr ? {
+        qrAccountId: selectedQr._id,
+        payeeSnapshot: { payeeName: selectedQr.payeeName, upiId: selectedQr.upiId, slot: selectedQr.slot, version: selectedQr.version },
+      } : {}),
       utr: input.utr.trim(),
       normalizedReference,
       status: "SUBMITTED",
@@ -372,7 +391,7 @@ async function createShipmentQrPaymentSubmissionInTransaction(
       submittedAt: new Date()
     }], { session });
   if (!payment) throw new ShipmentQrPaymentError("The payment reference could not be saved.", 500);
-  if (env.WALLET_REFERENCE_REGISTRY_READY) await claimQrReference(payment.utr, `SHIPMENT_QR:${payment._id}`, session);
+  if (currentWalletFlags().referenceRegistryReady) await claimQrReference(payment.utr, `SHIPMENT_QR:${payment._id}`, session);
 
   if (amendment) {
     const previousReferenceId = amendment.paymentReferenceId;
@@ -584,7 +603,7 @@ export async function reviewShipmentQrPayment(input: {
       const payment = await ShipmentQrPayment.findOne({ _id: input.paymentId, status: "SUBMITTED", ...branchFilter }).session(session).exec();
       if (!payment) throw new ShipmentQrPaymentError("This payment is no longer awaiting verification.", 409, "QR_PAYMENT_NOT_PENDING");
       // Also protect approvals of submissions created before the registry was activated.
-      if (env.WALLET_REFERENCE_REGISTRY_READY && input.decision === "APPROVE") {
+      if (currentWalletFlags().referenceRegistryReady && input.decision === "APPROVE") {
         await claimQrReference(payment.utr, `SHIPMENT_QR:${payment._id}`, session);
       }
 
@@ -749,6 +768,14 @@ export async function reviewShipmentQrPayment(input: {
             session,
           });
         } else {
+          const directFunding = operatorPaymentsActive() ? await ShipmentFunding.findOne({
+            shipmentDraftId: payment.shipmentDraftId, source: "STATIC_QR", sourceReferenceId: payment._id,
+          }).session(session).exec() : null;
+          if (directFunding && payment.businessAccountId && await DpdShipment.exists({ shipmentDraftId: payment.shipmentDraftId }).session(session)) {
+            await createQrPaymentRecovery({ businessAccountId: payment.businessAccountId, branchId: payment.branchId,
+              shipmentDraftId: payment.shipmentDraftId, paymentId: payment._id as mongoose.Types.ObjectId,
+              amountMinor: payment.amountMinor, actor: input.userId, session });
+          }
           await ShipmentFunding.updateOne(
             { shipmentDraftId: payment.shipmentDraftId, source: "STATIC_QR", sourceReferenceId: payment._id },
             { $set: { releaseReason: `QR payment rejected: ${reason}` }, $inc: { version: 1 } },
@@ -772,7 +799,7 @@ export async function reviewShipmentQrPayment(input: {
         { returnDocument: "after", runValidators: true, session }
       ).exec();
       if (!updated) throw new ShipmentQrPaymentError("This payment changed while it was being reviewed.", 409, "QR_PAYMENT_REVIEW_CONFLICT");
-      if (env.WALLET_REFERENCE_REGISTRY_READY && input.decision === "REJECT") await releaseQrReference(payment.utr, `SHIPMENT_QR:${payment._id}`, session);
+      if (currentWalletFlags().referenceRegistryReady && input.decision === "REJECT") await releaseQrReference(payment.utr, `SHIPMENT_QR:${payment._id}`, session);
       await PublicShipmentBooking.updateOne(
         { qrPaymentId: payment._id },
         {

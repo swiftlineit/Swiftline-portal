@@ -7,7 +7,6 @@ import { useRouter } from "next/navigation";
 import {
   FiArrowRight,
   FiCalendar,
-  FiCreditCard,
   FiImage,
   FiMapPin,
   FiMessageSquare,
@@ -147,16 +146,6 @@ function AccountDonut({ rows }: { rows: NonNullable<OperatorHomeData["accountSta
   </section>;
 }
 
-function CreditUsage({ credit }: { credit: NonNullable<OperatorHomeData["credit"]> }) {
-  const percent = credit.creditLimitMinor > 0 ? Math.min(100, Math.round(credit.usedCreditMinor / credit.creditLimitMinor * 100)) : 0;
-  return <section className={`${panel} p-5 sm:p-6`}>
-    <div className="flex items-start gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-indigo-50 text-indigo-800"><FiCreditCard aria-hidden="true" /></span><div><h2 className="text-lg font-semibold text-slate-950">Credit usage</h2><p className="mt-1 text-sm text-slate-500">Approved limit currently committed</p></div></div>
-    <div className="mt-5 flex items-end justify-between gap-3"><p className="text-3xl font-semibold tracking-tight text-[#0D1282]">{percent}%</p><p className="text-sm text-slate-500">of {money(credit.creditLimitMinor)}</p></div>
-    <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-slate-100" role="meter" aria-label="Credit usage" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><div className="h-full rounded-full bg-indigo-600" style={{ width: `${percent}%` }} /></div>
-    <div className="mt-5 flex justify-between gap-3 border-t border-slate-100 pt-4 text-sm"><span className="text-slate-600">Committed credit</span><strong className="text-slate-900">{money(credit.usedCreditMinor)}</strong></div>
-  </section>;
-}
-
 function shipmentTone(status: string) {
   if (["DELIVERED", "SHIPMENT_CANCELLED", "RETURNED"].includes(status)) return "bg-emerald-50 text-emerald-800 ring-emerald-600/20";
   if (["ON_HOLD", "LOST", "DAMAGED"].includes(status)) return "bg-rose-50 text-rose-800 ring-rose-600/20";
@@ -243,16 +232,25 @@ export default function OperatorPortalHome({ operatorSlug }: { operatorSlug: str
   const readOnly = session.access.readOnly;
   const canManageBanners = !readOnly && (role === "OPERATOR_ADMIN" || role === "OPERATIONS");
   const operations = home.operations;
-  const kpis: KpiItem[] = client ? [
+  const prepaid = Boolean(session.operator.paymentsActive);
+  const payments = home.payments;
+  const kpis: KpiItem[] = prepaid && finance ? [
+    { label: "QR payments", value: number(payments?.pendingQrPayments ?? 0), hint: "Awaiting bank verification", tone: "indigo" },
+    { label: "Wallet top-ups", value: number(payments?.pendingTopUps ?? 0), hint: "Awaiting bank verification", tone: "amber" },
+    { label: "Refunds", value: number(payments?.pendingRefunds ?? 0), hint: "Awaiting payout verification", tone: "sky" },
+    { label: "Recoveries", value: number(payments?.openRecoveries ?? 0), hint: "Rejected payments to resolve", tone: "amber" },
+  ] : client ? [
     { label: "My shipments", value: number(home.shipmentCount), hint: "All booked shipments", detail: `${number(home.bookedToday)} today`, tone: "indigo" },
     { label: "Booked this month", value: number(home.bookedThisMonth), hint: "Bookings since the start of this month", tone: "teal" },
-    { label: "Available to book", value: home.credit ? money(home.credit.availableCapacityMinor) : "-", hint: home.credit ? "Credit and advance balance" : "Available with financial access", tone: "sky" },
-    { label: "Amount owed", value: home.credit ? money(home.credit.totalOwedMinor) : "-", hint: home.credit ? "Unbilled and invoiced charges" : "Available with financial access", tone: "amber" }
-  ] : finance && home.finance ? [
-    { label: "Active credit accounts", value: number(home.finance.activeCreditAccounts), hint: "Facilities currently active", tone: "indigo" },
-    { label: "Credit reviews", value: number(home.finance.pendingCreditReviews), hint: "Requests awaiting a decision", tone: "amber" },
-    { label: "Total owed", value: money(home.finance.outstandingMinor), hint: "Unbilled and invoiced credit", tone: "sky" },
-    { label: "Overdue", value: money(home.finance.overdueMinor), hint: `${number(home.finance.overdueStatements)} unpaid statements past due`, tone: "amber" }
+    { label: "In transit", value: number(home.inTransit), hint: "Your shipments currently on the move", tone: "sky" },
+    { label: "Wallet available", value: prepaid && payments?.walletAvailableMinor != null ? money(payments.walletAvailableMinor) : "-", hint: prepaid ? "Funds available for wallet bookings" : "Available after Payments launch", tone: "amber" }
+  ] : finance ? prepaid ? [
+    { label: "QR payments", value: number(payments?.pendingQrPayments ?? 0), hint: "Awaiting bank verification", tone: "indigo" },
+    { label: "Wallet top-ups", value: number(payments?.pendingTopUps ?? 0), hint: "Awaiting bank verification", tone: "amber" },
+    { label: "Refunds", value: number(payments?.pendingRefunds ?? 0), hint: "Awaiting payout verification", tone: "sky" },
+    { label: "Recoveries", value: number(payments?.openRecoveries ?? 0), hint: "Rejected payments to resolve", tone: "amber" },
+  ] : [
+    { label: "Payments", value: "Pending", hint: "Operator Payments launch is pending", tone: "indigo" }
   ] : [
     { label: "Booked today", value: number(home.bookedToday), hint: "New bookings today", detail: `${number(home.shipmentCount)} total bookings`, tone: "indigo" },
     { label: "In transit", value: number(home.inTransit), hint: "Latest tracking event shows movement", tone: "teal" },
@@ -261,7 +259,7 @@ export default function OperatorPortalHome({ operatorSlug }: { operatorSlug: str
   ];
 
   const title = client ? "My workspace" : finance ? "Finance overview" : "Workspace overview";
-  const subtitle = client ? "Your shipments and account at a glance." : finance ? "Credit balances and payment priorities for your branches." : "Shipments and client activity across your workspace.";
+  const subtitle = client ? "Your shipments and account at a glance." : finance ? prepaid ? "Payments and verification for your branches." : "Payments will be available after the operator launch." : "Shipments and client activity across your workspace.";
   const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
 
   return <main className="min-h-0 text-slate-900">
@@ -298,12 +296,9 @@ export default function OperatorPortalHome({ operatorSlug }: { operatorSlug: str
         {kpis.map((item) => <KpiCard key={item.label} item={item} />)}
       </section>
 
-      {client ? <section className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(17rem,0.8fr)]">
+      {client ? <BookingTrend rows={home.trend} /> : <section className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(19rem,0.9fr)]">
         <BookingTrend rows={home.trend} />
-        {home.credit ? <CreditUsage credit={home.credit} /> : <section className={`${panel} flex min-h-52 flex-col justify-between p-5 sm:p-6`}><div><h2 className="text-lg font-semibold text-slate-950">Your account</h2><p className="mt-2 text-sm leading-6 text-slate-600">Your shipment activity is shown here. Credit details are available to account members with financial access.</p></div><Link href={`${base}/rate-card`} className="mt-5 inline-flex w-fit items-center gap-1 text-sm font-semibold text-[#0D1282] hover:underline">View rate card <FiArrowRight aria-hidden="true" /></Link></section>}
-      </section> : <section className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(19rem,0.9fr)]">
-        <BookingTrend rows={home.trend} />
-        {finance ? <section className={`${panel} p-5 sm:p-6`}><h2 className="text-lg font-semibold text-slate-950">Credit facilities</h2><p className="mt-1 text-sm text-slate-500">Current account status</p><div className="mt-5 space-y-3">{Object.entries(home.creditStatuses || {}).map(([status, count]) => <div key={status} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2.5"><span className="text-sm text-slate-700">{titleCase(status)}</span><strong className="tabular-nums text-slate-950">{number(count)}</strong></div>)}</div><Link href={`${base}/credit`} className="mt-5 inline-flex items-center gap-1 text-sm font-semibold text-[#0D1282]">Review credit <FiArrowRight aria-hidden="true" /></Link></section> : <AccountDonut rows={home.accountStatuses || []} />}
+        {finance ? <section className={`${panel} p-5 sm:p-6`}><h2 className="text-lg font-semibold text-slate-950">{prepaid ? "Payment review" : "Payments setup"}</h2><p className="mt-2 text-sm text-slate-600">{prepaid ? "Review branch QR transfers, wallet top-ups and refunds." : "Payments are awaiting the operator wallet launch. Branch QR accounts can be configured before activation."}</p><Link href={`${base}/payments`} className="mt-5 inline-flex text-sm font-semibold text-[#0D1282]">{prepaid ? "Open Payments" : "View Payments"}</Link></section> : <AccountDonut rows={home.accountStatuses || []} />}
       </section>}
 
       <RecentShipments rows={home.recentShipments} base={base} client={client} />

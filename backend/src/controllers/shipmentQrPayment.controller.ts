@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { operatorPaymentsActive } from "../services/operatorPaymentPolicy.service.js";
 import mongoose from "mongoose";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -15,6 +16,8 @@ import { getTenantContext } from "../services/tenantScope.service.js";
 import { walletSummary } from "../services/prepaid/wallet.service.js";
 
 const submitSchema = z.object({
+  qrAccountId: z.string().refine(mongoose.isValidObjectId).optional(),
+  qrVersion: z.number().int().nonnegative().optional(),
   utr: z.string().trim().min(4, "Enter the bank reference or UTR shown by your payment app.").max(120),
   amountPaidMinor: z.number().int().positive("Enter the amount you paid."),
   acceptedPricingHash: z.string().trim().min(1).max(128),
@@ -92,10 +95,10 @@ async function paymentContext(request: Request, client: boolean, useWallet = fal
   const shipmentTotalMinor = pricing.missingRate ? 0 : Math.round(pricing.totalAmount * 100);
   const existingMixed = Boolean(existing?.walletAmountMinor);
   if (existing?.status === "SUBMITTED" && existingMixed !== useWallet) {
-    throw Object.assign(new Error("A QR request is already awaiting review with a different wallet split. Continue that request or contact Swiftline."), { statusCode: 409, code: "QR_PAYMENT_SPLIT_CONFLICT" });
+    throw Object.assign(new Error(`A QR request is already awaiting review with a different wallet split. Continue that request or contact ${operatorPaymentsActive() ? "your operator" : "Swiftline"}.`), { statusCode: 409, code: "QR_PAYMENT_SPLIT_CONFLICT" });
   }
   if (useWallet && (!wallet?.spendingEnabled || wallet.spendingLocked || !wallet.availableMinor)) {
-    throw Object.assign(new Error(wallet?.spendingLocked ? "Wallet spending is paused while Swiftline reviews an outstanding payment." : "There are no available wallet funds to combine with QR payment."), { statusCode: 409, code: wallet?.spendingLocked ? "WALLET_RECOVERY_LOCKED" : "WALLET_FUNDS_UNAVAILABLE" });
+    throw Object.assign(new Error(wallet?.spendingLocked ? `Wallet spending is paused while ${operatorPaymentsActive() ? "your operator" : "Swiftline"} reviews an outstanding payment.` : "There are no available wallet funds to combine with QR payment."), { statusCode: 409, code: wallet?.spendingLocked ? "WALLET_RECOVERY_LOCKED" : "WALLET_FUNDS_UNAVAILABLE" });
   }
   const walletAmountMinor = existingMixed && useWallet
     ? existing!.walletAmountMinor
@@ -114,6 +117,7 @@ async function paymentContext(request: Request, client: boolean, useWallet = fal
     qrAmountMinor,
     payment: existing ? {
       id: String(existing._id),
+      pricingHash: existing.pricingHash,
       amountMinor: existing.amountMinor,
       amountPaidMinor: existing.amountPaidMinor,
       walletAmountMinor: existing.walletAmountMinor ?? 0,
@@ -202,6 +206,7 @@ async function submit(request: Request, response: Response, client: boolean) {
       utr: parsed.data.utr,
       idempotencyKey,
       submittedBy: context.userId
+      ,...(parsed.data.qrAccountId ? { qrAccountId: new mongoose.Types.ObjectId(parsed.data.qrAccountId), qrVersion: parsed.data.qrVersion } : {})
     });
     return response.status(201).json({
       success: true,
@@ -237,7 +242,7 @@ export function submitStaffShipmentQrPayment(request: Request, response: Respons
 async function loadAmendment(request: Request, client: boolean) {
   const userId = userIdFrom(request);
   const amendmentId = String(request.params.id ?? "");
-  if (!userId || !mongoose.Types.ObjectId.isValid(amendmentId) || getTenantContext()?.kind === "OPERATOR") return null;
+  if (!userId || !mongoose.Types.ObjectId.isValid(amendmentId) || (getTenantContext()?.kind === "OPERATOR" && !operatorPaymentsActive())) return null;
   const amendment = await ShipmentAmendment.findById(amendmentId).exec();
   if (!amendment) return null;
   if (client) {
@@ -326,6 +331,7 @@ async function submitAmendment(request: Request, response: Response, client: boo
       utr: parsed.data.utr,
       idempotencyKey,
       submittedBy: context.userId
+      ,...(parsed.data.qrAccountId ? { qrAccountId: new mongoose.Types.ObjectId(parsed.data.qrAccountId), qrVersion: parsed.data.qrVersion } : {})
     });
     return response.status(201).json({
       success: true,

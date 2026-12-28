@@ -665,6 +665,77 @@ test("operator client opens the shipment form directly using its assigned accoun
 });
 
 for (const role of ["OPERATOR_ADMIN", "CLIENT"] as const) {
+  test(`operator payment panel stays compact for ${role}`, async ({ page }, testInfo) => {
+    test.setTimeout(90000);
+    await mockOperatorShipmentApi(page, role, []);
+    let currentHash = "operator-payment-layout";
+    let savedHash = currentHash;
+    let baseline: Record<string, unknown> = {};
+    const events: string[] = [];
+    await page.route(`**/api/v1/operators/${slug}/dpd-labels/drafts/${draftId}`, async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      events.push("save-start");
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      baseline = { ...baseline, ...route.request().postDataJSON() };
+      savedHash = currentHash;
+      events.push("save-finish");
+      return json(route, { success: true, shipmentDraft: baseline });
+    });
+    await page.route(`**/api/v1/operators/${slug}/me`, (route) => json(route, {
+      success: true, operator: { id: "507f1f77bcf86cd799439011", slug, companyName: "Northstar Cargo", paymentsActive: true },
+      membership: { role, assignedBranches: [branchId] }, access: { mode: "MEMBER", readOnly: false },
+    }));
+    await page.route(`**/api/v1/operators/${slug}/dpd-labels/drafts/${draftId}/cost-estimate`, (route) => json(route, {
+      success: true, estimate: { pricingHash: currentHash, expiresAt: "2099-12-31T00:00:00Z", pricing: {
+        parcels: [], lines: [], freightAmount: 100, fuelSurchargeAmount: 0, remoteAreaAmount: 0, csbClearanceAmount: 0, handlingAmount: 0,
+        insuranceAmount: 0, discountAmount: 0, baseAmount: 100, gstAmount: 0, totalAmount: 100, gstRate: 0, missingRate: false,
+      }, funding: { mode: "COUNTER", totalPayableMinor: 10000, canFund: true, message: "", advanceDeductionMinor: 0, creditUsageMinor: 0 } },
+    }));
+    await page.route(`**/api/v1/operators/${slug}/payments/**`, (route) => {
+      const endpoint = new URL(route.request().url()).pathname;
+      if (endpoint.endsWith(`/shipments/${draftId}/qr`)) { events.push(`qr:${savedHash}`); return json(route, { success: true, pricingHash: savedHash, amountMinor: 10000, qrAccounts: [{
+        id: "507f1f77bcf86cd799439091", slot: "PRIMARY", payeeName: "Operator bank", upiId: "operator@bank", version: 1,
+        image: { dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/K3sAAAAASUVORK5CYII=" },
+      }, { id: "backup-qr", slot: "BACKUP", payeeName: "Backup bank", upiId: "backup@bank", version: 1, image: { dataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/K3sAAAAASUVORK5CYII=" } }] }); }
+      if (endpoint.includes("/wallet/booking/")) return json(route, { success: true, enabled: true, availableMinor: 200000 });
+      if (endpoint.endsWith("/accounts")) return json(route, { success: true, accounts: [] });
+      return json(route, { success: false }, 404);
+    });
+    const initialDraft = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1/operators/${slug}/dpd-labels/drafts/${draftId}` && response.request().method() === "GET");
+    await page.goto(`/portal/${slug}/shipments/drafts/${draftId}`);
+    baseline = (await (await initialDraft).json()).shipmentDraft;
+    const panel = page.getByRole("region", { name: "Operator payment method" });
+    await expect(panel.getByRole("img", { name: "Payment QR for Operator bank" })).toBeVisible();
+    await expect(panel).toContainText("₹2,000.00");
+    await expect(panel).toContainText("₹100.00");
+    await expect(panel.getByLabel("Collection account")).toHaveCount(0);
+    await expect(panel.getByText("Transfer is verified after booking.")).toHaveCount(0);
+    await panel.getByRole("button", { name: "Use another QR" }).click();
+    await expect(panel.getByRole("img", { name: "Payment QR for Backup bank" })).toBeVisible();
+    await panel.getByRole("combobox", { name: "Payment method" }).selectOption("BUSINESS_WALLET_QR");
+    await panel.getByLabel("UTR / bank reference").fill("EDITED-QR-REFERENCE");
+    currentHash = "edited-price";
+    await page.getByLabel("Actual Weight KG", { exact: false }).first().fill("2");
+    await expect.poll(() => events.includes("qr:edited-price")).toBe(true);
+    await expect(panel.getByRole("img", { name: "Payment QR for Backup bank" })).toBeVisible();
+    await expect(panel.getByLabel("UTR / bank reference")).toHaveValue("EDITED-QR-REFERENCE");
+    await expect(panel.getByRole("combobox", { name: "Payment method" })).toHaveValue("BUSINESS_WALLET_QR");
+    expect(events.indexOf("save-finish")).toBeLessThan(events.indexOf("qr:edited-price"));
+    for (const label of ["Payment method", "UTR / bank reference"]) {
+      const control = label === "Payment method"
+        ? panel.getByRole("combobox", { name: "Payment method" })
+        : panel.getByLabel(label, { exact: true });
+      const field = await control.boundingBox();
+      const text = await control.locator("..").locator("span").boundingBox();
+      expect(field!.y - (text!.y + text!.height)).toBeGreaterThanOrEqual(8);
+    }
+    const bounds = await panel.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.height).toBeLessThan(620);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await panel.locator("..").screenshot({ path: testInfo.outputPath("booking-payment.png") });
+  });
+
   test(`saved shipment drafts use the aligned scrollable booking layout for ${role === "CLIENT" ? "operator clients" : "operator staff"}`, async ({ page }) => {
     await mockOperatorShipmentApi(page, role, [], [], [], "DELIVERED", role === "OPERATOR_ADMIN" ? 750 : 0);
     await page.goto(`/portal/${slug}/shipments/drafts/${draftId}`);
@@ -715,3 +786,17 @@ for (const role of ["OPERATOR_ADMIN", "CLIENT"] as const) {
     }
   });
 }
+
+for (const role of ["OPERATOR_ADMIN", "CLIENT"] as const) test(`shipment table shows a centered loading spinner for ${role}`, async ({ page }) => {
+  await mockOperatorShipmentApi(page, role, []);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`**/api/v1/operators/${slug}/booked-shipments**`, async (route) => { await gate; return route.fallback(); });
+  await page.goto(`/portal/${slug}/shipments`);
+  const section = page.getByRole("region", { name: "Booked shipments", exact: true });
+  const loader = section.getByRole("status");
+  await expect(loader).toHaveText("Loading shipments");
+  await expect(loader.locator("svg")).toHaveClass(/animate-spin/);
+  release();
+  await expect(loader).toHaveCount(0);
+});

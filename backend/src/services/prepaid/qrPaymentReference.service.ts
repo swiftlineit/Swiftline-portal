@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { QrPaymentReference } from "../../models/qrPaymentReference.model.js";
 import { normalizeQrPaymentReference } from "../../models/shipmentQrPayment.model.js";
 import { getTenantIdForWrite } from "../tenantScope.service.js";
+import { operatorPaymentsActive } from "../operatorPaymentPolicy.service.js";
 
 /** Call in the same transaction as the payment submission. The unique index handles races. */
 export async function claimQrReference(
@@ -20,7 +21,7 @@ export async function claimQrReference(
     && Object.keys(index.key).length === 2
     && index.key.tenantId === 1 && index.key.normalizedReference === 1);
   if (!protectedReference) {
-    throw Object.assign(new Error("Payment verification is temporarily unavailable. Contact Swiftline before retrying."), { statusCode: 503 });
+    throw Object.assign(new Error(`Payment verification is temporarily unavailable. Contact ${operatorPaymentsActive() ? "your operator" : "Swiftline"} before retrying.`), { statusCode: 503 });
   }
   const tenantId = await getTenantIdForWrite();
   const normalizedReference = normalizeQrPaymentReference(utr);

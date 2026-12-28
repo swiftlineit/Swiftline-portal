@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import mongoose from "mongoose";
+import { operatorPaymentsActive } from "../services/operatorPaymentPolicy.service.js";
 import { z } from "zod";
 import { AuditLog } from "../models/auditLog.model.js";
 import { BusinessAccountMember, shipmentBookingRoles } from "../models/businessAccountMember.model.js";
@@ -9,6 +10,9 @@ import { DpdShipment } from "../models/dpdShipment.model.js";
 import { ShipmentDraft, shipmentDraftStatusValues } from "../models/shipmentDraft.model.js";
 import { ShipmentEvent, shipmentEventStatusValues, shipmentMilestoneKey } from "../models/shipmentEvent.model.js";
 import { ShipmentInvoice } from "../models/shipmentInvoice.model.js";
+import { ShipmentFunding } from "../models/shipmentFunding.model.js";
+import { ShipmentQrPayment } from "../models/shipmentQrPayment.model.js";
+import { isShipmentPaymentCompleted } from "../services/prepaid/shipmentFunding.service.js";
 import { LabelDocument } from "../models/labelDocument.model.js";
 import { counterPaymentMethodValues } from "../models/counterPayment.model.js";
 import { getOperatorContext } from "../middleware/operatorContext.middleware.js";
@@ -59,6 +63,8 @@ const operatorIndividualDraftSchema = z.object({
 }).strict();
 
 const operatorBookingSchema = z.object({
+  paymentSource: z.enum(["STATIC_QR", "BUSINESS_WALLET", "BUSINESS_WALLET_QR"]).optional(),
+  fundingReferenceId: objectIdSchema.optional(),
   acceptedPricingHash: z.string().trim().min(1).max(128),
   counterPayment: z.object({
     method: z.enum(counterPaymentMethodValues),
@@ -324,6 +330,16 @@ export async function createOperatorShipment(request: Request, response: Respons
     .exec();
   if (!draft) return response.status(404).json({ success: false, message: "Shipment draft not found." });
   const individualShipment = draft.customerType === "INDIVIDUAL";
+  if (!individualShipment && !operatorPaymentsActive()) {
+    const existingBooking = await DpdShipment.exists({ tenantId: context.tenantId, shipmentDraftId: new mongoose.Types.ObjectId(id) });
+    if (!existingBooking) {
+      return response.status(402).json({
+        success: false,
+        code: "OPERATOR_PAYMENTS_NOT_ACTIVE",
+        message: "Business shipment payments are not active yet. This booking can continue after the operator Payments launch."
+      });
+    }
+  }
 
   if (context.role === "CLIENT") {
     if (individualShipment) return response.status(404).json({ success: false, message: "Shipment draft not found." });
@@ -349,17 +365,46 @@ export async function createOperatorShipment(request: Request, response: Respons
     return response.status(404).json({ success: false, message: "Shipment draft not found." });
   }
 
-  if (individualShipment && !parsed.data.counterPayment) {
+  if (individualShipment && !parsed.data.counterPayment && !(operatorPaymentsActive() && parsed.data.paymentSource === "STATIC_QR")) {
     return response.status(400).json({ success: false, message: "Record how the customer paid before booking this shipment." });
   }
   if (!individualShipment && parsed.data.counterPayment) {
     return response.status(400).json({ success: false, message: "External payment details are only valid for an individual shipment." });
   }
+  if (operatorPaymentsActive() && !parsed.data.counterPayment && !parsed.data.paymentSource) {
+    return response.status(402).json({ success: false, message: "Choose branch QR or business wallet before booking." });
+  }
+  if (parsed.data.counterPayment && parsed.data.paymentSource) {
+    return response.status(400).json({ success: false, message: "Choose one payment method." });
+  }
+  if (operatorPaymentsActive()) {
+    const pendingQr = await ShipmentQrPayment.findOne({
+      shipmentDraftId: new mongoose.Types.ObjectId(id),
+      amendmentId: null,
+      status: "SUBMITTED",
+      isActive: true,
+    }).select("_id walletAmountMinor").lean().exec();
+    if (pendingQr) {
+      const expectedSource = pendingQr.walletAmountMinor > 0 ? "BUSINESS_WALLET_QR" : "STATIC_QR";
+      if (
+        parsed.data.paymentSource !== expectedSource ||
+        parsed.data.fundingReferenceId !== String(pendingQr._id)
+      ) {
+        return response.status(409).json({
+          success: false,
+          code: "OPERATOR_QR_PAYMENT_PENDING",
+          message: "A QR payment is awaiting verification. Continue that payment request before changing the booking payment method.",
+        });
+      }
+    }
+  }
 
   try {
     const result = await createLabelForShipmentDraft(id, userId, {
       actor: "operator",
-      paymentSource: individualShipment ? "ADMIN_DIRECT" : "BUSINESS_ACCOUNT",
+      paymentSource: operatorPaymentsActive() && parsed.data.paymentSource
+        ? parsed.data.paymentSource : individualShipment ? "ADMIN_DIRECT" : "BUSINESS_ACCOUNT",
+      ...(parsed.data.fundingReferenceId ? { fundingReferenceId: parsed.data.fundingReferenceId } : {}),
       acceptedPricingHash: parsed.data.acceptedPricingHash,
       skipDpdLabel: true
     });
@@ -949,6 +994,16 @@ export async function updateOperatorShipmentTracking(request: Request, response:
         { returnDocument: "after", runValidators: true, session }
       ).exec();
       if (!lockedShipment) throw new OperatorTrackingError(404, "Shipment not found.");
+      if (operatorPaymentsActive() && ["PARCEL_COLLECTED", "IN_TRANSIT", "DESTINATION_ARRIVED", "OUT_FOR_DELIVERY", "DELIVERED"].includes(parsed.data.status)) {
+        if (!await isShipmentPaymentCompleted(new mongoose.Types.ObjectId(id), session)) {
+          throw new OperatorTrackingError(402, "Resolve the shipment payment hold before updating dispatch or delivery tracking.");
+        }
+        const funding = await ShipmentFunding.findOne({ shipmentDraftId: new mongoose.Types.ObjectId(id) }).session(session).exec();
+        if (funding) {
+          const locked = await ShipmentFunding.updateOne({ _id: funding._id, version: funding.version, status: funding.status }, { $inc: { version: 1 } }, { session });
+          if (locked.modifiedCount !== 1) throw new OperatorTrackingError(409, "Payment funding changed during this tracking update.");
+        }
+      }
 
       const latestEvent = await ShipmentEvent.findOne({ tenantId: context.tenantId, shipmentDraftId: new mongoose.Types.ObjectId(id) })
         .sort({ eventAt: -1, createdAt: -1 })

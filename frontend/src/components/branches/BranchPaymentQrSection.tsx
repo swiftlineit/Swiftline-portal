@@ -44,11 +44,13 @@ function toDraft(account?: BranchQrConfiguration): Draft {
 
 function AccountCard({
   branchId,
+  operatorSlug,
   slot,
   account,
   onSaved,
 }: {
   branchId: string;
+  operatorSlug?: string;
   slot: Slot;
   account?: BranchQrConfiguration;
   onSaved: (accounts: BranchQrConfiguration[]) => void;
@@ -67,6 +69,7 @@ function AccountCard({
     try {
       const result = await saveBranchQrConfiguration({
         branchId,
+        operatorSlug,
         slot,
         ...draft,
       });
@@ -91,7 +94,7 @@ function AccountCard({
     if (!file) return;
     setUploading(true);
     try {
-      const result = await uploadBranchQrImage({ branchId, slot, file });
+      const result = await uploadBranchQrImage({ branchId, slot, file, operatorSlug });
       onSaved(result.accounts);
       toast.success("QR image uploaded.");
     } catch (error) {
@@ -264,8 +267,10 @@ function AccountCard({
 
 export default function BranchPaymentQrSection({
   branchId,
+  operatorSlug,
 }: {
   branchId: string;
+  operatorSlug?: string;
 }) {
   const [accounts, setAccounts] = useState<BranchQrConfiguration[]>([]);
   const [loading, setLoading] = useState(true);
@@ -273,7 +278,7 @@ export default function BranchPaymentQrSection({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await listBranchQrConfiguration(branchId);
+      const result = await listBranchQrConfiguration(branchId, operatorSlug);
       setAccounts(result.accounts);
     } catch (error) {
       toast.error(
@@ -284,7 +289,7 @@ export default function BranchPaymentQrSection({
     } finally {
       setLoading(false);
     }
-  }, [branchId]);
+  }, [branchId, operatorSlug]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -296,15 +301,14 @@ export default function BranchPaymentQrSection({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        {/* <div className="ml-4 ">
           <h2 className="text-base font-bold text-[#0D1282]">
             Static UPI QR accounts
           </h2>
           <p className="mt-0.5 text-sm text-slate-500">
-            Customers scan these accounts on the website, client portal, and
-            staff booking screen. Only one primary and one backup are allowed.
+            {operatorSlug ? "Collection accounts for this operator branch." : "Customers scan these accounts on the website, client portal, and staff booking screen. Only one primary and one backup are allowed."}
           </p>
-        </div>
+        </div> */}
        
       </div>
       {loading && !accounts.length ? (
@@ -316,6 +320,7 @@ export default function BranchPaymentQrSection({
           <AccountCard
             key={`PRIMARY-${accounts.find((item) => item.slot === "PRIMARY")?.updatedAt ?? "none"}`}
             branchId={branchId}
+            operatorSlug={operatorSlug}
             slot="PRIMARY"
             account={accounts.find((item) => item.slot === "PRIMARY")}
             onSaved={setAccounts}
@@ -323,6 +328,7 @@ export default function BranchPaymentQrSection({
           <AccountCard
             key={`BACKUP-${accounts.find((item) => item.slot === "BACKUP")?.updatedAt ?? "none"}`}
             branchId={branchId}
+            operatorSlug={operatorSlug}
             slot="BACKUP"
             account={accounts.find((item) => item.slot === "BACKUP")}
             onSaved={setAccounts}

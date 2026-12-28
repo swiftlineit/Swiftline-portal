@@ -616,7 +616,7 @@ async function resolveLabelAccessTenantContext(payload: VerifiedLabelAccessToken
       _id: payload.tenantId,
       kind: payload.tenantKind,
       status: "ACTIVE"
-    }).select("_id").lean().exec();
+    }).select("_id operatorPayments").lean().exec();
     if (!activeTenant) return null;
 
     if (payload.readOnly) {
@@ -634,6 +634,7 @@ async function resolveLabelAccessTenantContext(payload: VerifiedLabelAccessToken
     return {
       tenantId: payload.tenantId,
       kind: payload.tenantKind,
+        ...(payload.tenantKind === "OPERATOR" && activeTenant.operatorPayments ? { operatorPayments: activeTenant.operatorPayments } : {}),
       readOnly: payload.readOnly,
       ...(payload.supportSessionId ? { supportSessionId: payload.supportSessionId } : {})
     };
