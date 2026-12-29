@@ -69,7 +69,7 @@ function AccountCard({
     try {
       const result = await saveBranchQrConfiguration({
         branchId,
-        operatorSlug,
+  operatorSlug,
         slot,
         ...draft,
       });
