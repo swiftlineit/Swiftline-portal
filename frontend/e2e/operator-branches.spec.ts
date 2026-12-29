@@ -264,7 +264,7 @@ test("branch details show named accounts and open read-only branch-user profiles
 
   await page.getByRole("tab", { name: "Business accounts" }).click();
   await expect(page.getByText("Harbor Imports", { exact: true }).filter({ visible: true })).toBeVisible();
-  await expect(page.getByText("₹7,500.00").filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: /credit/i })).toHaveCount(0);
   await page.locator('select[aria-label="Actions for Harbor Imports"]:visible').selectOption("details");
   await page.waitForURL(new RegExp(`/portal/${operatorSlug}/business-accounts/BA-2026-100001$`), { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "Harbor Imports", exact: true })).toBeVisible();
@@ -279,12 +279,13 @@ test("operator branch QR configuration lives in its Payments tab", async ({ page
   await page.route(`**/api/v1/operators/${operatorSlug}/payments/branches/${branchId}/qr`, (route) => json(route, { success: true, accounts: [] }));
   await page.goto(`/portal/${operatorSlug}/branches/${branchId}`);
   await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("heading", { name: "Static UPI QR accounts" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Primary QR account", exact: true })).toHaveCount(0);
   await page.getByRole("tab", { name: "Payments", exact: true }).click();
   await expect(page.getByRole("tabpanel", { name: "Payments", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Static UPI QR accounts" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Primary QR account", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Backup QR account", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("branch-payments.png"), fullPage: true });
   await page.getByRole("tab", { name: "Users", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Static UPI QR accounts" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Primary QR account", exact: true })).toHaveCount(0);
 });
