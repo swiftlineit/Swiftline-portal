@@ -99,7 +99,7 @@ export type SupportTicket = {
     /** Set once Swiftline has actually been alerted, not merely once overdue. */
     escalatedAt?: string | null;
   } | null; resolvedAt: string | null; closedAt: string | null; createdAt: string; updatedAt: string;
-  // Present only on a resolved ticket loaded with its messages; null otherwise.
+  // Compatibility field for older clients; resolved tickets have no reply allowance.
   resolvedReplyAllowance: { used: number; max: number } | null;
   account: { id: string; accountId: string; companyName: string } | null;
   branch: { id: string; name: string; code: string } | null;
@@ -180,6 +180,20 @@ export function updateSupportTicket(ticketId: string, input: { status?: TicketSt
 }
 export function getSupportTicketContext() {
   return request<{ success: true; admins: Array<{ id: string; name: string; email: string }> }>(`${root("admin")}/context`);
+}
+
+export type ClientSupportContacts = {
+  accounts: Array<{
+    id: string;
+    accountId: string;
+    companyName: string;
+    manager: { name: string; email: string; phone: string } | null;
+  }>;
+  escalationManager: { name: string; email: string };
+};
+
+export function getClientSupportContacts() {
+  return request<ClientSupportContacts & { success: true }>(`${root("client")}/context`);
 }
 
 export function ticketLabel(value: string) {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { FiCheck, FiMessageSquare, FiSend, FiShield, FiUser } from "react-icons/fi";
+import { FiChevronDown, FiMessageSquare, FiShield, FiUser } from "react-icons/fi";
 import { IoMdSend } from "react-icons/io";
 import { toast } from "react-toastify";
 import { formatDashboardDateTime } from "@/lib/dateFormat";
@@ -23,13 +23,12 @@ import {
 } from "@/lib/supportTickets";
 import { TicketPriorityBadge, TicketStatusBadge } from "./TicketStatusBadge";
 import TicketShipmentContext from "./TicketShipmentContext";
+import { TicketSupportChannels } from "./ClientSupportContacts";
 
 /**
  * The first-response clock.
  *
- * Shows the deadline while it is running and the outcome once it is not, so
- * the ticket says the same thing the queue's badge does rather than making
- * someone open the list to find out whether it is late.
+ * Shows the deadline and recorded outcome on the ticket detail page.
  *
  * "Escalated" is only claimed when Swiftline was genuinely alerted- the
  * sweeper stamps that, so an overdue ticket the job has not reached yet reads
@@ -111,15 +110,10 @@ export default function TicketDetail({
     void Promise.resolve().then(load);
   }, [load]);
 
-  // A resolved ticket accepts two more customer replies before it locks. Swiftline
-  // is never capped, so the customer's last question can always be answered.
-  const allowance =
-    audience === "client" ? (ticket?.resolvedReplyAllowance ?? null) : null;
-  const repliesLeft = allowance ? Math.max(0, allowance.max - allowance.used) : null;
-  const replyLimitReached = repliesLeft === 0;
+  const clientReplyLocked = audience === "client" && (ticket?.status === "RESOLVED" || ticket?.status === "CLOSED");
 
   async function sendReply() {
-    if (!reply.trim()) return;
+    if (!reply.trim() || clientReplyLocked) return;
     setBusy(true);
     setError("");
     try {
@@ -140,6 +134,9 @@ export default function TicketDetail({
           : "The reply could not be sent.";
       setError(message);
       toast.error(message);
+      // Refresh a stale conversation if support resolved it while the client
+      // was typing; the API remains authoritative about whether replies are open.
+      if (audience === "client") void load();
     } finally {
       setBusy(false);
     }
@@ -209,6 +206,7 @@ export default function TicketDetail({
       key: `status-${change.changedAt}-${index}`,
       at: new Date(change.changedAt).getTime(),
       order: 0,
+      clientEvent: change.fromStatus === null && change.toStatus === "OPEN",
       change
     }))
   ].sort((left, right) => left.at - right.at || right.order - left.order);
@@ -222,14 +220,17 @@ export default function TicketDetail({
       ? `/client/shipments/${ticket.relatedShipmentDraftId}`
       : `/dashboard/shipments/${ticket.relatedShipmentDraftId}`
     : "";
+  const showSupportChannels = audience === "client" && (
+    ticket.category === "BILLING_ISSUE" || ticket.category === "PORTAL_ISSUE" || claimableCategories.includes(ticket.category)
+  );
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 ">
       {error ? (
         <div className="border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700">
           {error}
         </div>
       ) : null}
-      <section className="border border-slate-200 bg-white rounded-2xl">
+      <section className="border border-slate-200 bg-white rounded-2xl max-w-8xl">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 px-5 py-5">
           <div>
             <p className="text-xs font-semibold uppercase text-slate-500">
@@ -283,8 +284,8 @@ export default function TicketDetail({
       ) : null}
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <section id="ticket-conversation" className="border border-slate-300 bg-white rounded-2xl  ">
-          <div className="border-b border-slate-200 px-5 py-4">
+        <section id="ticket-conversation" className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-4 py-4 sm:px-5">
             <h2 className="flex items-center gap-2 font-semibold text-slate-950">
               <FiMessageSquare />
               Ticket Timeline
@@ -293,88 +294,84 @@ export default function TicketDetail({
               Every message and every status change, in the order they happened.
             </p>
           </div>
-          <div className="space-y-4 p-5">
+          <div className="space-y-5 bg-slate-50/50 p-4 sm:p-5">
             {timeline.map((entry) => (
               entry.kind === "MESSAGE" ? (
                 <article
                   key={entry.key}
-                  className={`border p-4 rounded-xl ${entry.message.internal ? "border-amber-200 bg-amber-50" : entry.message.authorType === "ADMIN" ? "border-blue-200 bg-blue-50" : "border-slate-200 bg-white"}`}
+                  className={`flex items-start gap-2.5 sm:gap-3 ${entry.message.authorType === "CLIENT" ? "flex-row-reverse" : ""}`}
                 >
-                  <div className="flex items-start justify-between gap-3 ">
-                    <div className="flex items-center gap-2 ">
-                      <FiUser className="text-slate-500" />
-                      <p className="text-sm font-semibold tracking-wide text-slate-950">
-                        {entry.message.authorName}
-                      </p>
-                      {entry.message.internal ? (
-                        <span className="border border-amber-300 rounded-4xl px-2 py-0.5 text-xs font-semibold uppercase text-amber-800">
-                          Internal Note
-                        </span>
-                      ) : null}
+                  <span aria-hidden="true" className={`mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 bg-white ${entry.message.authorType === "ADMIN" ? "border-blue-200 text-blue-700" : "border-emerald-200 text-emerald-700"}`}>
+                    <FiUser className="h-4 w-4" />
+                  </span>
+                  <div className={`min-w-0 flex-1 rounded-2xl border px-3 py-3 sm:max-w-[85%] sm:flex-initial sm:px-4 ${entry.message.authorType === "CLIENT" ? "rounded-tr-md" : "rounded-tl-md"} ${entry.message.internal ? "border-amber-200 bg-amber-50" : entry.message.authorType === "ADMIN" ? "border-blue-100 bg-blue-50" : "border-emerald-100 bg-emerald-50"}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <p className="break-words text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">
+                          {entry.message.authorName}
+                        </p>
+                        {entry.message.internal ? (
+                          <span className="rounded-full border border-amber-300 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800">
+                            Internal Note
+                          </span>
+                        ) : null}
+                      </div>
+                      <time dateTime={entry.message.createdAt} className="shrink-0 whitespace-nowrap text-xs text-slate-500">
+                        {formatDashboardDateTime(entry.message.createdAt)}
+                      </time>
                     </div>
-                    <time className="whitespace-nowrap text-xs text-slate-500">
-                      {formatDashboardDateTime(entry.message.createdAt)}
-                    </time>
+                    <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 [overflow-wrap:anywhere]">
+                      {entry.message.message}
+                    </p>
                   </div>
-                  <p className="mt-3 whitespace-pre-wrap text-sm leading-6  text-slate-700">
-                    {entry.message.message}
-                  </p>
                 </article>
               ) : (
                 /* A status change reads as a line rather than a card, so the eye
                    can tell "somebody said something" from "something happened"
                    without reading either. */
-                <div key={entry.key} className="flex items-start gap-3 px-1">
-                  <span aria-hidden="true" className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-slate-300" />
-                  <div className="min-w-0 flex-1">
+                <div key={entry.key} className={`flex items-start gap-2.5 sm:gap-3 ${entry.clientEvent ? "flex-row-reverse text-right" : ""}`}>
+                  <span aria-hidden="true" className="flex h-6 w-9 shrink-0 items-center justify-center">
+                    <span className={`h-2 w-2 rounded-full ring-4 ${entry.clientEvent ? "bg-emerald-500 ring-emerald-100" : "bg-blue-500 ring-blue-100"}`} />
+                  </span>
+                  <div className="min-w-0 max-w-[85%] px-3 sm:px-4">
                     <p className="text-sm font-medium text-slate-700">
                       {ticketStatusLabels[entry.change.toStatus] ?? ticketLabel(entry.change.toStatus)}
                     </p>
                     {entry.change.note ? (
-                      <p className="mt-0.5 text-sm text-slate-500">{entry.change.note}</p>
+                      <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-slate-500 [overflow-wrap:anywhere]">{entry.change.note}</p>
                     ) : null}
+                    <time dateTime={entry.change.changedAt} className="mt-1 block text-xs text-slate-400">
+                      {formatDashboardDateTime(entry.change.changedAt)}
+                    </time>
                   </div>
-                  <time className="whitespace-nowrap text-xs text-slate-400">
-                    {formatDashboardDateTime(entry.change.changedAt)}
-                  </time>
                 </div>
               )
             ))}
           </div>
-          {audience === "client" && ticket.status === "CLOSED" ? (
-            <div className="border-t border-slate-200 bg-slate-50 p-5 text-sm text-slate-600">
-              This ticket is closed. Raise a new ticket if you need further
+          {clientReplyLocked ? (
+            <div className="border-t border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 sm:p-5">
+              This ticket is {ticket.status === "RESOLVED" ? "resolved" : "closed"}. Replies are disabled. Raise a new ticket if you need further
               assistance.
             </div>
-          ) : replyLimitReached ? (
-            <div className="border-t border-slate-200 bg-slate-50 p-5 text-sm text-slate-600">
-              This ticket is resolved and you have used both follow-up replies.
-              Raise a new ticket if you still need help.
-            </div>
           ) : (
-            <div className="border-t border-slate-200 p-5">
+            <div className="border-t border-slate-200 bg-white p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-semibold uppercase text-slate-600">
+                <label htmlFor="ticket-reply" className="text-xs font-semibold uppercase text-slate-600">
                   {internal ? "Internal Note" : "Reply"}
                 </label>
-                {repliesLeft !== null ? (
-                  <span className="text-xs font-semibold text-amber-700">
-                    {repliesLeft} follow-up{repliesLeft === 1 ? "" : "s"} left on
-                    this resolved ticket
-                  </span>
-                ) : null}
               </div>
               <textarea
+                id="ticket-reply"
                 value={reply}
                 onChange={(event) => setReply(event.target.value)}
-                rows={5}
+                rows={4}
                 maxLength={2000}
                 placeholder={
                   internal
                     ? "Visible only to Swiftline administrators"
                     : "Write a clear response"
                 }
-                className="mt-2 w-full resize-y border rounded-xl border-slate-300 p-3 text-sm focus:border-blue-900 focus:outline-none"
+                className="mt-2 block w-full resize-y rounded-xl border border-slate-300 bg-slate-50/50 p-3 text-sm leading-6 outline-none focus:border-blue-900 focus:bg-white focus:ring-2 focus:ring-blue-900/10"
               />
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 {audience === "admin" ? (
@@ -397,14 +394,14 @@ export default function TicketDetail({
                 >
                   
                   Send
-                  <IoMdSend  />
+                  <IoMdSend aria-hidden="true" />
                 </button>
               </div>
             </div>
           )}
         </section>
 
-        <aside className="space-y-5">
+        <aside className="min-w-0 space-y-5">
           {audience === "admin" ? (
             <section className="border border-slate-200 bg-white rounded-2xl">
               <div className="border-b border-slate-200 px-5 py-4">
@@ -412,48 +409,57 @@ export default function TicketDetail({
               </div>
               <div className="space-y-4 p-5">
                 <Control label="Status">
-                  <select
-                    value={status}
-                    onChange={(event) =>
-                      setStatus(event.target.value as TicketStatus)
-                    }
-                    className="h-10 w-full border rounded-xl border-slate-300 bg-white px-3 pr-9 text-sm"
-                  >
-                    {ticketStatuses.map((value) => (
-                      <option key={value} value={value}>
-                        {ticketStatusLabels[value]}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={status}
+                      onChange={(event) =>
+                        setStatus(event.target.value as TicketStatus)
+                      }
+                      className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 pr-10 text-sm"
+                    >
+                      {ticketStatuses.map((value) => (
+                        <option key={value} value={value}>
+                          {ticketStatusLabels[value]}
+                        </option>
+                      ))}
+                    </select>
+                    <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  </div>
                 </Control>
                 <Control label="Priority">
-                  <select
-                    value={priority}
-                    onChange={(event) =>
-                      setPriority(event.target.value as TicketPriority)
-                    }
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 pr-9 text-sm"
-                  >
-                    {ticketPriorities.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={priority}
+                      onChange={(event) =>
+                        setPriority(event.target.value as TicketPriority)
+                      }
+                      className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 pr-10 text-sm"
+                    >
+                      {ticketPriorities.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  </div>
                 </Control>
                 <Control label="Assigned To">
-                  <select
-                    value={assignedTo}
-                    onChange={(event) => setAssignedTo(event.target.value)}
-                    className="h-10 w-full border rounded-xl border-slate-300 bg-white px-3 pr-9 text-sm"
-                  >
-                    <option value="">Unassigned</option>
-                    {admins.map((admin) => (
-                      <option key={admin.id} value={admin.id}>
-                        {admin.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="relative">
+                    <select
+                      value={assignedTo}
+                      onChange={(event) => setAssignedTo(event.target.value)}
+                      className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 pr-10 text-sm"
+                    >
+                      <option value="">Unassigned</option>
+                      {admins.map((admin) => (
+                        <option key={admin.id} value={admin.id}>
+                          {admin.name}
+                        </option>
+                      ))}
+                    </select>
+                    <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  </div>
                 </Control>
                 <Control label="Update Note">
                   <textarea
@@ -475,7 +481,6 @@ export default function TicketDetail({
                   onClick={() => void saveAdminChanges()}
                   className="inline-flex h-10 w-full items-center justify-center gap-2 bg-blue-950 px-4 text-sm font-semibold rounded-4xl text-white disabled:bg-slate-400"
                 >
-                  {/* <FiCheck /> */}
                   Save Changes
                 </button>
               </div>
@@ -515,10 +520,12 @@ export default function TicketDetail({
               ) : null}
             </section>
           ) : null}
-          {/* Progress History used to sit here as a second, separate list of the
-              same status changes now woven into the timeline. Two places showing
-              the same events, in opposite orders, is what made the sequence hard
-              to follow in the first place. */}
+          {audience === "client" ? (
+            <TicketSupportChannels
+              accountId={ticket.businessAccountId}
+              showSpecializedContacts={showSupportChannels}
+            />
+          ) : null}
         </aside>
       </div>
     </div>

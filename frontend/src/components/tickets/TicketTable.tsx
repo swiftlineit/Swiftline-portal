@@ -3,6 +3,7 @@ import { formatDashboardDateTime } from "@/lib/dateFormat";
 import type { SupportTicket, TicketAudience } from "@/lib/supportTickets";
 import { ticketLabel } from "@/lib/supportTickets";
 import { TicketPriorityBadge, TicketStatusBadge } from "./TicketStatusBadge";
+import InfoTooltip from "@/components/ui/InfoTooltip";
 
 export default function TicketTable({
   tickets,
@@ -29,7 +30,8 @@ export default function TicketTable({
         </p>
         {audience === "client" ? (
           <Link
-            href="/client/tickets/new"
+            href="/client/tickets?raise=1"
+            scroll={false}
             className="mt-5 inline-flex h-10 items-center rounded-4xl bg-blue-950 px-5 text-sm font-semibold text-white transition hover:bg-blue-900"
           >
             Raise Ticket
@@ -46,7 +48,9 @@ export default function TicketTable({
             {audience === "admin" ? (
               <th className="px-4 py-3">Customer</th>
             ) : null}
-            <th className="px-4 py-3">Subject</th>
+            {audience === "client" ? (
+              <th className="px-4 py-3">Subject</th>
+            ) : null}
             <th className="px-4 py-3">Category</th>
             {audience === "admin" ? (
               <th className="px-4 py-3">Priority</th>
@@ -60,7 +64,15 @@ export default function TicketTable({
           {tickets.map((ticket) => (
             <tr key={ticket.id} className="hover:bg-slate-50">
               <td className="whitespace-nowrap px-4 py-4 font-semibold text-slate-950">
-                {ticket.ticketNumber}
+                <p>{ticket.ticketNumber}</p>
+                {ticket.relatedShipmentDraftId ? (
+                  <Link
+                    href={`${audience === "client" ? "/client/shipments" : "/dashboard/shipments"}/${ticket.relatedShipmentDraftId}`}
+                    className="mt-1 inline-block text-xs font-medium text-blue-900 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-900"
+                  >
+                    {ticket.relatedShipment?.awb ? `AWB: ${ticket.relatedShipment.awb}` : "Open shipment"}
+                  </Link>
+                ) : null}
               </td>
               {audience === "admin" ? (
                 <td className="px-4 py-4">
@@ -74,14 +86,13 @@ export default function TicketTable({
                   </p>
                 </td>
               ) : null}
-              <td className="max-w-xs px-4 py-4">
-                <p className="truncate font-semibold text-slate-900">
-                  {ticket.subject}
-                </p>
-                {ticket.relatedShipmentDraftId ? (
-                  <p className="mt-1 text-xs text-slate-500">Shipment linked</p>
-                ) : null}
-              </td>
+              {audience === "client" ? (
+                <td className="max-w-xs px-4 py-4">
+                  <p className="truncate font-semibold text-slate-900">
+                    {ticket.subject}
+                  </p>
+                </td>
+              ) : null}
               <td className="whitespace-nowrap px-4 py-4 text-slate-700">
                 {ticketLabel(ticket.category)}
               </td>
@@ -91,14 +102,15 @@ export default function TicketTable({
                 </td>
               ) : null}
               <td className="px-4 py-4">
-                <TicketStatusBadge status={ticket.status} />
+                <div className="flex w-max items-center gap-1.5">
+                  <TicketStatusBadge status={ticket.status} />
+                  {ticket.sla?.open && !ticket.sla.firstRespondedAt && ticket.sla.breached ? (
+                    <InfoTooltip text="SLA exceeded" portal compact className="shrink-0 [&_button]:text-red-600 [&_button:hover]:text-red-700" />
+                  ) : null}
+                </div>
                 {/* The first-response clock. Only shown while it still means
                     something: a ticket already answered needs no countdown. */}
-                {ticket.sla?.breached ? (
-                  <span className="mt-1 block w-fit rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-red-700">
-                    SLA exceeded
-                  </span>
-                ) : ticket.sla?.open ? (
+                {ticket.sla?.open && !ticket.sla.firstRespondedAt && !ticket.sla.breached ? (
                   <span className="mt-1 block text-[11px] text-slate-400">
                     Reply due {formatDashboardDateTime(ticket.sla.firstResponseDueAt)}
                   </span>

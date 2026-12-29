@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { FiChevronDown, FiColumns, FiDownload, FiFileText } from "react-icons/fi";
+import { FiChevronDown, FiColumns, FiDownload, FiFileText, FiMoreHorizontal } from "react-icons/fi";
 import { toast } from "react-toastify";
 import { downloadTableExport, type TableExportFormat } from "@/lib/tableExport";
 
@@ -34,6 +34,7 @@ export function TableToolbar({
   exportParams,
   exportName,
   compactExportButtons = false,
+  exportMenu = false,
   columns,
   hiddenColumns,
   onHiddenColumnsChange,
@@ -49,6 +50,8 @@ export function TableToolbar({
   exportName?: string;
   /** Show download icons with file extensions in space-constrained tables. */
   compactExportButtons?: boolean;
+  /** Group file actions behind a three-dot trigger in a filter row. */
+  exportMenu?: boolean;
   columns?: TableColumnOption[];
   hiddenColumns?: Set<string>;
   onHiddenColumnsChange?: (next: Set<string>) => void;
@@ -67,6 +70,37 @@ export function TableToolbar({
   const [busy, setBusy] = useState<TableExportFormat | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  const exportTriggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const items = Array.from(exportMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    items[0]?.focus();
+    function onPointerDown(event: PointerEvent) {
+      if (!exportMenuRef.current?.contains(event.target as Node)) setExportMenuOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setExportMenuOpen(false);
+        exportTriggerRef.current?.focus();
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const current = items.findIndex((item) => item === document.activeElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+          : (current + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        items[next]?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [exportMenuOpen]);
 
   // A dropdown that ignores clicks elsewhere on the page reads as stuck.
   useEffect(() => {
@@ -87,6 +121,10 @@ export function TableToolbar({
 
   async function runExport(format: TableExportFormat) {
     if (!exportPath) return;
+    if (exportMenuOpen) {
+      setExportMenuOpen(false);
+      exportTriggerRef.current?.focus();
+    }
     setBusy(format);
     try {
       await downloadTableExport({
@@ -106,7 +144,7 @@ export function TableToolbar({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-3">{children}</div>
+      {exportMenu && !children ? null : <div className="flex min-w-0 flex-wrap items-center gap-3">{children}</div>}
 
       <div className="flex flex-wrap items-center gap-2">
         {onPageSizeChange ? (
@@ -170,7 +208,42 @@ export function TableToolbar({
           </div>
         ) : null}
 
-        {exportPath ? (
+        {exportPath && exportMenu ? (
+          <div
+            ref={exportMenuRef}
+            className="relative"
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setExportMenuOpen(false);
+            }}
+          >
+            <button
+              ref={exportTriggerRef}
+              type="button"
+              aria-label="Table actions"
+              title="Table actions"
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+              disabled={busy !== null}
+              onClick={() => setExportMenuOpen((open) => !open)}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown") { event.preventDefault(); setExportMenuOpen(true); }
+              }}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 text-slate-700 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0D1282] disabled:opacity-60"
+            >
+              <FiMoreHorizontal aria-hidden="true" className="h-5 w-5" />
+            </button>
+            {exportMenuOpen ? (
+              <div role="menu" aria-label="Table file actions" className="absolute right-0 z-30 mt-2 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+                <button type="button" role="menuitem" tabIndex={-1} onClick={() => void runExport("xlsx")} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none">
+                  <FiDownload aria-hidden="true" className="h-4 w-4" />Export Excel
+                </button>
+                <button type="button" role="menuitem" tabIndex={-1} onClick={() => void runExport("pdf")} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none">
+                  <FiFileText aria-hidden="true" className="h-4 w-4" />Download PDF
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : exportPath ? (
           <>
             <button
               type="button"

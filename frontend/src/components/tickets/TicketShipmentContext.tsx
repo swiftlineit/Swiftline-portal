@@ -28,9 +28,11 @@ export type TicketShipmentSummary = {
 
 export default function TicketShipmentContext({
   shipment,
+  compact = false,
   className = ""
 }: {
   shipment: TicketShipmentSummary;
+  compact?: boolean;
   className?: string;
 }) {
   const fields: Array<{ label: string; value: string }> = [
@@ -72,9 +74,9 @@ export default function TicketShipmentContext({
         <h3 className="text-sm font-semibold text-slate-900">
           Shipment details
         </h3>
-        <p className="mt-0.5 text-xs text-slate-500">
+        {!compact ? <p className="mt-0.5 text-xs text-slate-500">
           Shipment information and reference details
-        </p>
+        </p> : null}
       </div>
     </div>
 
@@ -91,12 +93,12 @@ export default function TicketShipmentContext({
   </div>
 
   {/* Details */}
-  <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+  <dl className={compact ? "grid grid-cols-2" : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"}>
     {fields.map((field, index) => (
       <div
         key={field.label}
         className={[
-          "min-w-0 px-4 py-3.5 sm:px-5",
+          compact ? "min-w-0 px-4 py-2.5" : "min-w-0 px-4 py-3.5 sm:px-5",
           "border-b border-slate-100",
           "sm:border-r",
           "lg:border-r",
@@ -108,7 +110,7 @@ export default function TicketShipmentContext({
         </dt>
 
         <dd
-          className="break-words text-sm font-medium leading-5 text-slate-800"
+          className={`break-words font-medium leading-5 text-slate-800 ${compact ? "text-xs" : "text-sm"}`}
           title={field.value}
         >
           {field.value}

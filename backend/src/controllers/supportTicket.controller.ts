@@ -8,7 +8,7 @@ import {
 import {
   SupportTicketError, addSupportTicketReply, createClientSupportTicket, getSupportTicket,
   listActiveSupportAdmins, listAdminSupportTickets, listClientSupportTickets,
-  serializeSupportTicket, updateSupportTicketByAdmin
+  serializeSupportTicket, updateSupportTicketByAdmin, getClientSupportContacts
 } from "../services/supportTicket.service.js";
 import { ticketExportColumns } from "../services/export/exportColumns.js";
 import {
@@ -121,6 +121,14 @@ export async function listClientTickets(request: Request, response: Response) {
       success: true, tickets: result.tickets,
       pagination: { ...filters(request), total: result.total, totalPages: Math.max(1, Math.ceil(result.total / filters(request).limit)) }
     });
+  } catch (error) { return handle(error, response); }
+}
+
+export async function getClientTicketContext(request: Request, response: Response) {
+  try {
+    const actor = userId(request);
+    if (!actor) return response.status(401).json({ success: false, message: "Please sign in again." });
+    return response.json({ success: true, ...await getClientSupportContacts(actor) });
   } catch (error) { return handle(error, response); }
 }
 

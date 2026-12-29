@@ -59,9 +59,6 @@ export const openSupportTicketStatusValues = [
   "ACTION_REQUIRED"
 ] as const;
 
-/** How many replies a customer may still send once a ticket has been resolved. */
-export const resolvedClientReplyLimit = 2;
-
 /**
  * Three levels, not four.
  *

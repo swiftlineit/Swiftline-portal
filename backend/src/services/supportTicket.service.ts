@@ -8,13 +8,14 @@ import { DpdShipment } from "../models/dpdShipment.model.js";
 import { ShipmentEvent } from "../models/shipmentEvent.model.js";
 import { formatShipmentStatusLabel } from "./shipmentListing.service.js";
 import {
-  SupportTicket, openSupportTicketStatusValues, resolvedClientReplyLimit, shipmentIssueCategoryValues,
+  SupportTicket, openSupportTicketStatusValues, shipmentIssueCategoryValues,
   supportTicketCategoryValues, supportTicketPriorityValues, supportTicketStatusValues, firstResponseDueFrom,
   type SupportTicketCategory, type SupportTicketPriority, type SupportTicketStatus
 } from "../models/supportTicket.model.js";
 import { SupportTicketCounter } from "../models/supportTicketCounter.model.js";
 import { SupportTicketMessage } from "../models/supportTicketMessage.model.js";
-import { User } from "../models/user.model.js";
+import { User, internalRoleValues } from "../models/user.model.js";
+import { normalizePortalRole } from "../utils/portalRole.js";
 import { notifyActiveAdmins, notifyPortalUsers } from "./portalNotification.service.js";
 
 export class SupportTicketError extends Error {
@@ -75,16 +76,38 @@ function isShipmentIssueCategory(category: SupportTicketCategory) {
   return (shipmentIssueCategoryValues as readonly string[]).includes(category);
 }
 
-/**
- * How many replies the customer has already spent of their post-resolution
- * allowance. Counted from `resolvedAt`, so reopening and resolving again grants
- * a fresh allowance rather than leaving the thread permanently locked.
- */
-function clientRepliesSinceResolution(
-  messages: Array<{ authorType: "CLIENT" | "ADMIN"; createdAt: Date }>,
-  resolvedAt: Date
-) {
-  return messages.filter((message) => message.authorType === "CLIENT" && message.createdAt >= resolvedAt).length;
+export async function getClientSupportContacts(userId: mongoose.Types.ObjectId) {
+  const memberships = await BusinessAccountMember.find({ user: userId, status: "active" })
+    .select("businessAccount").lean().exec();
+  const accounts = await BusinessAccount.find({
+    _id: { $in: memberships.map((member) => member.businessAccount) },
+    $nor: [{ status: "suspended", "suspension.mode": "SECURITY_LOCK" }]
+  }).select("accountId company.companyName createdBy").sort({ accountId: 1 }).lean().exec();
+  const [creators, escalationManager] = await Promise.all([
+    User.find({ _id: { $in: accounts.map((account) => account.createdBy).filter(Boolean) } })
+      .select("name firstName lastName email phone role").lean().exec(),
+    User.findOne({ email: "jaiveer@swiftlineindia.com" })
+      .select("name firstName lastName email role").lean().exec()
+  ]);
+  // Normalize after reading: the User schema's setter also transforms query
+  // values, which would otherwise omit records still storing legacy roles.
+  const isStaff = (user: { role: unknown }) => internalRoleValues.some((role) => role === normalizePortalRole(user.role));
+  const byId = new Map(creators.filter(isStaff).map((creator) => [String(creator._id), creator]));
+  const displayName = (user: { name?: string; firstName?: string; lastName?: string; email: string }) =>
+    user.name || [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email;
+  return {
+    accounts: accounts.map((account) => {
+      const creator = byId.get(String(account.createdBy));
+      return {
+        id: String(account._id), accountId: account.accountId, companyName: account.company.companyName,
+        manager: creator ? { name: displayName(creator), email: creator.email, phone: creator.phone || "" } : null
+      };
+    }),
+    escalationManager: {
+      name: escalationManager && isStaff(escalationManager) ? displayName(escalationManager) : "Jaiveer",
+      email: "jaiveer@swiftlineindia.com"
+    }
+  };
 }
 
 async function assertClientCanView(ticket: InstanceType<typeof SupportTicket>, userId: mongoose.Types.ObjectId) {
@@ -218,19 +241,11 @@ export async function serializeSupportTicket(ticket: InstanceType<typeof Support
     ? new Map((await User.find({ _id: { $in: messages.map((message) => message.authorId) } }).select("name email").lean().exec())
       .map((user) => [String(user._id), user]))
     : new Map<string, { name?: string; email: string }>();
-  // Only the detail view loads messages, and only it renders the composer, so the
-  // allowance is computed from the messages already in hand rather than re-queried.
-  const replyAllowance = includeMessages && ticket.status === "RESOLVED" && ticket.resolvedAt
-    ? {
-      used: Math.min(clientRepliesSinceResolution(messages, ticket.resolvedAt), resolvedClientReplyLimit),
-      max: resolvedClientReplyLimit
-    }
-    : null;
-
   return {
     id: String(ticket._id), ticketNumber: ticket.ticketNumber,
     businessAccountId: String(ticket.businessAccountId), branchId: String(ticket.branchId),
-    resolvedReplyAllowance: replyAllowance,
+    // Retained for older clients; resolved tickets no longer accept follow-ups.
+    resolvedReplyAllowance: ticket.status === "RESOLVED" ? { used: 0, max: 0 } : null,
     category: ticket.category, priority: ticket.priority, status: ticket.status, subject: ticket.subject,
     relatedShipmentDraftId: ticket.relatedShipmentDraftId ? String(ticket.relatedShipmentDraftId) : null,
     assignedTo: ticket.assignedTo ? String(ticket.assignedTo) : null,
@@ -400,35 +415,39 @@ export async function addSupportTicketReply(input: {
 }) {
   if (input.audience === "CLIENT") {
     await assertClientCanView(input.ticket, input.userId);
-    if (input.ticket.status === "CLOSED") throw new SupportTicketError("This ticket is closed. Please raise a new ticket if you still need help.", 409);
-    // A resolved ticket stays open for a short follow-up only. Swiftline is not
-    // capped, so a customer's last question can always be answered.
-    if (input.ticket.status === "RESOLVED" && input.ticket.resolvedAt) {
-      const messages = await SupportTicketMessage.find({
-        ticketId: input.ticket._id,
-        authorType: "CLIENT",
-        createdAt: { $gte: input.ticket.resolvedAt }
-      }).select("authorType createdAt").lean().exec();
-      if (messages.length >= resolvedClientReplyLimit) {
-        throw new SupportTicketError(
-          `This ticket is resolved and you have used both follow-up replies. Please raise a new ticket if you still need help.`,
-          409
-        );
-      }
-    }
   }
   const internal = input.audience === "ADMIN" && Boolean(input.internal);
   const now = new Date();
-  await SupportTicketMessage.create({
-    ticketId: input.ticket._id, authorId: input.userId, authorType: input.audience, message: input.message, internal, createdAt: now
-  });
-  input.ticket.lastMessageAt = now;
-  // The first non-internal Swiftline reply stops the first-response clock. An
-  // internal note is staff talking to staff, and does not answer the customer.
-  if (input.audience === "ADMIN" && !internal && !input.ticket.firstRespondedAt) {
-    input.ticket.firstRespondedAt = now;
+  if (input.audience === "CLIENT") {
+    const session = await mongoose.startSession();
+    try {
+      const updatedTicket = await session.withTransaction(async () => {
+        // Check the persisted status and lock the ticket in the same transaction
+        // as the message, including when the caller loaded it before resolution.
+        const updated = await SupportTicket.findOneAndUpdate({
+          _id: input.ticket._id, status: { $nin: ["RESOLVED", "CLOSED"] }
+        }, { $set: { lastMessageAt: now } }, { session, returnDocument: "after" }).exec();
+        if (!updated) {
+          throw new SupportTicketError("This ticket is resolved or closed. Please raise a new ticket if you still need help.", 409);
+        }
+        await SupportTicketMessage.create([{
+          ticketId: input.ticket._id, authorId: input.userId, authorType: "CLIENT", message: input.message, internal: false, createdAt: now
+        }], { session });
+        return updated;
+      });
+      input.ticket.set(updatedTicket.toObject());
+    } finally {
+      await session.endSession();
+    }
+  } else {
+    await SupportTicketMessage.create({
+      ticketId: input.ticket._id, authorId: input.userId, authorType: input.audience, message: input.message, internal, createdAt: now
+    });
+    input.ticket.lastMessageAt = now;
+    // Only a public Swiftline reply stops the first-response clock.
+    if (!internal && !input.ticket.firstRespondedAt) input.ticket.firstRespondedAt = now;
+    await input.ticket.save();
   }
-  await input.ticket.save();
   await AuditLog.create({
     action: "SUPPORT_TICKET_REPLIED", entityType: "SUPPORT_TICKET", entityId: input.ticket._id,
     performedBy: input.userId, performedAt: now, metadata: { internal, audience: input.audience }

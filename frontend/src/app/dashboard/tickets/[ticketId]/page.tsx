@@ -9,5 +9,5 @@ import { useAdminUser } from "@/lib/useAdminUser";
 export default function AdminTicketDetailPage() {
   const { user, loading } = useAdminUser(OPERATIONS_AREA); const params = useParams<{ ticketId: string }>();
   if (loading || !user) return <DashboardLoading />;
-  return <div className="mx-auto max-w-7xl"><TicketDetail audience="admin" ticketId={params.ticketId} /></div>;
+  return <div className="mx-auto max-w-8xl"><TicketDetail audience="admin" ticketId={params.ticketId} /></div>;
 }

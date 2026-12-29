@@ -14,8 +14,9 @@ import { SupportTicketMessage } from "../models/supportTicketMessage.model.js";
 import { User } from "../models/user.model.js";
 import {
   SupportTicketError, addSupportTicketReply, createClientSupportTicket, getSupportTicket,
-  listClientSupportTickets, serializeSupportTicket, updateSupportTicketByAdmin
+  getClientSupportContacts, listClientSupportTickets, serializeSupportTicket, updateSupportTicketByAdmin
 } from "../services/supportTicket.service.js";
+import { runWithTenantContext } from "../services/tenantScope.service.js";
 
 const databaseName = `swiftline_support_ticket_${Date.now()}`;
 
@@ -39,7 +40,7 @@ after(async () => {
 async function fixture() {
   const unique = Date.now();
   const [admin, owner, operations] = await User.create([
-    { name: "Support Admin", email: `support-admin-${unique}@example.test`, role: "admin", userStatus: "active", isVerified: true },
+    { name: "Support Admin", email: `support-admin-${unique}@example.test`, phone: `+91 8${String(unique).slice(-9)}`, role: "admin", userStatus: "active", isVerified: true },
     { name: "Account Owner", email: `ticket-owner-${unique}@example.test`, role: "client", userStatus: "active", isVerified: true },
     { name: "Operations User", email: `ticket-operations-${unique}@example.test`, role: "client", userStatus: "active", isVerified: true }
   ]);
@@ -137,7 +138,7 @@ describe("support ticket lifecycle", () => {
     );
   });
 
-  test("holds one live ticket per shipment and caps customer replies after resolution", { timeout: 120_000 }, async () => {
+  test("holds one live ticket per shipment and rejects every client reply after resolution", { timeout: 120_000 }, async () => {
     const { admin, owner, business, branch } = await fixture();
     const shipment = await shipmentFixture(business._id, branch._id, owner._id);
     const businessAccountId = String(business._id);
@@ -166,6 +167,7 @@ describe("support ticket lifecycle", () => {
       (error: unknown) => error instanceof SupportTicketError && error.statusCode === 409
     );
 
+    const staleTicket = await getSupportTicket(String(first._id), "CLIENT", owner._id);
     await updateSupportTicketByAdmin({ ticket: first, userId: admin._id, status: "RESOLVED", note: "Parcel located and delivered." });
 
     // Resolving releases the shipment for a fresh ticket.
@@ -175,21 +177,85 @@ describe("support ticket lifecycle", () => {
     });
     assert.notEqual(String(second._id), String(first._id));
 
-    // Two customer follow-ups are allowed on the resolved ticket, then no more.
-    await addSupportTicketReply({ ticket: first, userId: owner._id, audience: "CLIENT", message: "Thanks, but one box is still missing." });
-    await addSupportTicketReply({ ticket: first, userId: admin._id, audience: "ADMIN", message: "Checking with the destination hub." });
-    await addSupportTicketReply({ ticket: first, userId: owner._id, audience: "CLIENT", message: "Any update on the missing box?" });
-    await assert.rejects(
-      addSupportTicketReply({ ticket: first, userId: owner._id, audience: "CLIENT", message: "Still waiting for an answer." }),
-      (error: unknown) => error instanceof SupportTicketError && error.statusCode === 409
-    );
+    const messageCount = await SupportTicketMessage.countDocuments({ ticketId: first._id });
+    const auditCount = await AuditLog.countDocuments({ entityId: first._id, action: "SUPPORT_TICKET_REPLIED" });
+    for (const ticket of [first, staleTicket]) {
+      await assert.rejects(
+        addSupportTicketReply({ ticket, userId: owner._id, audience: "CLIENT", message: "Please check this again." }),
+        (error: unknown) => error instanceof SupportTicketError && error.statusCode === 409
+      );
+    }
+    assert.equal(await SupportTicketMessage.countDocuments({ ticketId: first._id }), messageCount);
+    assert.equal(await AuditLog.countDocuments({ entityId: first._id, action: "SUPPORT_TICKET_REPLIED" }), auditCount);
+    assert.equal((await SupportTicket.findById(first._id))?.lastMessageAt.getTime(), first.lastMessageAt.getTime());
 
-    // Swiftline is never capped, so the customer's last question can be answered.
+    // Support can still add a final update; the client thread remains locked.
     await addSupportTicketReply({ ticket: first, userId: admin._id, audience: "ADMIN", message: "The box was found and is out for delivery." });
 
     const clientView = await serializeSupportTicket(first, "CLIENT", true);
-    assert.deepEqual(clientView.resolvedReplyAllowance, { used: 2, max: 2 });
-    // The allowance only applies once resolved, so an open ticket reports none.
+    assert.deepEqual(clientView.resolvedReplyAllowance, { used: 0, max: 0 });
     assert.equal((await serializeSupportTicket(second, "CLIENT", true)).resolvedReplyAllowance, null);
+
+    // Legacy records with no resolution timestamp are also locked.
+    await SupportTicket.updateOne({ _id: first._id }, { $set: { resolvedAt: null } });
+    await assert.rejects(
+      addSupportTicketReply({ ticket: first, userId: owner._id, audience: "CLIENT", message: "Legacy resolution follow-up." }),
+      (error: unknown) => error instanceof SupportTicketError && error.statusCode === 409
+    );
+    await updateSupportTicketByAdmin({ ticket: first, userId: admin._id, status: "CLOSED" });
+    await assert.rejects(
+      addSupportTicketReply({ ticket: staleTicket, userId: owner._id, audience: "CLIENT", message: "Closed ticket follow-up." }),
+      (error: unknown) => error instanceof SupportTicketError && error.statusCode === 409
+    );
+    await updateSupportTicketByAdmin({ ticket: first, userId: admin._id, status: "IN_PROGRESS", note: "Further investigation." });
+    await addSupportTicketReply({ ticket: first, userId: owner._id, audience: "CLIENT", message: "Reply after support reopened the ticket." });
+    assert.equal((await serializeSupportTicket(first, "CLIENT", true)).messages.at(-1)?.message, "Reply after support reopened the ticket.");
+  });
+});
+
+describe("client support contacts", () => {
+  test("returns only account creators for active memberships within the current tenant", { timeout: 120_000 }, async () => {
+    const tenantA = { tenantId: new mongoose.Types.ObjectId(), kind: "SWIFTLINE" as const };
+    const tenantB = { tenantId: new mongoose.Types.ObjectId(), kind: "OPERATOR" as const };
+    const a = await runWithTenantContext(tenantA, fixture);
+    const b = await runWithTenantContext(tenantB, fixture);
+    await runWithTenantContext(tenantB, () => BusinessAccountMember.create({
+      businessAccount: b.business._id, user: a.owner._id, role: "account_owner", status: "active", invitedBy: b.admin._id
+    }));
+    const contacts = await runWithTenantContext(tenantA, () => getClientSupportContacts(a.owner._id));
+    assert.equal(contacts.accounts.length, 1);
+    assert.deepEqual(contacts.accounts.find((account) => account.id === String(a.business._id))?.manager, { name: a.admin.name, email: a.admin.email, phone: a.admin.phone });
+    assert.deepEqual(Object.keys(contacts.accounts[0]?.manager ?? {}).sort(), ["email", "name", "phone"]);
+    assert.equal((await runWithTenantContext(tenantA, () => getClientSupportContacts(b.owner._id))).accounts.length, 0);
+    assert.equal(contacts.escalationManager.email, "jaiveer@swiftlineindia.com");
+    assert.deepEqual(Object.keys(contacts.escalationManager).sort(), ["email", "name"]);
+
+    await runWithTenantContext(tenantA, () => BusinessAccountMember.updateMany({ user: a.owner._id }, { $set: { status: "suspended" } }));
+    assert.equal((await runWithTenantContext(tenantA, () => getClientSupportContacts(a.owner._id))).accounts.length, 0);
+  });
+
+  test("handles absent or non-staff creators and excludes security-locked accounts", { timeout: 120_000 }, async () => {
+    const { admin, owner, business } = await fixture();
+    for (const createdBy of [null, owner._id, new mongoose.Types.ObjectId()]) {
+      business.createdBy = createdBy;
+      await business.save();
+      assert.equal((await getClientSupportContacts(owner._id)).accounts[0]?.manager, null);
+    }
+    business.createdBy = admin._id;
+    await business.save();
+    // Older employee role names remain valid account creators.
+    await User.collection.updateOne({ _id: admin._id }, { $set: { role: "staff", phone: "" } });
+    await User.create({ firstName: "Jaiveer", lastName: "Singh", email: "jaiveer@swiftlineindia.com", phone: "+91 90000 00999", role: "admin" });
+    const contacts = await getClientSupportContacts(owner._id);
+    assert.equal(contacts.accounts[0]?.manager?.email, admin.email);
+    assert.equal(contacts.accounts[0]?.manager?.phone, "");
+    assert.deepEqual(contacts.escalationManager, { name: "Jaiveer Singh", email: "jaiveer@swiftlineindia.com" });
+    business.status = "suspended";
+    business.suspension = {
+      mode: "SECURITY_LOCK", previousStatus: "active", internalReason: "Test security lock", clientMessage: "",
+      changedAt: new Date(), changedBy: admin._id
+    };
+    await business.save();
+    assert.equal((await getClientSupportContacts(owner._id)).accounts.length, 0);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { FiRefreshCw, FiSearch } from "react-icons/fi";
+import { FiChevronDown, FiSearch } from "react-icons/fi";
 import { DashboardLoading } from "@/components/DashboardShell";
 import TicketTable from "@/components/tickets/TicketTable";
 import { TableToolbar } from "@/components/ui/TableToolbar";
@@ -66,8 +66,8 @@ export default function AdminTicketsPage() {
             Review customer requests, respond, and update progress.
           </p>
         </div>
-        <div className="mb-5 grid gap-3 border rounded-2xl border-slate-200 bg-white p-4 lg:grid-cols-[minmax(220px,1fr)_190px_160px_210px_auto]">
-          <label className="relative">
+        <div className="mb-5 grid gap-3 border rounded-2xl border-slate-200 bg-white p-4 sm:grid-cols-2 xl:grid-cols-[minmax(220px,1fr)_190px_160px_210px_40px]">
+          <label className="relative min-w-0 sm:col-span-2 xl:col-span-1">
             <span className="sr-only">Search tickets</span>
             <FiSearch className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
             <input
@@ -80,72 +80,77 @@ export default function AdminTicketsPage() {
               className="h-10 w-full border rounded-xl border-slate-300 pl-10 pr-3 text-sm outline-none focus:border-blue-900"
             />
           </label>
-          <select
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
-              setPage(1);
-            }}
-            className="h-10 border rounded-xl border-slate-300 bg-white px-3 pr-9 text-sm"
-          >
-            <option value="">All Status</option>
-            {ticketStatuses.map((value) => (
-              <option key={value} value={value}>
-                {ticketStatusLabels[value]}
-              </option>
-            ))}
-          </select>
-          <select
-            value={priority}
-            onChange={(event) => {
-              setPriority(event.target.value);
-              setPage(1);
-            }}
-            className="h-10 border border-slate-300 rounded-xl bg-white px-3 pr-9 text-sm"
-          >
-            <option value="">All priorities</option>
-            {ticketPriorities.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <select
-            value={category}
-            onChange={(event) => {
-              setCategory(event.target.value);
-              setPage(1);
-            }}
-            className="h-10 border border-slate-300 rounded-xl bg-white px-3 pr-9 text-sm"
-          >
-            <option value="">All categories</option>
-            {ticketCategories.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-          {/* <button
-            type="button"
-            onClick={() => void load()}
-            title="Refresh tickets"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-300 text-blue-900"
-          >
-            <FiRefreshCw className={dataLoading ? "animate-spin" : ""} />
-          </button> */}
+          <div className="relative min-w-0">
+            <select
+              aria-label="Status"
+              value={status}
+              onChange={(event) => {
+                setStatus(event.target.value);
+                setPage(1);
+              }}
+              className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 pr-10 text-sm"
+            >
+              <option value="">All Status</option>
+              {ticketStatuses.map((value) => (
+                <option key={value} value={value}>
+                  {ticketStatusLabels[value]}
+                </option>
+              ))}
+            </select>
+            <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          </div>
+          <div className="relative min-w-0">
+            <select
+              aria-label="Priority"
+              value={priority}
+              onChange={(event) => {
+                setPriority(event.target.value);
+                setPage(1);
+              }}
+              className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 pr-10 text-sm"
+            >
+              <option value="">All priorities</option>
+              {ticketPriorities.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          </div>
+          <div className="relative min-w-0">
+            <select
+              aria-label="Category"
+              value={category}
+              onChange={(event) => {
+                setCategory(event.target.value);
+                setPage(1);
+              }}
+              className="h-10 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 pr-10 text-sm"
+            >
+              <option value="">All categories</option>
+              {ticketCategories.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            <FiChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          </div>
+          <div className="justify-self-end">
+            <TableToolbar
+              exportMenu
+              exportPath={ticketListPath("admin")}
+              exportParams={ticketListParams({ status, priority, category, search })}
+              exportName="support-tickets"
+            />
+          </div>
         </div>
         {error ? (
           <div className="mb-5 border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700">
             {error}
           </div>
         ) : null}
-        <div className="mb-3">
-          <TableToolbar
-            exportPath={ticketListPath("admin")}
-            exportParams={ticketListParams({ status, priority, category, search })}
-            exportName="support-tickets"
-          />
-        </div>
         <TicketTable tickets={tickets} audience="admin" loading={dataLoading} />
         {totalPages > 1 ? (
           <div className="mt-4 flex items-center justify-end gap-3">

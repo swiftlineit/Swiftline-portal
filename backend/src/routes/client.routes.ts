@@ -95,7 +95,7 @@ import {
   getClientQuoteContext, getClientShipmentQuote, listClientShipmentQuotes
 } from "../controllers/shipmentQuote.controller.js";
 import {
-  createClientTicket, getClientTicket, listClientTickets, replyClientTicket
+  createClientTicket, getClientTicket, getClientTicketContext, listClientTickets, replyClientTicket
 } from "../controllers/supportTicket.controller.js";
 import {
   listClientCalendarEntries,
@@ -144,6 +144,7 @@ clientRouter.get("/booking-pauses", listClientBookingPauses);
 
 clientRouter.get("/support-tickets", listClientTickets);
 clientRouter.post("/support-tickets", createClientTicket);
+clientRouter.get("/support-tickets/context", getClientTicketContext);
 clientRouter.get("/support-tickets/:ticketId", getClientTicket);
 clientRouter.post("/support-tickets/:ticketId/replies", replyClientTicket);
 clientRouter.use("/support-ticket-drafts", supportTicketDraftRouter);
