@@ -53,11 +53,6 @@ export default function OperatorIndividualRateCardPage({ operatorSlug }: { opera
       <main className="mx-auto w-full max-w-[1440px] space-y-5 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
-            <p className="text-sm text-slate-600">
-              <Link href={workspaceHref} className="underline underline-offset-2 hover:text-slate-950">Workspace</Link>
-              <span aria-hidden="true"> / </span>
-              Individual rates
-            </p>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">Individual client rates</h1>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">
               Set the rates used when your staff book shipments for customers without a business account. This card belongs to this operator workspace; it does not change Swiftline or another operator’s rates.
