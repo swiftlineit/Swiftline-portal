@@ -1,5 +1,6 @@
 "use client";
 
+import PageLoadingRegion from "@/components/PageLoadingRegion";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { FiAlertTriangle, FiClock, FiEdit3, FiFileText, FiSend } from "react-icons/fi";
@@ -125,9 +126,7 @@ export default function ClaimDetail({
 
   if (loading)
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm font-semibold text-slate-500">
-        Loading claim...
-      </div>
+      <PageLoadingRegion className="text-sm font-semibold text-slate-500">Loading claim...</PageLoadingRegion>
     );
 
   if (error || !data)

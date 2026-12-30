@@ -1160,12 +1160,14 @@ export default function AdminShipmentDetailsPage() {
             />
 
             {history?.dpdShipment && !cancellationLocked ? (
+              <div id="final-charge" className="scroll-mt-6">
               <ShipmentChargeVerificationPanel
                 dpdShipmentId={history.dpdShipment.id}
                 parcelList={draft.parcelList}
                 onStateChange={setChargeVerified}
                 onFinalized={loadShipment}
               />
+              </div>
             ) : null}
 
             <ShipmentAmendmentPanel

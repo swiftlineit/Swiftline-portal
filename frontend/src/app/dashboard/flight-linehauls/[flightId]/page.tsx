@@ -1,4 +1,5 @@
 "use client";
+import ActionRecordLink from "@/components/ActionRecordLink";
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -190,6 +191,7 @@ export default function FlightDetailPage() {
 
   return (
     <div className="flight-detail-page mx-auto w-full max-w-[1600px] space-y-5">
+      <ActionRecordLink parameter="exceptionId" onOpen={() => setTab("Exceptions")} />
       {editDetailsOpen ? <FlightDetailsEditDialog flight={flight} onClose={() => setEditDetailsOpen(false)} onSaved={load} /> : null}
       {/* Flight identity */}
       <section className="overflow-hidden rounded-xl border border-[#DDE3EC] bg-white shadow-[0_4px_14px_rgba(15,23,42,0.035)]">
@@ -481,7 +483,9 @@ export default function FlightDetailPage() {
             <HandoverTab detail={detail} flightId={flightId} onRefresh={load} />
           )}
           {tab === "Exceptions" && (
+            <div id="flight-exceptions" className="scroll-mt-6">
             <ExceptionsTab detail={detail} onRefresh={load} />
+            </div>
           )}
           {tab === "Audit history" && <AuditTab detail={detail} />}
         </div>

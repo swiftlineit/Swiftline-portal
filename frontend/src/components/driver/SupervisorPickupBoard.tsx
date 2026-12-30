@@ -1,4 +1,5 @@
 "use client";
+import ActionRecordLink from "@/components/ActionRecordLink";
 
 import { FormEvent, useEffect, useState } from "react";
 import { FiArrowLeft, FiCalendar, FiClock, FiMapPin, FiPackage, FiRefreshCw, FiTruck, FiUser } from "react-icons/fi";
@@ -119,6 +120,7 @@ export default function SupervisorPickupBoard() {
     const branchName = selected.branchId && typeof selected.branchId !== "string" ? selected.branchId.name : "Delhi hub";
 
     return <div className="space-y-4">
+      <ActionRecordLink parameter="pickupId" onOpen={(value) => { void open(value); }} />
       <button type="button" onClick={() => setSelected(null)} className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-4 text-sm font-semibold shadow-sm"><FiArrowLeft />All pickups</button>
       <section className="rounded-3xl bg-white p-4 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Pickup request</p><h1 className="mt-1 text-xl font-bold text-slate-950">{selected.requestNumber}</h1><p className="mt-2 text-sm font-medium text-slate-700">{selected.businessAccountName || "Business account"}</p></div><PickupStatusBadge status={selected.status} /></div>
@@ -160,6 +162,7 @@ export default function SupervisorPickupBoard() {
   }
 
   return <div className="space-y-4">
+    <ActionRecordLink parameter="pickupId" onOpen={(value) => { void open(value); }} />
     <div className="flex items-start justify-between gap-3"><div><h1 className="text-2xl font-bold">Pickup dispatch</h1><p className="mt-1 text-sm text-slate-500">Requests for your assigned branches. Times are shown in India Standard Time.</p></div><button aria-label="Refresh pickups" disabled={busy} onClick={() => void load()} className="flex h-11 w-11 items-center justify-center rounded-full bg-white shadow-sm"><FiRefreshCw /></button></div>
     <div className="grid gap-3 md:grid-cols-2">{pickups.map((pickup) => <button key={pickup.id} onClick={() => void open(pickup.id)} className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:border-[#0D1282]">
       <div className="flex flex-wrap justify-between gap-2"><strong>{pickup.requestNumber}</strong><div className="flex gap-2">{pickup.status === "REQUESTED" ? <PickupNewBadge /> : null}<PickupStatusBadge status={pickup.status} /></div></div>

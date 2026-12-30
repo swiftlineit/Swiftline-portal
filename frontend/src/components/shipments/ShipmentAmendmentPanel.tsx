@@ -336,7 +336,7 @@ export default function ShipmentAmendmentPanel({
   const pendingPaymentAmountMinor = pendingPaymentAmendment?.paymentAmountMinor ?? 0;
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+    <section id="shipment-amendment" className="scroll-mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
         <div>
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Shipment Amendment</h2>

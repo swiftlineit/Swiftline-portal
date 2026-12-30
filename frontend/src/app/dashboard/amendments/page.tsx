@@ -1,4 +1,5 @@
 "use client";
+import ActionRecordLink from "@/components/ActionRecordLink";
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -582,6 +583,7 @@ export default function AmendmentsPage() {
         </div>
       </div>
 
+      <ActionRecordLink parameter="amendmentId" onOpen={(id) => { void listShipmentAmendments({ id }).then((result) => { if (!result.amendments[0]) throw new Error("This amendment is no longer available."); setSelectedAmendment(result.amendments[0]); }).catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to open amendment.")); }} />
       {error ? <div className="mb-4 border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{error}</div> : null}
 
       <div className="overflow-x-auto border border-slate-200 bg-white rounded-2xl">

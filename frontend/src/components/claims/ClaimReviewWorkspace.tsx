@@ -1,5 +1,6 @@
 "use client";
 
+import PageLoadingRegion from "@/components/PageLoadingRegion";
 import { useCallback, useEffect, useState } from "react";
 import { FiAlertTriangle, FiCheck, FiFileText, FiSend, FiX } from "react-icons/fi";
 import { toast } from "react-toastify";
@@ -106,9 +107,7 @@ export default function ClaimReviewWorkspace({
 
   if (loading)
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm font-semibold text-slate-500">
-        Loading claim...
-      </div>
+      <PageLoadingRegion className="text-sm font-semibold text-slate-500">Loading claim...</PageLoadingRegion>
     );
 
   if (error || !data)
@@ -686,6 +685,7 @@ export default function ClaimReviewWorkspace({
             />
           ) : null}
 
+          <div id="claim-payment" className="scroll-mt-6">
           <ClaimSettlementPanel
             claimId={claimId}
             approvedAmountMinor={claim.approvedAmountMinor}
@@ -699,6 +699,7 @@ export default function ClaimReviewWorkspace({
             canManageRecovery={canPay}
             onChanged={() => void load()}
           />
+          </div>
         </div>
       </div>
     </div>

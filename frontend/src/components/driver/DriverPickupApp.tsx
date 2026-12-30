@@ -1,4 +1,5 @@
 "use client";
+import ActionRecordLink from "@/components/ActionRecordLink";
 
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -363,6 +364,7 @@ export default function DriverPickupApp() {
   if (!detail || !selectedAttempt)
     return (
       <div className="space-y-4">
+        <ActionRecordLink parameter="attemptId" onOpen={(value) => { void open(value); }} />
         <div className="flex items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold">My pickups</h1>
@@ -427,6 +429,7 @@ export default function DriverPickupApp() {
 
   return (
     <div className="space-y-4">
+      <ActionRecordLink parameter="attemptId" onOpen={(value) => { void open(value); }} />
       <button
         onClick={() => {
           setDetail(null);

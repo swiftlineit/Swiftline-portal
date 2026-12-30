@@ -12,6 +12,7 @@ export default async function QrPaymentVerificationPage({
   const params = await searchParams;
   return (
     <QrPaymentVerificationClient
+      key={typeof params.queue === "string" ? params.queue : "qr"}
       initialQueue={
         params.queue === "wallet"
           ? "wallet"

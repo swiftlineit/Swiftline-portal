@@ -369,9 +369,8 @@ export async function notifyBranchOperationsStaff(
 }
 
 /**
- * Pickup notifications are intentionally narrower than the general branch
- * audience: only active admin and operations users explicitly assigned to this
- * branch receive the in-app notification and its email.
+ * Pickup requests reach all active admins and Operations users assigned to
+ * this branch, through both in-app notifications and email.
  */
 export async function notifyAssignedPickupBranchStaff(
   branchId: mongoose.Types.ObjectId,
@@ -380,14 +379,17 @@ export async function notifyAssignedPickupBranchStaff(
 ) {
   const staff = await User.find({
     userStatus: "active",
-    role: { $in: ["admin", "operations"] },
-    assignedBranches: branchId
+    $or: [{ role: "admin" }, { role: "operations", assignedBranches: branchId }]
   })
     .select("_id")
     .session(session ?? null)
     .lean()
     .exec();
-  await insertNotifications(staff.map((member) => member._id), input, session);
+  const pickupId = String(input.metadata?.pickupRequestId ?? "");
+  await insertNotifications(staff.map((member) => member._id), {
+    ...input,
+    ...(mongoose.Types.ObjectId.isValid(pickupId) ? { href: `/dashboard/pickups?pickupId=${pickupId}#pickup-action` } : {}),
+  }, session);
 }
 
 export function serializePortalNotification(notification: InstanceType<typeof PortalNotification>) {

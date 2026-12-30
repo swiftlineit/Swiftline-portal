@@ -1,4 +1,5 @@
 "use client";
+import ActionRecordLink from "@/components/ActionRecordLink";
 
 import {
   DragEvent,
@@ -1169,6 +1170,7 @@ export default function ClientPickupsPage() {
         )}
       </section>
 
+      <ActionRecordLink parameter="pickupId" onOpen={setDetailId} />
       {detailId ? (
         <ClientPickupDetail
           pickupId={detailId}

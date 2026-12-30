@@ -1,5 +1,6 @@
 "use client";
 
+import PageLoadingRegion from "@/components/PageLoadingRegion";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import {
@@ -38,9 +39,7 @@ export default function ClientQuoteDetailPage() {
         {quote ? (
           <QuoteDetail quote={quote} audience="client" />
         ) : !error ? (
-          <div className="border border-slate-200 bg-white p-8 text-sm text-slate-500">
-            Loading quote...
-          </div>
+          <PageLoadingRegion className="text-sm font-semibold text-slate-500">Loading quote...</PageLoadingRegion>
         ) : null}
       </div>
   );

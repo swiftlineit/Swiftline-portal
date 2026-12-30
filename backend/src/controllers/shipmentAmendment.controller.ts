@@ -4,6 +4,7 @@ import { operatorPaymentsActive } from "../services/operatorPaymentPolicy.servic
 import { walletRefundSplit, settleWalletReservation, WalletError } from "../services/prepaid/wallet.service.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { allowedBranchIds } from "../middleware/branchAccess.middleware.js";
 import { AuditLog } from "../models/auditLog.model.js";
 import { Branch } from "../models/branch.model.js";
 import { BusinessAccount } from "../models/businessAccount.model.js";
@@ -1031,6 +1032,13 @@ export async function listShipmentAmendments(request: Request, response: Respons
   const requestedPage = Number.isFinite(pageValue) ? Math.max(1, pageValue) : 1;
   const status = typeof request.query.status === "string" ? request.query.status : "";
   const filters: Record<string, unknown> = {};
+
+  const allowedBranches = allowedBranchIds(request);
+  if (allowedBranches !== null) filters.branchId = { $in: allowedBranches };
+  if (request.query.id !== undefined) {
+    if (typeof request.query.id !== "string" || !mongoose.Types.ObjectId.isValid(request.query.id)) return response.status(400).json({ success: false, message: "Select a valid amendment." });
+    filters._id = new mongoose.Types.ObjectId(request.query.id);
+  }
 
   if (status) filters.status = status;
   const { dateFrom, dateTo } = dateRangeParams(request.query);

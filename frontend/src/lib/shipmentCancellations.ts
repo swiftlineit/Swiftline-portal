@@ -242,8 +242,9 @@ export async function cancelAdminShipmentDirectly(
   }>(response);
 }
 
-export async function listShipmentCancellations(input: { status?: string; dateRange?: DateRange; page?: number } = {}) {
+export async function listShipmentCancellations(input: { id?: string; status?: string; dateRange?: DateRange; page?: number } = {}) {
   const url = new URL(apiUrl("/api/v1/shipment-cancellations"));
+  if (input.id) url.searchParams.set("id", input.id);
   if (input.status) url.searchParams.set("status", input.status);
   setDateRangeParams(url.searchParams, input.dateRange);
   url.searchParams.set("page", String(input.page ?? 1));

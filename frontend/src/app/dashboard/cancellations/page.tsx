@@ -1,4 +1,5 @@
 "use client";
+import ActionRecordLink from "@/components/ActionRecordLink";
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -59,6 +60,7 @@ export default function CancellationsPage() {
 
   return (
     <>
+      <ActionRecordLink parameter="cancellationId" onOpen={(id) => { void listShipmentCancellations({ id }).then((result) => { if (!result.cancellations[0]) throw new Error("This cancellation is no longer available."); setSelected(result.cancellations[0]); }).catch((caught) => setError(caught instanceof Error ? caught.message : "Unable to open cancellation.")); }} />
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-slate-950">Shipment Cancellations</h1>

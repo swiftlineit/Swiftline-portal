@@ -8,7 +8,7 @@ import AdminKpiGrid from "@/components/dashboard/admin/AdminKpiGrid";
 import AdminPipelineCard from "@/components/dashboard/admin/AdminPipelineCard";
 import AdminRecentManifestsCard from "@/components/dashboard/admin/AdminRecentManifestsCard";
 import AdminReportingScopeCard from "@/components/dashboard/admin/AdminReportingScopeCard";
-import AdminTasksCard from "@/components/dashboard/admin/AdminTasksCard";
+import DashboardActionTasks from "@/components/dashboard/DashboardActionTasks";
 import AdminTrendCard from "@/components/dashboard/admin/AdminTrendCard";
 import AdminUnavailableNotice from "@/components/dashboard/admin/AdminUnavailableNotice";
 import WelcomeModal from "@/components/WelcomeModal";
@@ -86,7 +86,7 @@ export default function DashboardPage() {
   }, [router]);
 
   const loadData = useCallback(async (role: string) => {
-    setOverview(await loadDashboardOverview(role));
+    setOverview(await loadDashboardOverview(role, false));
   }, []);
 
   useEffect(() => {
@@ -149,11 +149,7 @@ export default function DashboardPage() {
                   refreshing={refreshing}
                   tracksShipments={tracksShipments}
                 />
-                <AdminTasksCard
-                  overview={overview}
-                  dataLoading={dataLoading}
-                  refreshing={refreshing}
-                />
+                <DashboardActionTasks />
               </div>
 
               {tracksShipments ? (
@@ -167,8 +163,9 @@ export default function DashboardPage() {
               ) : null}
             </>
           ) : (
-            <div className="grid grid-cols-1 gap-6">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <AdminReportingScopeCard role={user.role} />
+              <DashboardActionTasks />
             </div>
           )}
         </div>

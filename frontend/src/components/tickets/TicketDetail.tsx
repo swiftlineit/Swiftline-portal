@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import PageLoadingRegion from "@/components/PageLoadingRegion";
 import { useCallback, useEffect, useState } from "react";
 import { FiChevronDown, FiMessageSquare, FiShield, FiUser } from "react-icons/fi";
 import { IoMdSend } from "react-icons/io";
@@ -169,9 +170,9 @@ export default function TicketDetail({
 
   if (loading)
     return (
-      <div className="flex align-middle justify-center  p-10 text-center text-sm font-semibold text-slate-500">
+      <PageLoadingRegion className="text-sm font-semibold text-slate-500">
         Loading support ticket...
-      </div>
+      </PageLoadingRegion>
     );
   if (!ticket)
     return (

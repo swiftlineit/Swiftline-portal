@@ -906,8 +906,9 @@ export async function previewShipmentAmendment(shipmentDraftId: string, input: S
   }>(response);
 }
 
-export async function listShipmentAmendments(input: { status?: string; dateRange?: DateRange; page?: number } = {}) {
+export async function listShipmentAmendments(input: { id?: string; status?: string; dateRange?: DateRange; page?: number } = {}) {
   const url = new URL(apiUrl("/api/v1/shipment-amendments"));
+  if (input.id) url.searchParams.set("id", input.id);
   if (input.status) url.searchParams.set("status", input.status);
   setDateRangeParams(url.searchParams, input.dateRange);
   url.searchParams.set("page", String(input.page ?? 1));

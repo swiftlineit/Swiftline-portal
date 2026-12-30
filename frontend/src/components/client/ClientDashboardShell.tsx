@@ -57,6 +57,7 @@ import { BsWhatsapp, BsCurrencyRupee } from "react-icons/bs";
 import OperationsCalendarIcon from "@/components/OperationsCalendarIcon";
 import { loadProfileImageUrl } from "@/lib/profile";
 import { ShellPortalBackButton } from "@/components/PortalBackButton";
+import PageLoadingRegion from "@/components/PageLoadingRegion";
 import { cashReceiptReadEvent, getCashReceiptUnreadCount } from "@/lib/documentCentre";
 
 export type ClientShellUser = {
@@ -917,14 +918,12 @@ export function ClientDashboardLoading({
   announce?: boolean;
   fullPage?: boolean;
 }) {
-  const heightClassName = fullPage ? "min-h-dvh" : "h-full";
-
   return (
-    <div {...(announce ? { role: "status", "aria-live": "polite" as const, "aria-busy": true } : {})} className={`flex ${heightClassName} w-full flex-col items-center justify-center gap-3 bg-[#EEEDED]/60 ${className}`}>
+    <PageLoadingRegion fullPage={fullPage} announce={announce} className={`bg-[#EEEDED]/60 ${className}`}>
       <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#0D1282]/20 border-t-[#0D1282]" />
       <p className="text-sm font-semibold text-[#0D1282]">
         {label}
       </p>
-    </div>
+    </PageLoadingRegion>
   );
 }

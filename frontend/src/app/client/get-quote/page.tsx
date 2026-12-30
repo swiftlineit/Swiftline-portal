@@ -1,5 +1,6 @@
 "use client";
 
+import PageLoadingRegion from "@/components/PageLoadingRegion";
 import { useEffect, useState } from "react";
 import {
   ClientDashboardLoading,
@@ -44,9 +45,7 @@ export default function ClientGetQuotePage() {
           </div>
         ) : null}
         {contextLoading ? (
-          <div className="border border-slate-200 bg-white p-8 text-sm text-slate-500">
-            Loading quote workspace...
-          </div>
+          <PageLoadingRegion className="text-sm font-semibold text-slate-500">Loading quote workspace...</PageLoadingRegion>
         ) : null}
         {context ? (
           <QuoteForm

@@ -1,5 +1,6 @@
 "use client";
 
+import PageLoadingRegion from "@/components/PageLoadingRegion";
 import Link from "next/link";
 import BookingCashReceiptDialog from "@/components/shipments/BookingCashReceiptDialog";
 import { useParams, useRouter } from "next/navigation";
@@ -2002,9 +2003,7 @@ export default function DpdLabelDraftPage() {
       </div>
 
       {!draft ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-500 shadow-sm">
-          Loading draft...
-        </div>
+        <PageLoadingRegion className="text-sm font-semibold text-slate-500">Loading draft...</PageLoadingRegion>
       ) : (
         <div className="grid gap-6 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="space-y-6 no-scrollbar xl:min-h-0 xl:overflow-y-auto xl:pr-2">

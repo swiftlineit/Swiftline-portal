@@ -489,10 +489,10 @@ export function quickLinksForRole(role?: string) {
 
 // ── the loader ────────────────────────────────────────────────────────────────
 
-export async function loadDashboardOverview(role?: string): Promise<DashboardOverview> {
+export async function loadDashboardOverview(role?: string, includeLegacyTasks = true): Promise<DashboardOverview> {
   const capabilities = getDashboardCapabilities(role);
   const can = (capability: DashboardCapability) => capabilities.includes(capability);
-  const canVerifyPayments = role === "admin" || role === "operations";
+  const canVerifyPayments = includeLegacyTasks && (role === "admin" || role === "operations");
 
   const [
     shipmentHistory,
@@ -515,9 +515,9 @@ export async function loadDashboardOverview(role?: string): Promise<DashboardOve
     can("accounts") ? load("Business accounts", () => listBusinessAccounts("", "", 1, 1, "pending_review")) : null,
     can("accounts") ? load("Branches", () => listBranches("", "ACTIVE", 1, 1)) : null,
     can("manifests") ? loadManifestOverview(!can("shipments")) : null,
-    can("approvals") ? load("Amendments", () => listShipmentAmendments({ status: "REQUESTED" })) : null,
-    can("approvals") ? load("Cancellations", () => listShipmentCancellations({ status: "REQUESTED" })) : null,
-    can("approvals") ? load("Quote requests", () => listShipmentQuotes("admin", { status: "REQUESTED" })) : null,
+    includeLegacyTasks && can("approvals") ? load("Amendments", () => listShipmentAmendments({ status: "REQUESTED" })) : null,
+    includeLegacyTasks && can("approvals") ? load("Cancellations", () => listShipmentCancellations({ status: "REQUESTED" })) : null,
+    includeLegacyTasks && can("approvals") ? load("Quote requests", () => listShipmentQuotes("admin", { status: "REQUESTED" })) : null,
     can("approvals") ? load("Support tickets", () => listSupportTickets("admin", { status: "OPEN", limit: 5 })) : null,
     canVerifyPayments ? load("Payment verifications", () => listQrPaymentVerification("SUBMITTED", 1, 1)) : null
   ]);

@@ -1,4 +1,5 @@
 "use client";
+import ActionRecordLink from "@/components/ActionRecordLink";
 
 import Image from "next/image";
 import { FormEvent, useEffect, useState } from "react";
@@ -425,7 +426,8 @@ export default function PickupManagementPage() {
             </div>
           ) : null}
         </section>
-        <section className="h-fit rounded-2xl border border-slate-200 bg-white p-5 shadow-sm xl:sticky xl:top-4">
+        <ActionRecordLink parameter="pickupId" onOpen={(pickupId) => { void getInternalPickup(pickupId).then(({ pickup }) => { setSelected(pickup); setPartnerInfo(pickup.pickupPartnerInfo ?? ""); }).catch((caught) => toast.error(caught instanceof Error ? caught.message : "Unable to open pickup.")); }} />
+        <section id="pickup-action" className="h-fit scroll-mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm xl:sticky xl:top-4">
           {selected ? (
             <div className="space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3">

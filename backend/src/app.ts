@@ -1,4 +1,5 @@
 import { walletRouter } from "./routes/wallet.routes.js";
+import { dashboardActionsRouter } from "./routes/dashboardActions.routes.js";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
@@ -149,6 +150,7 @@ if (env.OPERATOR_PORTAL_ENABLED) {
 app.use("/api/v1/users", userRouter);
 app.use("/api/v1/activity", activityRouter);
 app.use("/api/v1/profile", profileRouter);
+app.use("/api/v1/dashboard-actions", dashboardActionsRouter);
 // This specific ledger route must precede the generic /:accountId business-account routes.
 app.use("/api/v1/business-accounts", businessAccountPaymentsRouter);
 app.use("/api/v1/business-accounts", businessAccountRouter);

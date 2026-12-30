@@ -1,4 +1,5 @@
 "use client";
+import ActionRecordLink from "@/components/ActionRecordLink";
 
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { FiCheckCircle, FiFileText, FiPlus, FiRefreshCw, FiTruck, FiXCircle } from "react-icons/fi";
@@ -265,6 +266,7 @@ export default function PodManagementBoard({ operationsControls = false }: { ope
   if (selected) {
     const person = selected.currentDeliveryPersonProfileId?.userId;
     return <div className="min-h-full space-y-4 pb-8">
+      <ActionRecordLink parameter="assignmentId" onOpen={(value) => { void open(value); }} />
       <button type="button" onClick={() => { setSelected(null); requestAnimationFrame(scrollWorkspaceToTop); }} className="h-10 rounded-full border bg-white px-4 text-sm font-semibold">← POD queue</button>
 
       <section className="rounded-3xl bg-white p-5 shadow-sm">
@@ -289,6 +291,7 @@ export default function PodManagementBoard({ operationsControls = false }: { ope
   }
 
   return <div className="min-h-full space-y-5 pb-8">
+    <ActionRecordLink parameter="assignmentId" onOpen={(value) => { void open(value); }} />
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-2xl font-semibold">International POD</h1><p className="text-sm text-slate-500">Assign last-mile work and verify delivery evidence.</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={() => void load()} aria-label="Refresh POD queue" className="flex h-10 w-10 items-center justify-center rounded-full border bg-white"><FiRefreshCw /></button>{operationsControls ? <button type="button" onClick={() => { setPartnerError(""); setShowPartner(true); }} className="h-10 rounded-full border border-[#0D1282] px-4 text-sm font-semibold text-[#0D1282]">Add partner</button> : null}<button type="button" onClick={() => void openAssignModal()} className="inline-flex h-10 items-center gap-2 rounded-full bg-[#0D1282] px-4 text-sm font-semibold text-white"><FiPlus />Assign delivery</button></div></div>
     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{assignments.map((item) => <button key={item.id} type="button" onClick={() => void open(item.id)} className="rounded-2xl border bg-white p-4 text-left shadow-sm"><div className="flex justify-between gap-2"><strong>{item.partnerReference}</strong><PodStatusBadge status={item.status} /></div><p className="mt-3 text-sm text-slate-600">{item.deliveryPartnerId?.name || "Swiftline / contractor"}</p><p className="mt-2 text-xs text-slate-500">{item.parcelNumbers.length} parcels · {formatDate(item.expectedDeliveryAt)}</p></button>)}</div>
     {!assignments.length ? <div className="rounded-3xl border border-dashed p-10 text-center text-slate-500"><FiTruck className="mx-auto h-8 w-8" /><p className="mt-2">No international delivery assignments.</p></div> : null}

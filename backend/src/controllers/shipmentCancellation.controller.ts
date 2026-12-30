@@ -21,7 +21,7 @@ import { ShipmentDraft } from "../models/shipmentDraft.model.js";
 import { suspensionMode } from "../services/businessAccountSuspension.service.js";
 import { getTenantContext } from "../services/tenantScope.service.js";
 import { dateRangeCondition, dateRangeParams } from "../utils/dateRangeFilter.js";
-import { canAccessBranch } from "../middleware/branchAccess.middleware.js";
+import { allowedBranchIds, canAccessBranch } from "../middleware/branchAccess.middleware.js";
 import {
   approveShipmentCancellation,
   cancelShipmentDirectly,
@@ -259,6 +259,12 @@ export async function listShipmentCancellations(request: Request, response: Resp
   const filter: Record<string, unknown> = shipmentCancellationStatusValues.includes(status as ShipmentCancellationStatus)
     ? { status: status as ShipmentCancellationStatus }
     : {};
+  const accessibleBranches = allowedBranchIds(request);
+  if (accessibleBranches !== null) filter.branchId = { $in: accessibleBranches };
+  if (request.query.id !== undefined) {
+    if (typeof request.query.id !== "string" || !mongoose.Types.ObjectId.isValid(request.query.id)) return response.status(400).json({ success: false, message: "Select a valid cancellation." });
+    filter._id = new mongoose.Types.ObjectId(request.query.id);
+  }
   const { dateFrom, dateTo } = dateRangeParams(request.query);
   const requestedAt = dateRangeCondition(dateFrom, dateTo);
   if (requestedAt) filter.requestedAt = requestedAt;

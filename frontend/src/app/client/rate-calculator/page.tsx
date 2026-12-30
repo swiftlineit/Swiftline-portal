@@ -1,5 +1,6 @@
 "use client";
 
+import PageLoadingRegion from "@/components/PageLoadingRegion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FiAlertTriangle, FiInfo, FiLoader } from "react-icons/fi";
@@ -248,10 +249,10 @@ export default function RateCalculatorPage() {
   if (contextLoading) {
     return (
       <div className="mx-auto max-w-8xl">
-        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-[13px] font-semibold text-slate-500">
-          <FiLoader className="mx-auto mb-2.5 h-4 w-4 animate-spin text-blue-900" aria-hidden="true" />
-          Loading your rate calculator...
-        </div>
+        <PageLoadingRegion className="text-sm font-semibold text-slate-500">
+          <FiLoader className="h-4 w-4 animate-spin text-blue-900" aria-hidden="true" />
+          <p>Loading your rate calculator...</p>
+        </PageLoadingRegion>
       </div>
     );
   }

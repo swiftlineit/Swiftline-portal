@@ -13,8 +13,7 @@ import ClientQuickAccess from "@/components/client/dashboard/ClientQuickAccess";
 import ClientRateCardNotice from "@/components/client/dashboard/ClientRateCardNotice";
 import ClientRecentShipmentsCard from "@/components/client/dashboard/ClientRecentShipmentsCard";
 import ClientShipmentPipelineCard from "@/components/client/dashboard/ClientShipmentPipelineCard";
-import ClientTasksCard from "@/components/client/dashboard/ClientTasksCard";
-import ClientUnavailableNotice from "@/components/client/dashboard/ClientUnavailableNotice";
+import DashboardActionTasks from "@/components/dashboard/DashboardActionTasks";
 import {
   ClientSummaryCards,
   ControlTowerSkeleton,
@@ -23,8 +22,7 @@ import {
 import { getClientOverview, type ClientOverview } from "@/lib/clientOverview";
 import { listOperatorWorkspaces, type OperatorWorkspace } from "@/lib/operatorWorkspaces";
 import {
-  canCreateShipment,
-  hasQuoteAccess
+  canCreateShipment
 } from "@/components/client/dashboard/clientDashboardPermissions";
 import { EmptyState } from "@/components/dashboard/DashboardWidgets";
 import OperationsMarquee from "@/components/OperationsMarquee";
@@ -36,10 +34,6 @@ import {
   ClientShipmentSummary,
   getClientDashboard
 } from "@/lib/clientDashboard";
-import {
-  loadClientExtras,
-  type ClientExtras
-} from "@/lib/clientDashboardOverview";
 
 function emptyShipmentSummary(branchId = ""): ClientShipmentSummary {
   return {
@@ -58,11 +52,6 @@ function getShipmentDashboard(account: ClientDashboardAccount | null) {
   return account?.shipments ?? { summary: emptyShipmentSummary(), branchSummaries: [], recentShipments: [] };
 }
 
-const emptyExtras: ClientExtras = {
-  quotesToConvert: 0,
-  ticketsAwaitingReply: 0,
-  unavailable: []
-};
 
 async function loadCurrentUser() {
   let token = getAccessToken() ?? await refreshAccessToken();
@@ -92,7 +81,6 @@ export default function ClientDashboardPage() {
   const [operatorWorkspaces, setOperatorWorkspaces] = useState<OperatorWorkspace[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [selectedBranchId, setSelectedBranchId] = useState("");
-  const [extras, setExtras] = useState<ClientExtras>(emptyExtras);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const selectedAccountIdRef = useRef("");
@@ -156,16 +144,10 @@ export default function ClientDashboardPage() {
       const nextSelectedBranch = nextSelectedAccount?.assignedBranches.find((branch) => branch._id === selectedBranchIdRef.current)
         ?? nextSelectedAccount?.assignedBranches[0]
         ?? null;
-      const nextExtras = nextSelectedAccount && nextSelectedAccount.dashboardAccess.state === "READY"
-        ? await loadClientExtras({
-          canViewQuotes: hasQuoteAccess(nextSelectedAccount)
-        })
-        : emptyExtras;
 
       setUser(currentUser);
       setAccounts(dashboard.accounts);
       setOperatorWorkspaces(workspaces.workspaces);
-      setExtras(nextExtras);
       selectedAccountIdRef.current = nextSelectedAccount?.account.id ?? "";
       selectedBranchIdRef.current = nextSelectedBranch?._id ?? "";
       setSelectedAccountId(nextSelectedAccount?.account.id ?? "");
@@ -220,18 +202,6 @@ export default function ClientDashboardPage() {
     setSelectedBranchId(nextBranchId);
     setError("");
 
-    try {
-      if (nextAccount && nextAccount.dashboardAccess.state === "READY") {
-        setExtras(await loadClientExtras({
-          canViewQuotes: hasQuoteAccess(nextAccount)
-        }));
-      } else {
-        setExtras(emptyExtras);
-      }
-    } catch (caughtError) {
-      setExtras(emptyExtras);
-      setError(caughtError instanceof Error ? caughtError.message : "Unable to load account dashboard details.");
-    }
   }
 
   function handleBranchChange(branchId: string) {
@@ -276,7 +246,6 @@ export default function ClientDashboardPage() {
           </p>
         ) : null}
 
-        <ClientUnavailableNotice sections={extras.unavailable} />
 
         {!accounts.length ? (
           <EmptyState
@@ -326,7 +295,7 @@ export default function ClientDashboardPage() {
                 refreshing={false}
                 canCreateShipment={shipmentCreationAllowed}
               />
-              <ClientTasksCard summary={selectedSummary} extras={extras} refreshing={false} />
+              <DashboardActionTasks scope={{ businessAccountId: selectedAccount.account.id, branchId: selectedBranchId || undefined }} />
             </div>
 
             <ClientRecentShipmentsCard
