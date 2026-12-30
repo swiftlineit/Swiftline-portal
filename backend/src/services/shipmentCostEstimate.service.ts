@@ -72,6 +72,7 @@ export function buildPricingHash(pricing: ShipmentPricingEstimate): string {
     taxTreatment: pricing.taxTreatment ?? (pricing.gstRate === 0 ? "NO_GST" : "GST_APPLICABLE"),
     noGstEligible: Boolean(pricing.noGstEligible),
     gstForced: Boolean(pricing.gstForced),
+    ...(pricing.gstExcludedByRateCard ? { gstExcludedByRateCard: true } : {}),
     gstBillingVersion: pricing.gstBillingVersion ?? 1,
     csbType: pricing.csbType,
     insuranceApplied: pricing.insuranceApplied,

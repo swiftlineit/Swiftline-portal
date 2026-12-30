@@ -111,6 +111,7 @@ export type ShipmentPricing = {
   taxTreatment?: "GST_APPLICABLE" | "NO_GST";
   noGstEligible?: boolean;
   gstForced?: boolean;
+  gstExcludedByRateCard?: boolean;
   gstBillingVersion?: number;
   inclusiveAmounts?: {
     freightAmount: number;

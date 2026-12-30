@@ -24,10 +24,11 @@ export function resolveShipmentTaxSelection(input: {
   noGstEligible: boolean;
   forceGst?: boolean;
   frozenGstRate?: number;
+  gstExcludedByRateCard?: boolean;
 }) {
-  const gstForced = input.noGstEligible && Boolean(input.forceGst);
+  const gstForced = input.noGstEligible && Boolean(input.forceGst) && !input.gstExcludedByRateCard;
   const gstRate = input.frozenGstRate
-    ?? (input.noGstEligible && !gstForced ? 0 : defaultShipmentGstRate);
+    ?? (input.gstExcludedByRateCard || (input.noGstEligible && !gstForced) ? 0 : defaultShipmentGstRate);
   return {
     gstRate,
     taxTreatment: (gstRate === 0 ? "NO_GST" : "GST_APPLICABLE") as ShipmentTaxTreatment,
@@ -186,6 +187,8 @@ export type ShipmentPricingEstimate = {
   noGstEligible?: boolean;
   /** True when an eligible account explicitly elected to pay GST for this shipment. */
   gstForced?: boolean;
+  /** The selected business rate slabs exclude GST, so it cannot be switched on. */
+  gstExcludedByRateCard?: boolean;
   /** Account GST-billing version used to calculate the price. */
   gstBillingVersion?: number;
   /**
@@ -537,13 +540,6 @@ export async function calculateShipmentPricingEstimate(
   const accountContext = await resolveAccountPricingContext(input);
   const rateCardBand = accountContext.rateCardBand;
   const scope = accountContext.scope ?? { band: rateCardBand };
-  // `gstRate` is an internal frozen-pricing input used by amendments and quote
-  // publication. Public draft endpoints never accept it.
-  const { gstRate, taxTreatment, gstForced } = resolveShipmentTaxSelection({
-    noGstEligible: accountContext.noGstEligible,
-    forceGst: input.forceGst,
-    frozenGstRate: input.gstRate
-  });
   const csbType = normalizeCsbType(input.csbType);
   const rateQuery = CountryRateCard.find({
     ...rateCardFilter(scope),
@@ -574,6 +570,7 @@ export async function calculateShipmentPricingEstimate(
     }
   }
 
+  const selectedGstExclusions = new Set<boolean>();
   const inclusiveParcels = input.parcels.map((parcel, index) => {
     const actualWeightKg = numeric(parcel.weightKg);
     const volumetricWeightKg = calculateParcelVolumetricWeight(parcel, input.serviceType);
@@ -593,6 +590,11 @@ export async function calculateShipmentPricingEstimate(
     const highestRate = rates.at(-1);
     const rate = exactRate ?? (highestRate && chargeableWeightKg > highestRate.toKg ? highestRate : undefined);
     const baseAmount = rate ? roundShipmentMoney(chargeableWeightKg * rate.chargesPerKg) : 0;
+    if (rate && chargeableWeightKg > 0) {
+      // Missing legacy metadata keeps its existing treatment; only an explicit
+      // EXCLUDED setting changes newly calculated business shipment pricing.
+      selectedGstExclusions.add(rate.gstTreatment === "EXCLUDED");
+    }
 
     return {
       sequence: numeric(parcel.sequence) || index + 1,
@@ -615,6 +617,24 @@ export async function calculateShipmentPricingEstimate(
   const missingRate = inclusiveParcels.some(
     (parcel) => parcel.chargesPerKg === null && parcel.chargeableWeightKg > 0
   );
+
+  // Public/individual Band D retains its dedicated GST rule. A booked rate
+  // supplied by amendments also takes precedence over live card edits.
+  const useRateCardGst = rateCardBand !== publicBookingRateCardBand && input.gstRate == null;
+  if (useRateCardGst && selectedGstExclusions.size > 1) {
+    throw new RateCardRequiredError(
+      "The selected box rate slabs have conflicting GST settings. Please contact support to align the rate card before booking.",
+      409,
+      "RATE_CARD_GST_CONFLICT"
+    );
+  }
+  const gstExcludedByRateCard = useRateCardGst && selectedGstExclusions.has(true);
+  const { gstRate, taxTreatment, gstForced } = resolveShipmentTaxSelection({
+    noGstEligible: accountContext.noGstEligible,
+    forceGst: input.forceGst,
+    frozenGstRate: input.gstRate,
+    gstExcludedByRateCard
+  });
 
   const breakdown = calculateChargeBreakdown({
     freightAmount: inclusiveFreightAmount,
@@ -655,6 +675,7 @@ export async function calculateShipmentPricingEstimate(
     taxTreatment,
     noGstEligible: accountContext.noGstEligible,
     gstForced,
+    ...(gstExcludedByRateCard ? { gstExcludedByRateCard: true } : {}),
     gstBillingVersion: accountContext.gstBillingVersion,
     pricingBasis: {
       rateCardBand,

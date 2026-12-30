@@ -665,6 +665,56 @@ test("operator client opens the shipment form directly using its assigned accoun
 });
 
 for (const role of ["OPERATOR_ADMIN", "CLIENT"] as const) {
+  for (const noGstEligible of [false, true]) {
+    test(`rate-card GST exclusion displays a dash for ${role} with no-GST approval ${noGstEligible}`, async ({ page }, testInfo) => {
+      test.setTimeout(90000);
+      await mockOperatorShipmentApi(page, role, []);
+      let excluded = true;
+      await page.route(`**/api/v1/operators/${slug}/dpd-labels/drafts/${draftId}/cost-estimate`, (route) => {
+        const forceGst = Boolean(route.request().postDataJSON()?.forceGst);
+        const gstApplies = !excluded && (!noGstEligible || forceGst);
+        return json(route, { success: true, estimate: {
+          pricingHash: `gst-${excluded}-${gstApplies}`, expiresAt: "2099-12-31T00:00:00Z",
+          pricing: {
+            parcels: [], missingRate: false, exceedsMaxBoxKg: false,
+            freightAmount: gstApplies ? 1000 : 1180, baseAmount: gstApplies ? 1000 : 1180,
+            gstAmount: gstApplies ? 180 : 0, totalAmount: 1180, gstRate: gstApplies ? 0.18 : 0,
+            taxTreatment: gstApplies ? "GST_APPLICABLE" : "NO_GST",
+            noGstEligible, gstExcludedByRateCard: excluded,
+            lines: [
+              { code: "FREIGHT", kind: "CHARGE", label: "Base freight", amountMinor: gstApplies ? 100000 : 118000, basis: "Rate card" },
+              ...(gstApplies ? [{ code: "GST", kind: "TAX", label: "GST 18%", amountMinor: 18000, basis: "Included in charges" }] : [])
+            ]
+          },
+          funding: { mode: "COUNTER", totalPayableMinor: 118000, canFund: true, message: "", advanceDeductionMinor: 0, creditUsageMinor: 0 }
+        } });
+      });
+      await page.goto(`/portal/${slug}/shipments/drafts/${draftId}`);
+      const gst = page.getByRole("checkbox", { name: "Apply GST" });
+      const summary = page.getByText("Total payable", { exact: true }).locator("xpath=../../..");
+      await expect(summary.locator("dl").getByText("GST", { exact: true }).locator("..").locator("dd")).toHaveText("-", { timeout: 45000 });
+      await expect(gst).toHaveCount(0);
+      await expect(summary.getByText("Total payable", { exact: true }).locator("..")).toContainText("1,180.00");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await summary.screenshot({ path: testInfo.outputPath("gst-excluded-booking.png") });
+
+      // A different included slab restores the existing account-level behavior.
+      excluded = false;
+      await page.getByLabel("Actual Weight KG", { exact: false }).first().fill("5");
+      const includedToggle = page.getByRole("checkbox", { name: "Apply GST" });
+      if (noGstEligible) {
+        await expect(includedToggle).toBeVisible();
+        await expect(includedToggle).toBeEnabled();
+        await expect(includedToggle).not.toBeChecked();
+        await includedToggle.locator("..").click();
+      } else {
+        await expect(includedToggle).toHaveCount(0);
+      }
+      await expect(summary.locator("dl").getByText("GST 18%", { exact: true }).locator("..").locator("..")).toContainText("180.00");
+      await expect(summary.getByText("Total payable", { exact: true }).locator("..")).toContainText("1,180.00");
+    });
+  }
+
   test(`operator payment panel stays compact for ${role}`, async ({ page }, testInfo) => {
     test.setTimeout(90000);
     await mockOperatorShipmentApi(page, role, []);

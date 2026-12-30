@@ -48,6 +48,7 @@ export default function ShipmentCostEstimatePanel({
 }) {
   const pricing = estimate?.pricing ?? null;
   const funding = showFunding ? estimate?.funding ?? null : null;
+  const canToggleGst = Boolean(pricing?.noGstEligible && !pricing.gstExcludedByRateCard);
 
   return (
     <div className="mt-4 rounded-2xl border border-slate-400 bg-slate-50 p-3">
@@ -138,22 +139,22 @@ export default function ShipmentCostEstimatePanel({
 
       {/* Transit cover is hidden until the insurance feature is complete. The
           draft still carries insuranceOptIn, so nothing downstream changes. */}
-      <div className="mt-3 flex items-start justify-between gap-4 border-t border-slate-200 pt-3">
-        <div>
+      {canToggleGst ? (
+        <div className="mt-3 flex items-start justify-between gap-4 border-t border-slate-200 pt-3">
           <p className="text-sm font-semibold text-slate-900">GST</p>
-         
+          <label className="relative mt-1 inline-flex shrink-0 cursor-pointer items-center">
+            <input
+              type="checkbox"
+              aria-label="Apply GST"
+              className="peer sr-only"
+              checked={forceGst}
+              disabled={busy}
+              onChange={(event) => onForceGstChange(event.target.checked)}
+            />
+            <span className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-[#0D1282] peer-focus-visible:ring-2 peer-focus-visible:ring-[#F0DE36] peer-disabled:cursor-not-allowed after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5" />
+          </label>
         </div>
-        <label className={`relative mt-1 inline-flex shrink-0 items-center ${pricing?.noGstEligible ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}>
-          <input
-            type="checkbox"
-            className="peer sr-only"
-            checked={pricing?.noGstEligible ? forceGst : true}
-            disabled={busy || !pricing?.noGstEligible}
-            onChange={(event) => onForceGstChange(event.target.checked)}
-          />
-          <span className="h-6 w-11 rounded-full bg-slate-300 transition peer-checked:bg-[#0D1282] peer-focus-visible:ring-2 peer-focus-visible:ring-[#F0DE36] peer-disabled:cursor-not-allowed after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5" />
-        </label>
-      </div>
+      ) : null}
     </div>
   );
 }

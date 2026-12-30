@@ -70,6 +70,7 @@ try {
         'src/tests/staticQrWalletFreshStart.test.ts',
         'src/tests/cashReceiptActiveIndexMigration.test.ts',
         'src/tests/shipmentPricing.volumetricDiscount.test.ts',
+        'src/tests/shipmentPricing.gstExcluded.test.ts',
         'src/tests/shipmentLabels.test.ts',
         'src/tests/shipmentCancellationRefundPlan.test.ts',
         'src/tests/shipmentDirectPaymentState.test.ts',

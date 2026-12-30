@@ -75,6 +75,8 @@ import { serializeCashReceipt } from "../controllers/cashReceipt.controller.js";
 import { createStandaloneCashReceiptHandler, downloadStandaloneCashReceiptPdf, exportStandaloneCashReceipts, listStandaloneCashReceipts } from "../controllers/standaloneCashReceipt.controller.js";
 import { buildPricingHash } from "../services/shipmentCostEstimate.service.js";
 import { buildPricingInputFromDraft, calculateShipmentPricingEstimate } from "../services/shipmentPricing.service.js";
+import { ensureShipmentInvoiceForDraft, serializeShipmentInvoice } from "../services/shipmentInvoice.service.js";
+import { createShipmentInvoicePdf } from "../services/shipmentInvoicePdf.service.js";
 import type { ShipmentPricingEstimate } from "../services/shipmentPricing.service.js";
 import { listAccountLedger } from "../services/prepaid/accountLedger.service.js";
 import { attachLedgerShipments } from "../services/prepaid/ledgerReferences.service.js";
@@ -190,7 +192,10 @@ after(async () => {
   }
 });
 
-async function bookingFixture(customerType: "BUSINESS" | "INDIVIDUAL" = "BUSINESS") {
+async function bookingFixture(
+  customerType: "BUSINESS" | "INDIVIDUAL" = "BUSINESS",
+  gstTreatment: "INCLUDED" | "EXCLUDED" = "INCLUDED"
+) {
   await Branch.collection.updateOne({ _id: branchId }, { $setOnInsert: {
     tenantId: rootId,
     name: "Payments QA Delhi",
@@ -238,6 +243,8 @@ async function bookingFixture(customerType: "BUSINESS" | "INDIVIDUAL" = "BUSINES
     fromKg: 0,
     toKg: 10,
     chargesPerKg: 100,
+    gstTreatment,
+    gstRatePercent: gstTreatment === "INCLUDED" ? 18 : 0,
     maxBoxKg: 30,
     createdBy: staffId
   });
@@ -370,6 +377,50 @@ function zeroAdjustment(deltaAmountMinor: number, previousAmountMinor: number): 
     settledAmountMinor: Math.max(amendedAmountMinor, 0)
   };
 }
+
+test("GST excluded rate books the unchanged payment total and freezes a zero-tax invoice", () => root(async () => {
+  const f = await bookingFixture("BUSINESS", "EXCLUDED");
+  assert.equal(f.pricing.gstExcludedByRateCard, true);
+  assert.equal(f.pricing.baseAmount, 100);
+  assert.equal(f.pricing.gstAmount, 0);
+  assert.equal(f.amountMinor, 10_000);
+  const payment = await capturedDirectPayment(f);
+  await bookDirect(f, payment);
+  const dpd = await DpdShipment.findOne({ shipmentDraftId: f.draft._id }).orFail();
+  const charge = await ShipmentCharge.findOne({ shipmentDraftId: f.draft._id }).orFail();
+  assert.equal(charge.customerChargeMinor, f.amountMinor);
+  const input = { shipmentDraftId: f.draft._id as mongoose.Types.ObjectId, dpdShipmentId: dpd._id as mongoose.Types.ObjectId, userId: staffId };
+  const issued = await ensureShipmentInvoiceForDraft(input);
+  const invoice = serializeShipmentInvoice(issued);
+  assert.equal(invoice.taxTreatment, "NO_GST");
+  assert.equal(invoice.gstRatePercent, 0);
+  assert.equal(invoice.totalTaxAmountMinor, 0);
+  assert.equal(invoice.cgstAmountMinor + invoice.sgstAmountMinor + invoice.igstAmountMinor, 0);
+  assert.equal(invoice.taxableValueMinor, f.amountMinor);
+  assert.equal(invoice.totalAmountMinor, f.amountMinor);
+  assert.equal(invoice.paymentStatus, "PAID");
+  assert.equal((invoice.pricingSnapshot as ShipmentPricingEstimate).gstExcludedByRateCard, true);
+  const document = createShipmentInvoicePdf(invoice);
+  const chunks: Buffer[] = [];
+  const pdf = await new Promise<Buffer>((resolve, reject) => {
+    document.on("data", (chunk: Buffer) => chunks.push(chunk));
+    document.on("end", () => resolve(Buffer.concat(chunks)));
+    document.on("error", reject);
+    document.end();
+  });
+  assert.equal(pdf.subarray(0, 4).toString(), "%PDF");
+
+  // A later card edit affects fresh pricing, never an already issued invoice.
+  await CountryRateCard.updateMany({ businessAccountId: f.businessAccountId }, { $set: { gstTreatment: "INCLUDED", gstRatePercent: 18 } });
+  const live = await calculateShipmentPricingEstimate(buildPricingInputFromDraft(f.draft));
+  assert.ok(live.gstAmount > 0);
+  assert.equal(live.totalAmount, f.pricing.totalAmount);
+  const reopened = serializeShipmentInvoice(await ensureShipmentInvoiceForDraft(input));
+  assert.equal(reopened.totalTaxAmountMinor, 0);
+  assert.equal(reopened.taxableValueMinor, f.amountMinor);
+  assert.equal(reopened.totalAmountMinor, f.amountMinor);
+  assert.equal(reopened.revision, invoice.revision);
+}));
 
 test("QR payment submission atomically stores and links an amendment payment", () => root(async () => {
   const f = await bookingFixture();
