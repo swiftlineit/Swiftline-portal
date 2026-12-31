@@ -298,6 +298,45 @@ test("books and pays for a public shipment", async ({ page }, testInfo) => {
   await expect(page.getByRole("heading", { name: "Your shipment is ready" })).toHaveCount(0);
 });
 
+test("shows the pickle packaging note only while a matching item is present", async ({ page }, testInfo) => {
+  await page.goto("/book-shipment-online");
+  await completeAddressStep(page);
+  const editor = await openParcelItemEditor(page);
+  const description = editor.getByLabel("Description").first();
+  const note = editor.getByRole("status");
+  const noteText = "Please ensure pickles are securely sealed and properly packed. The sender is responsible for any leakage or damage caused by inadequate packaging.";
+
+  await expect(note).toHaveCount(0);
+  await description.fill("Cotton shirts");
+  await expect(note).toHaveCount(0);
+
+  for (const value of ["Mango pickle", "Mixed PICKLES", "Lemon pickel", "Homemade pickels"]) {
+    await description.fill(value);
+    await expect(note).toHaveText(noteText);
+    await expect(note).toBeVisible();
+  }
+
+  await editor.getByRole("button", { name: "Close item editor" }).click();
+  await expect(page.getByText(noteText, { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Edit items" }).click();
+  await expect(note).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("pickle-packaging-note.png") });
+
+  await description.fill("Pickleball paddle");
+  await expect(note).toHaveCount(0);
+  await editor.getByRole("button", { name: "Add item", exact: true }).click();
+  await editor.getByLabel("Description").nth(1).fill("Mango pickles");
+  await expect(note).toHaveText(noteText);
+  await editor.getByRole("button", { name: "Remove item 2", exact: true }).click();
+  await expect(note).toHaveCount(0);
+
+  await description.fill("Pickle");
+  await expect(note).toBeVisible();
+  await editor.getByRole("button", { name: "Remove item 1", exact: true }).click();
+  await expect(description).toHaveValue("");
+  await expect(note).toHaveCount(0);
+});
+
 test("CSB-V hides Aadhaar number and blocks a combined value above ten lakh", async ({ page }) => {
   await page.goto("/book-shipment-online");
   await page.getByLabel("Customs route").selectOption("CSB_V");
