@@ -34,6 +34,8 @@ const allowedExtensions = new Set([
   "png",
   "webp",
   "gif",
+  "mp4",
+  "webm",
   // Shipping labels in printer control code, and customs invoice workbooks.
   "zpl",
   "xlsx",
@@ -185,6 +187,10 @@ export function dashboardBannerKey(originalName: string) {
 
 export function featureAnnouncementImageKey(announcementId: string, originalName: string) {
   return joinKey(storageModules.featureAnnouncement, announcementId, "images", generatedFilename(originalName));
+}
+
+export function featureAnnouncementVideoKey(announcementId: string, originalName: string) {
+  return joinKey(storageModules.featureAnnouncement, announcementId, "videos", generatedFilename(originalName));
 }
 
 export function operatorBrandLogoKey(tenantId: string, originalName: string) {

@@ -166,6 +166,8 @@ export default function FeatureAnnouncementManager() {
     seenHrefs: [],
     contentBlocks: form.contentBlocks.map((block, blockIndex) => block.type === "image" ? {
       type: "image" as const, imageId: block.imageId ?? `preview-${blockIndex}`, alt: block.alt, previewUrl: block.previewUrl
+    } : block.type === "video" ? {
+      type: "video" as const, videoId: block.videoId ?? `preview-${blockIndex}`, alt: block.alt, previewUrl: block.previewUrl
     } : block),
     videoUrl: form.videoUrl ?? null, seen: false, revision: current?.revision ?? 1,
     createdAt: current?.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString()
@@ -271,7 +273,7 @@ export default function FeatureAnnouncementManager() {
           </label>
           <fieldset disabled={current?.status === "ARCHIVED"} className="space-y-3">
             <legend className="text-sm font-medium text-slate-700">Details <span className="font-normal text-slate-500">(optional)</span></legend>
-            <p className="text-xs leading-5 text-slate-500">Write the full guide in one field. Place up to four images at the cursor; include essential instructions even when you add a video.</p>
+            <p className="text-xs leading-5 text-slate-500">Write the full guide in one field. Place up to four images, GIFs, or short videos at the cursor; include essential instructions in the text.</p>
             <FeatureAnnouncementEditor
               key={`${selected ?? "new"}:${editorVersion}`}
               announcementId={current?.id}

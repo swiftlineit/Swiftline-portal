@@ -33,6 +33,18 @@ const signaturesByMimeType: Record<string, SignatureTest> = {
   "image/png": isPng,
   "image/webp": isWebp,
   "image/gif": (buffer) => buffer.subarray(0, 3).toString("latin1") === "GIF",
+  "video/mp4": (buffer) => {
+    if (buffer.length < 16 || buffer.subarray(4, 8).toString("latin1") !== "ftyp") return false;
+    const boxSize = buffer.readUInt32BE(0);
+    if (boxSize < 16 || boxSize > buffer.length || boxSize > 4096 || boxSize % 4 !== 0) return false;
+    const brands = new Set(["isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "dash", "M4V "]);
+    for (let offset = 8; offset < boxSize; offset += 4) {
+      if (offset !== 12 && brands.has(buffer.subarray(offset, offset + 4).toString("latin1"))) return true;
+    }
+    return false;
+  },
+  "video/webm": (buffer) => buffer.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
+    && buffer.subarray(4, 4096).includes(Buffer.from([0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d])),
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": isZip,
   "application/octet-stream": isZip
 };

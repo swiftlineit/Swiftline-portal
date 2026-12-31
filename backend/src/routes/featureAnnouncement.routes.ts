@@ -6,8 +6,8 @@ import { AuditLog } from "../models/auditLog.model.js";
 import { FeatureAnnouncement, FeatureAnnouncementView, announcementRoles, type AnnouncementRole, type IFeatureAnnouncement } from "../models/featureAnnouncement.model.js";
 import { allowedRolesForTarget, announcementInputSchema, announcementTargets, announcementTextFromBlock, canonicalVideoUrl } from "../services/featureAnnouncement.service.js";
 import { getTenantIdForWrite } from "../services/tenantScope.service.js";
-import { matchesDeclaredType } from "../services/storage/fileSignature.js";
-import { assertValidStorageKey, featureAnnouncementImageKey } from "../services/storage/keys.js";
+import { announcementMediaUploadError } from "../services/featureAnnouncementMedia.service.js";
+import { assertValidStorageKey, featureAnnouncementImageKey, featureAnnouncementVideoKey } from "../services/storage/keys.js";
 import { deleteObject, putObject, StorageObjectNotFoundError, streamObjectToResponse } from "../services/storage/storage.service.js";
 
 type Actor = { _id: mongoose.Types.ObjectId; role: AnnouncementRole };
@@ -25,6 +25,12 @@ function serializeTextBlock(block: Extract<IFeatureAnnouncement["contentBlocks"]
   return { type: "text" as const, text: block.text ?? "", ...(runs?.length ? { runs } : {}) };
 }
 
+function serializeContentBlock(block: IFeatureAnnouncement["contentBlocks"][number]) {
+  if (block.type === "image") return { type: "image" as const, imageId: String(block.imageId), alt: block.alt ?? "" };
+  if (block.type === "video") return { type: "video" as const, videoId: String(block.videoId), alt: block.alt ?? "" };
+  return serializeTextBlock(block);
+}
+
 function announcementTargetHrefs(item: IFeatureAnnouncement): string[] {
   if (item.targetHrefs?.length) return [...item.targetHrefs];
   return [...new Set([
@@ -36,9 +42,7 @@ function announcementTargetHrefs(item: IFeatureAnnouncement): string[] {
 function dto(item: IFeatureAnnouncement, seen = false, role?: AnnouncementRole, seenHrefs: string[] = []) {
   const targetHrefs = announcementTargetHrefs(item);
   const contentBlocks = item.contentBlocks?.length
-    ? item.contentBlocks.map((block) => block.type === "image"
-      ? { type: "image" as const, imageId: String(block.imageId), alt: block.alt ?? "" }
-      : serializeTextBlock(block))
+    ? item.contentBlocks.map(serializeContentBlock)
     : [{ type: "text" as const, text: item.body }];
   const roleTargets = role ? targetHrefs.filter((href) => allowedRolesForTarget(href).includes(role)) : [];
   const targetHref = roleTargets[0] ?? targetHrefs[0] ?? "";
@@ -52,9 +56,7 @@ function dto(item: IFeatureAnnouncement, seen = false, role?: AnnouncementRole, 
 }
 
 function contentBlockSnapshot(blocks: IFeatureAnnouncement["contentBlocks"]) {
-  return JSON.stringify(blocks.map((block) => block.type === "image"
-    ? { type: "image", imageId: String(block.imageId), alt: block.alt ?? "" }
-    : serializeTextBlock(block)));
+  return JSON.stringify(blocks.map(serializeContentBlock));
 }
 
 async function writeAudit(action: "FEATURE_ANNOUNCEMENT_CREATED" | "FEATURE_ANNOUNCEMENT_UPDATED" | "FEATURE_ANNOUNCEMENT_STATUS_CHANGED", item: IFeatureAnnouncement, by: mongoose.Types.ObjectId, previousStatus?: string) {
@@ -136,11 +138,13 @@ featureAnnouncementRouter.post("/:id/seen", safe(async (request, response) => {
   response.json({ success: true, data: { id: String(item._id), revision: item.revision } });
 }));
 
-featureAnnouncementRouter.get("/:id/images/:imageId", safe(async (request, response) => {
-  const { id, imageId } = request.params;
-  if (!validId(id) || !validId(imageId)) { response.status(404).json({ success: false, message: "Image not found." }); return; }
+const serveMedia = (type: "image" | "video") => safe(async (request, response) => {
+  const id = request.params.id;
+  const mediaId = request.params[type === "image" ? "imageId" : "videoId"];
+  const notFound = () => { response.status(404).json({ success: false, message: type === "image" ? "Image not found." : "Video not found." }); };
+  if (!validId(id) || !validId(mediaId)) { notFound(); return; }
   const item = await FeatureAnnouncement.findById(id).exec();
-  if (!item) { response.status(404).json({ success: false, message: "Image not found." }); return; }
+  if (!item) { notFound(); return; }
 
   const user = actor(request);
   const manager = user.role === "admin" || user.role === "operations";
@@ -149,18 +153,20 @@ featureAnnouncementRouter.get("/:id/images/:imageId", safe(async (request, respo
     && item.roles.includes(user.role)
     && item.startsAt !== null && item.startsAt <= now
     && item.endsAt !== null && item.endsAt > now;
-  if (!manager && !activeForUser) { response.status(404).json({ success: false, message: "Image not found." }); return; }
+  if (!manager && !activeForUser) { notFound(); return; }
 
-  const image = item.images?.find((entry) => String(entry._id) === imageId);
-  if (!image) { response.status(404).json({ success: false, message: "Image not found." }); return; }
+  const media = (type === "image" ? item.images : item.videos)?.find((entry) => String(entry._id) === mediaId);
+  if (!media) { notFound(); return; }
   try {
-    assertValidStorageKey(image.storageKey);
-    await streamObjectToResponse({ response, key: image.storageKey, contentType: image.mimeType, filename: image.originalName, disposition: "inline" });
+    assertValidStorageKey(media.storageKey);
+    await streamObjectToResponse({ response, key: media.storageKey, contentType: media.mimeType, filename: media.originalName, disposition: "inline" });
   } catch (error) {
-    if (error instanceof StorageObjectNotFoundError) { response.status(404).json({ success: false, message: "Image not found." }); return; }
+    if (error instanceof StorageObjectNotFoundError) { notFound(); return; }
     throw error;
   }
-}));
+});
+featureAnnouncementRouter.get("/:id/images/:imageId", serveMedia("image"));
+featureAnnouncementRouter.get("/:id/videos/:videoId", serveMedia("video"));
 
 featureAnnouncementRouter.use("/manage", requireAnnouncementManager);
 featureAnnouncementRouter.get("/manage/targets", (_request, response) => {
@@ -211,77 +217,77 @@ function parseInput(request: Request, response: Response) {
   catch (error) { response.status(400).json({ success: false, message: error instanceof Error ? error.message : "Invalid video URL." }); return null; }
 }
 
-function uploadedImages(request: Request) {
-  return (request.files as Record<string, Express.Multer.File[]> | undefined)?.images ?? [];
+function uploadedMedia(request: Request) {
+  const files = request.files as Record<string, Express.Multer.File[]> | undefined;
+  return { images: files?.images ?? [], videos: files?.videos ?? [] };
 }
 
 async function buildMedia(
   itemId: mongoose.Types.ObjectId,
   input: NonNullable<ReturnType<typeof parseInput>>,
-  files: Express.Multer.File[],
-  existingImages: IFeatureAnnouncement["images"],
+  files: ReturnType<typeof uploadedMedia>,
+  existing: Pick<IFeatureAnnouncement, "images" | "videos">,
   response: Response
 ) {
   const blocks = input.contentBlocks;
-  const imageBlocks = blocks.filter((block) => block.type === "image");
-  const usedImageIds = imageBlocks.filter((block) => block.type === "image" && block.imageId).map((block) => block.imageId!);
-  const fileIndexes = imageBlocks.filter((block) => block.type === "image" && block.fileIndex !== undefined).map((block) => block.fileIndex!);
-  if (new Set(usedImageIds).size !== usedImageIds.length) {
-    response.status(400).json({ success: false, message: "Place each saved image only once in the guide." });
-    return null;
+  const used = { images: [] as string[], videos: [] as string[] };
+  if (blocks.filter((block) => block.type !== "text").length > 4) {
+    response.status(400).json({ success: false, message: "An announcement can include up to four images or videos." }); return null;
   }
-  if (files.length !== fileIndexes.length || fileIndexes.some((index, position) => index !== position)) {
-    response.status(400).json({ success: false, message: "The selected guide images could not be matched to the content." });
-    return null;
+  for (const type of ["image", "video"] as const) {
+    const field = type === "image" ? "images" : "videos";
+    const mediaBlocks = blocks.filter((block): block is Exclude<(typeof blocks)[number], { type: "text" }> => block.type !== "text" && block.type === type);
+    const usedIds = mediaBlocks.map((block) => block.type === "image" ? block.imageId : block.videoId).filter((id): id is string => Boolean(id));
+    const fileIndexes = mediaBlocks.filter((block) => block.fileIndex !== undefined).map((block) => block.fileIndex!);
+    if (new Set(usedIds).size !== usedIds.length || files[field].length !== fileIndexes.length || fileIndexes.some((index, position) => index !== position)) {
+      response.status(400).json({ success: false, message: "The selected guide images or videos could not be matched to the content." }); return null;
+    }
+    const existingIds = new Set(existing[field].map((media) => String(media._id)));
+    if (usedIds.some((id) => !existingIds.has(id))) {
+      response.status(400).json({ success: false, message: "A saved guide image or video is no longer available. Reload the announcement and try again." }); return null;
+    }
+    used[field] = usedIds;
   }
-  if (imageBlocks.length > 4) {
-    response.status(400).json({ success: false, message: "An announcement can include up to four images." });
-    return null;
-  }
-  const existingById = new Map(existingImages.map((image) => [String(image._id), image]));
-  if (usedImageIds.some((id) => !existingById.has(id))) {
-    response.status(400).json({ success: false, message: "A saved guide image is no longer available. Reload the announcement and try again." });
-    return null;
-  }
-  if (files.some((file) => !matchesDeclaredType(file.buffer, file.mimetype))) {
-    response.status(400).json({ success: false, message: "An uploaded guide image does not match its file type." });
-    return null;
+  for (const file of [...files.images, ...files.videos]) {
+    const error = announcementMediaUploadError(file);
+    if (error) { response.status(400).json({ success: false, message: error }); return null; }
   }
 
   const storedImages: IFeatureAnnouncement["images"] = [];
+  const storedVideos: IFeatureAnnouncement["videos"] = [];
   const uploadedKeys: string[] = [];
   try {
-    for (const file of files) {
-      const stored = await putObject({ key: featureAnnouncementImageKey(String(itemId), file.originalname), body: file.buffer, contentType: file.mimetype, originalName: file.originalname });
+    for (const file of [...files.images, ...files.videos]) {
+      const keyFor = file.fieldname === "images" ? featureAnnouncementImageKey : featureAnnouncementVideoKey;
+      const stored = await putObject({ key: keyFor(String(itemId), file.originalname), body: file.buffer, contentType: file.mimetype, originalName: file.originalname });
       uploadedKeys.push(stored.key);
-      storedImages.push({
+      const metadata = {
         _id: new mongoose.Types.ObjectId(), originalName: file.originalname.slice(0, 200), storageKey: stored.key,
-        mimeType: file.mimetype as IFeatureAnnouncement["images"][number]["mimeType"], size: file.size, uploadedAt: new Date()
-      });
+        size: file.size, uploadedAt: new Date()
+      };
+      if (file.fieldname === "images") storedImages.push({ ...metadata, mimeType: file.mimetype as IFeatureAnnouncement["images"][number]["mimeType"] });
+      else storedVideos.push({ ...metadata, mimeType: file.mimetype as IFeatureAnnouncement["videos"][number]["mimeType"] });
     }
   } catch (error) {
     await Promise.all(uploadedKeys.map((key) => deleteObject(key).catch(() => undefined)));
     throw error;
   }
 
-  const newImageIds = storedImages.map((image) => String(image._id));
-  let newImageIndex = 0;
   const contentBlocks = blocks.map((block) => {
     if (block.type === "text") return {
       type: "text" as const,
       text: announcementTextFromBlock(block),
       ...(block.runs?.length ? { runs: block.runs } : {})
     };
-    if (block.imageId) return { type: "image" as const, imageId: new mongoose.Types.ObjectId(block.imageId), alt: block.alt };
-    const imageId = new mongoose.Types.ObjectId(newImageIds[newImageIndex++]!);
-    return { type: "image" as const, imageId, alt: block.alt };
+    if (block.type === "image") return { type: "image" as const, imageId: block.imageId ? new mongoose.Types.ObjectId(block.imageId) : storedImages[block.fileIndex!]!._id, alt: block.alt };
+    return { type: "video" as const, videoId: block.videoId ? new mongoose.Types.ObjectId(block.videoId) : storedVideos[block.fileIndex!]!._id, alt: block.alt };
   });
-  const keptImages = existingImages.filter((image) => usedImageIds.includes(String(image._id)));
   return {
     body: contentBlocks.filter((block) => block.type === "text").map((block) => block.text.trim()).filter(Boolean).join("\n\n"),
     contentBlocks,
-    images: [...keptImages, ...storedImages],
-    removedStorageKeys: existingImages.filter((image) => !usedImageIds.includes(String(image._id))).map((image) => image.storageKey),
+    images: [...existing.images.filter((image) => used.images.includes(String(image._id))), ...storedImages],
+    videos: [...existing.videos.filter((video) => used.videos.includes(String(video._id))), ...storedVideos],
+    removedStorageKeys: [...existing.images.filter((image) => !used.images.includes(String(image._id))), ...existing.videos.filter((video) => !used.videos.includes(String(video._id)))].map((media) => media.storageKey),
     uploadedKeys
   };
 }
@@ -299,9 +305,9 @@ featureAnnouncementRouter.post("/manage", featureAnnouncementUpload, safe(async 
     clientTargetHref: input.targetHrefs.find((href) => href.startsWith("/client/")) ?? null,
     tenantId, startsAt: input.startsAt ? new Date(input.startsAt) : null, endsAt: input.endsAt ? new Date(input.endsAt) : null, createdBy: by, updatedBy: by
   });
-  const media = await buildMedia(item._id, input, uploadedImages(request), [], response);
+  const media = await buildMedia(item._id, input, uploadedMedia(request), { images: [], videos: [] }, response);
   if (!media) return;
-  item.set({ body: media.body, contentBlocks: media.contentBlocks, images: media.images });
+  item.set({ body: media.body, contentBlocks: media.contentBlocks, images: media.images, videos: media.videos });
   try { await item.save(); }
   catch (error) { await Promise.all(media.uploadedKeys.map((key) => deleteObject(key).catch(() => undefined))); throw error; }
   await writeAudit("FEATURE_ANNOUNCEMENT_CREATED", item, by);
@@ -316,19 +322,17 @@ featureAnnouncementRouter.patch("/manage/:id", featureAnnouncementUpload, safe(a
   if (!item) { response.status(404).json({ success: false, message: "Announcement not found in this workspace." }); return; }
   if (item.status === "ARCHIVED") { response.status(409).json({ success: false, message: "Archived announcements cannot be changed." }); return; }
   if (item.status === "DRAFT" && input.status === "PAUSED") { response.status(400).json({ success: false, message: "Publish before pausing an announcement." }); return; }
-  const media = await buildMedia(item._id, input, uploadedImages(request), item.images ?? [], response);
+  const media = await buildMedia(item._id, input, uploadedMedia(request), { images: item.images ?? [], videos: item.videos ?? [] }, response);
   if (!media) return;
   const previousStatus = item.status;
-  const contentChanged = item.title !== input.title || item.summary !== input.summary || item.body !== media.body || item.videoUrl !== input.videoUrl || JSON.stringify(announcementTargetHrefs(item)) !== JSON.stringify(input.targetHrefs) || JSON.stringify([...item.roles].sort()) !== JSON.stringify([...input.roles].sort()) || contentBlockSnapshot(item.contentBlocks ?? []) !== JSON.stringify(media.contentBlocks.map((block) => block.type === "image"
-    ? { type: "image", imageId: String(block.imageId), alt: block.alt ?? "" }
-    : serializeTextBlock(block)));
+  const contentChanged = item.title !== input.title || item.summary !== input.summary || item.body !== media.body || item.videoUrl !== input.videoUrl || JSON.stringify(announcementTargetHrefs(item)) !== JSON.stringify(input.targetHrefs) || JSON.stringify([...item.roles].sort()) !== JSON.stringify([...input.roles].sort()) || contentBlockSnapshot(item.contentBlocks ?? []) !== contentBlockSnapshot(media.contentBlocks);
   if (contentChanged && (item.status === "PUBLISHED" || input.status === "PUBLISHED")) item.revision += 1;
   item.set({
     ...input,
     targetHrefs: input.targetHrefs,
     targetHref: input.targetHrefs.find((href) => !href.startsWith("/client/")) ?? input.targetHrefs[0] ?? "",
     clientTargetHref: input.targetHrefs.find((href) => href.startsWith("/client/")) ?? null,
-    body: media.body, contentBlocks: media.contentBlocks, images: media.images, startsAt: input.startsAt ? new Date(input.startsAt) : null, endsAt: input.endsAt ? new Date(input.endsAt) : null, updatedBy: actor(request)._id
+    body: media.body, contentBlocks: media.contentBlocks, images: media.images, videos: media.videos, startsAt: input.startsAt ? new Date(input.startsAt) : null, endsAt: input.endsAt ? new Date(input.endsAt) : null, updatedBy: actor(request)._id
   });
   try { await item.save(); }
   catch (error) { await Promise.all(media.uploadedKeys.map((key) => deleteObject(key).catch(() => undefined))); throw error; }

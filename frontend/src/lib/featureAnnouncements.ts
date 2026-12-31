@@ -8,10 +8,11 @@ export type FeatureAnnouncementTextRun =
   | { type: "list"; style: "ordered" | "bullet"; items: string[] };
 export type FeatureAnnouncementTextBlock = { type: "text"; text: string; runs?: FeatureAnnouncementTextRun[] };
 export type FeatureAnnouncementImageBlock = { type: "image"; imageId: string; alt: string; previewUrl?: string };
-export type FeatureAnnouncementContentBlock = FeatureAnnouncementTextBlock | FeatureAnnouncementImageBlock;
-export type FeatureAnnouncementDraftBlock = FeatureAnnouncementTextBlock | {
-  type: "image"; imageId?: string; alt: string; file?: File; previewUrl?: string;
-};
+export type FeatureAnnouncementVideoBlock = { type: "video"; videoId: string; alt: string; previewUrl?: string };
+export type FeatureAnnouncementContentBlock = FeatureAnnouncementTextBlock | FeatureAnnouncementImageBlock | FeatureAnnouncementVideoBlock;
+export type FeatureAnnouncementDraftBlock = FeatureAnnouncementTextBlock | (
+  ({ type: "image"; imageId?: string } | { type: "video"; videoId?: string }) & { alt: string; file?: File; previewUrl?: string }
+);
 export type FeatureAnnouncement = {
   id: string; title: string; summary: string; body: string; targetHref: string; targetHrefs: string[]; seenHrefs: string[];
   contentBlocks: FeatureAnnouncementContentBlock[]; roles: AnnouncementRole[]; videoUrl: string | null; status: AnnouncementStatus;
@@ -65,19 +66,26 @@ export async function listAnnouncementTargets() {
   return result.data.targets;
 }
 export async function saveAnnouncement(input: FeatureAnnouncementInput, id?: string) {
-  const files: File[] = [];
+  const images: File[] = [];
+  const videos: File[] = [];
   const contentBlocks = input.contentBlocks.map((block) => {
     if (block.type === "text") return block;
     if (block.file) {
+      const files = block.type === "image" ? images : videos;
       const fileIndex = files.push(block.file) - 1;
-      return { type: "image" as const, fileIndex, alt: block.alt };
+      return { type: block.type, fileIndex, alt: block.alt };
+    }
+    if (block.type === "video") {
+      if (!block.videoId) throw new Error("Each guide video needs a file or a saved video reference.");
+      return { type: "video" as const, videoId: block.videoId, alt: block.alt };
     }
     if (!block.imageId) throw new Error("Each guide image needs a file or a saved image reference.");
     return { type: "image" as const, imageId: block.imageId, alt: block.alt };
   });
   const formData = new FormData();
   formData.append("announcement", JSON.stringify({ ...input, contentBlocks }));
-  files.forEach((file) => formData.append("images", file, file.name));
+  images.forEach((file) => formData.append("images", file, file.name));
+  videos.forEach((file) => formData.append("videos", file, file.name));
   const result = await requestJson<{ data: { announcement: FeatureAnnouncement } }>(id ? `${base}/manage/${id}` : `${base}/manage`, {
     method: id ? "PATCH" : "POST", body: formData
   });
@@ -86,4 +94,8 @@ export async function saveAnnouncement(input: FeatureAnnouncementInput, id?: str
 
 export function announcementImagePath(announcementId: string, imageId: string) {
   return `${base}/${encodeURIComponent(announcementId)}/images/${encodeURIComponent(imageId)}`;
+}
+
+export function announcementVideoPath(announcementId: string, videoId: string) {
+  return `${base}/${encodeURIComponent(announcementId)}/videos/${encodeURIComponent(videoId)}`;
 }

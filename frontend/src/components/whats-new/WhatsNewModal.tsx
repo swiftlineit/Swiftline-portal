@@ -6,6 +6,7 @@ import { FiArrowLeft, FiArrowRight, FiPlay, FiX } from "react-icons/fi";
 import { embeddableVideoUrl, type FeatureAnnouncement, type FeatureAnnouncementTextBlock, type FeatureAnnouncementTextRun } from "@/lib/featureAnnouncements";
 import { useGuardedNavigate } from "@/lib/useUnsavedChanges";
 import AnnouncementImage from "./AnnouncementImage";
+import AnnouncementVideo from "./AnnouncementVideo";
 
 function textForRun(run: FeatureAnnouncementTextRun) {
   return run.type === "list" ? run.items.join("\n") : run.text;
@@ -103,6 +104,8 @@ export default function WhatsNewModal({ items, onSeen, onClose, preview = false 
           <div className="mt-6 space-y-5">
             {item.contentBlocks?.length ? item.contentBlocks.map((block, blockIndex) => block.type === "image" ? (
               <AnnouncementImage key={`${block.imageId}-${blockIndex}`} announcementId={item.id} imageId={block.imageId} alt={block.alt} previewUrl={block.previewUrl} />
+            ) : block.type === "video" ? (
+              <AnnouncementVideo key={`${block.videoId}-${blockIndex}`} announcementId={item.id} videoId={block.videoId} alt={block.alt} previewUrl={block.previewUrl} />
             ) : block.text.trim() ? (
               <AnnouncementText key={`text-${blockIndex}`} block={block} />
             ) : null) : <p className="whitespace-pre-line text-sm leading-7 text-slate-600">{item.body}</p>}

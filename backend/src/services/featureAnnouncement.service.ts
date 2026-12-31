@@ -88,6 +88,14 @@ const announcementContentBlockSchema = z.discriminatedUnion("type", [
     alt: z.string().trim().max(200).default("")
   }).refine((block) => Boolean(block.imageId) !== (block.fileIndex !== undefined), {
     message: "Each guide image must reference an existing image or an uploaded file."
+  }),
+  z.object({
+    type: z.literal("video"),
+    videoId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+    fileIndex: z.number().int().min(0).max(3).optional(),
+    alt: z.string().trim().max(200).default("")
+  }).refine((block) => Boolean(block.videoId) !== (block.fileIndex !== undefined), {
+    message: "Each guide video must reference an existing video or an uploaded file."
   })
 ]);
 
@@ -122,18 +130,21 @@ export const announcementInputSchema = z.object({
     context.addIssue({ code: "custom", path: ["summary"], message: "Summary must be at least 10 characters." });
   }
   if (value.contentBlocks) {
-    const imageBlocks = value.contentBlocks.filter((block) => block.type === "image");
+    const mediaBlocks = value.contentBlocks.filter((block) => block.type !== "text");
     const text = value.contentBlocks.filter((block) => block.type === "text").map((block) => announcementTextFromBlock(block).trim()).filter(Boolean).join("\n\n");
-    if (imageBlocks.length > 4) {
-      context.addIssue({ code: "custom", path: ["contentBlocks"], message: "An announcement can include up to four images." });
+    if (mediaBlocks.length > 4) {
+      context.addIssue({ code: "custom", path: ["contentBlocks"], message: "An announcement can include up to four images or videos." });
     }
     if (text.length > 2000) {
       context.addIssue({ code: "custom", path: ["contentBlocks"], message: "Details must be 2,000 characters or fewer." });
     }
-    const fileIndexes = imageBlocks.filter((block) => block.fileIndex !== undefined).map((block) => block.fileIndex);
-    const imageIds = imageBlocks.filter((block) => block.imageId).map((block) => block.imageId);
-    if (new Set(fileIndexes).size !== fileIndexes.length || new Set(imageIds).size !== imageIds.length) {
-      context.addIssue({ code: "custom", path: ["contentBlocks"], message: "Each guide image can only be placed once." });
+    for (const type of ["image", "video"] as const) {
+      const blocks = mediaBlocks.filter((block) => block.type === type);
+      const fileIndexes = blocks.filter((block) => block.fileIndex !== undefined).map((block) => block.fileIndex);
+      const savedIds = blocks.map((block) => block.type === "image" ? block.imageId : block.videoId).filter(Boolean);
+      if (new Set(fileIndexes).size !== fileIndexes.length || new Set(savedIds).size !== savedIds.length) {
+        context.addIssue({ code: "custom", path: ["contentBlocks"], message: "Each guide image or video can only be placed once." });
+      }
     }
   }
   const hrefs = [...new Set([

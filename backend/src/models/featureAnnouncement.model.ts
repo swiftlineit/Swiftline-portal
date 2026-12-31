@@ -13,15 +13,20 @@ export type FeatureAnnouncementTextRun =
 
 export type FeatureAnnouncementContentBlock =
   | { type: "text"; text: string; runs?: FeatureAnnouncementTextRun[] }
-  | { type: "image"; imageId: mongoose.Types.ObjectId; alt: string };
+  | { type: "image"; imageId: mongoose.Types.ObjectId; alt: string }
+  | { type: "video"; videoId: mongoose.Types.ObjectId; alt: string };
 
 export interface IFeatureAnnouncementImage {
   _id: mongoose.Types.ObjectId;
   originalName: string;
   storageKey: string;
-  mimeType: "image/jpeg" | "image/png" | "image/webp";
+  mimeType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
   size: number;
   uploadedAt: Date;
+}
+
+export interface IFeatureAnnouncementVideo extends Omit<IFeatureAnnouncementImage, "mimeType"> {
+  mimeType: "video/mp4" | "video/webm";
 }
 
 export interface IFeatureAnnouncement extends mongoose.Document, TenantOwnedFields {
@@ -30,6 +35,7 @@ export interface IFeatureAnnouncement extends mongoose.Document, TenantOwnedFiel
   body: string;
   contentBlocks: FeatureAnnouncementContentBlock[];
   images: IFeatureAnnouncementImage[];
+  videos: IFeatureAnnouncementVideo[];
   targetHrefs: string[];
   targetHref: string;
   clientTargetHref: string | null;
@@ -51,7 +57,7 @@ const announcementSchema = new mongoose.Schema<IFeatureAnnouncement>({
   body: { type: String, trim: true, maxlength: 2000, default: "" },
   contentBlocks: {
     type: [new mongoose.Schema({
-      type: { type: String, required: true, enum: ["text", "image"] },
+      type: { type: String, required: true, enum: ["text", "image", "video"] },
       text: { type: String, maxlength: 2000 },
       runs: {
         type: [new mongoose.Schema({
@@ -64,6 +70,7 @@ const announcementSchema = new mongoose.Schema<IFeatureAnnouncement>({
         default: undefined
       },
       imageId: { type: mongoose.Schema.Types.ObjectId },
+      videoId: { type: mongoose.Schema.Types.ObjectId },
       alt: { type: String, trim: true, maxlength: 200, default: "" }
     }, { _id: false })],
     default: []
@@ -72,7 +79,17 @@ const announcementSchema = new mongoose.Schema<IFeatureAnnouncement>({
     type: [new mongoose.Schema<IFeatureAnnouncementImage>({
       originalName: { type: String, required: true, trim: true, maxlength: 200 },
       storageKey: { type: String, required: true, trim: true, maxlength: 1024 },
-      mimeType: { type: String, required: true, enum: ["image/jpeg", "image/png", "image/webp"] },
+      mimeType: { type: String, required: true, enum: ["image/jpeg", "image/png", "image/webp", "image/gif"] },
+      size: { type: Number, required: true, min: 1 },
+      uploadedAt: { type: Date, default: Date.now }
+    })],
+    default: []
+  },
+  videos: {
+    type: [new mongoose.Schema<IFeatureAnnouncementVideo>({
+      originalName: { type: String, required: true, trim: true, maxlength: 200 },
+      storageKey: { type: String, required: true, trim: true, maxlength: 1024 },
+      mimeType: { type: String, required: true, enum: ["video/mp4", "video/webm"] },
       size: { type: Number, required: true, min: 1 },
       uploadedAt: { type: Date, default: Date.now }
     })],
