@@ -4,6 +4,8 @@
   "description": "",
   "main": "dist/server.js",
   "scripts": {
+    "test:staff-email:offline": "node src/scripts/runPrepaidOfflineTests.mjs --staff-email-only",
+    "migrate:staff-email-verification": "tsx src/scripts/migrateStaffEmailVerificationIndexes.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "audit:wallet-fresh-start": "tsx src/scripts/migrateStaticQrWalletFreshStart.ts",

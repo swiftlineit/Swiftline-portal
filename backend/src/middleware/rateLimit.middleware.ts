@@ -279,6 +279,28 @@ export const publicBusinessAccountCreateLimiter = rateLimit({
   legacyHeaders: false
 });
 
+function staffEmailOtpActorKey(request: Request) {
+  return String((request as Request & { user?: { _id?: unknown } }).user?._id ?? "anonymous");
+}
+
+export const staffEmailOtpRequestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyGenerator: staffEmailOtpActorKey,
+  message: { success: false, message: "Too many staff email code requests. Try again in 15 minutes." },
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+export const staffEmailOtpVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyGenerator: staffEmailOtpActorKey,
+  message: { success: false, message: "Too many staff email verification attempts. Try again in 15 minutes." },
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
 export const publicEmailOtpRequestLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: env.NODE_ENV === "production" ? 5 : 100,

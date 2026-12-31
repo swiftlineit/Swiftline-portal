@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,6 +8,7 @@ import { toast } from "react-toastify";
 import { FiCheckCircle, FiRefreshCw, FiUser } from "react-icons/fi";
 import { AddressAutocompleteField } from "@/components/business-accounts/AddressAutocompleteField";
 import InfoTooltip from "@/components/ui/InfoTooltip";
+import { OTP_LENGTH } from "@/components/auth/OtpCodeInput";
 import {
   ACCEPTED_PROFILE_IMAGES,
   BranchField,
@@ -30,7 +31,7 @@ import {
   staffRoles,
   type InternalRole
 } from "@/lib/roles";
-import { createStaff, listUserBranchOptions } from "@/lib/users";
+import { createStaff, listUserBranchOptions, requestStaffEmailOtp, verifyStaffEmailOtp, UserApiError } from "@/lib/users";
 import { useGuardedNavigate, useUnsavedChanges } from "@/lib/useUnsavedChanges";
 
 const emptyForm = {
@@ -136,11 +137,31 @@ export default function AddStaffForm({ canGrantAdmin }: { canGrantAdmin: boolean
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [staffPersisted, setStaffPersisted] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpBusy, setOtpBusy] = useState<"send" | "verify" | null>(null);
+  const [otpError, setOtpError] = useState("");
+  const [otpExpiresAt, setOtpExpiresAt] = useState(0);
+  const [resendAt, setResendAt] = useState(0);
+  const [verification, setVerification] = useState<{ email: string; token: string; expiresAt: number } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const emailRequestVersion = useRef(0);
+  const otpInputId = useId();
+  const normalizedEmail = values.email.trim().toLowerCase();
+  const emailVerified = verification?.email === normalizedEmail && verification.expiresAt > now;
+  const resendSeconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  const otpSeconds = Math.max(0, Math.ceil((otpExpiresAt - now) / 1000));
+
+  useEffect(() => () => { emailRequestVersion.current += 1; }, []);
+  useEffect(() => {
+    if (!resendAt && !otpExpiresAt && !verification) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [resendAt, otpExpiresAt, verification]);
 
   // Documents and branch assignments count as unsaved work too, not just the
   // typed fields.
-  // No draft option: creating a staff member issues an activation invitation,
-  // so there is no half-created state for one to be saved into.
+  // No draft option: the account is created only after email verification and
+  // the complete form submission; temporary OTP records are not staff drafts.
   useUnsavedChanges(
     !staffPersisted
     && (JSON.stringify(values) !== JSON.stringify(emptyForm)
@@ -165,8 +186,73 @@ export default function AddStaffForm({ canGrantAdmin }: { canGrantAdmin: boolean
   }, []);
 
   function setValue<Key extends keyof FormValues>(key: Key, value: FormValues[Key]) {
+    if (saving) return;
+    if (key === "email" && String(value).trim().toLowerCase() !== normalizedEmail) {
+      emailRequestVersion.current += 1;
+      setVerification(null);
+      setOtpCode("");
+      setOtpError("");
+      setOtpBusy(null);
+      setOtpExpiresAt(0);
+      setResendAt(0);
+    }
     setValues((current) => ({ ...current, [key]: value }));
     setFieldErrors((current) => ({ ...current, [key]: undefined }));
+  }
+
+  async function sendEmailOtp() {
+    if (otpBusy || saving || resendSeconds > 0) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setFieldErrors((current) => ({ ...current, email: "Enter a valid email address." }));
+      return;
+    }
+    const version = ++emailRequestVersion.current;
+    setFieldErrors((current) => ({ ...current, email: undefined }));
+    setOtpBusy("send");
+    setOtpError("");
+    setOtpCode("");
+    setVerification(null);
+    setOtpExpiresAt(0);
+    try {
+      const result = await requestStaffEmailOtp(normalizedEmail);
+      if (version !== emailRequestVersion.current) return;
+      const receivedAt = Date.now();
+      setNow(receivedAt);
+      setOtpExpiresAt(receivedAt + result.expiresInSeconds * 1000);
+      setResendAt(receivedAt + result.resendInSeconds * 1000);
+    } catch (error) {
+      if (version !== emailRequestVersion.current) return;
+      setOtpError(error instanceof Error ? error.message : "Unable to send the email code.");
+      if (error instanceof UserApiError && error.resendInSeconds) {
+        setNow(Date.now());
+        setResendAt(Date.now() + error.resendInSeconds * 1000);
+      }
+    } finally {
+      if (version === emailRequestVersion.current) setOtpBusy(null);
+    }
+  }
+
+  async function verifyEmailOtp() {
+    if (otpBusy || saving || otpCode.length !== OTP_LENGTH || otpExpiresAt <= Date.now()) return;
+    const version = ++emailRequestVersion.current;
+    setOtpBusy("verify");
+    setOtpError("");
+    try {
+      const result = await verifyStaffEmailOtp(normalizedEmail, otpCode);
+      if (version !== emailRequestVersion.current) return;
+      if (result.verifiedEmail !== normalizedEmail) throw new Error("The verified email does not match. Request a new code.");
+      const receivedAt = Date.now();
+      setNow(receivedAt);
+      setVerification({ email: result.verifiedEmail, token: result.verificationToken, expiresAt: receivedAt + result.expiresInSeconds * 1000 });
+      setFieldErrors((current) => ({ ...current, email: undefined }));
+      setOtpCode("");
+    } catch (error) {
+      if (version !== emailRequestVersion.current) return;
+      setOtpError(error instanceof Error ? error.message : "Unable to verify the email code.");
+      if (error instanceof UserApiError && error.code === "STAFF_EMAIL_OTP_INVALID") setOtpExpiresAt(0);
+    } finally {
+      if (version === emailRequestVersion.current) setOtpBusy(null);
+    }
   }
 
   function setDocument(field: DocumentField, file?: File) {
@@ -236,6 +322,11 @@ export default function AddStaffForm({ canGrantAdmin }: { canGrantAdmin: boolean
   }
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (saving) return;
+    if (!verification || verification.email !== normalizedEmail || verification.expiresAt <= Date.now() || otpBusy) {
+      setOtpError("Verify the new staff member's email before creating the account.");
+      return;
+    }
 
     const errors = validate();
     if (Object.keys(errors).length) {
@@ -250,6 +341,7 @@ export default function AddStaffForm({ canGrantAdmin }: { canGrantAdmin: boolean
 
     try {
       const form = new FormData();
+      form.append("verificationToken", verification.token);
       for (const [key, value] of Object.entries(values)) {
         if (value) form.append(key, String(value).trim());
       }
@@ -267,6 +359,12 @@ export default function AddStaffForm({ canGrantAdmin }: { canGrantAdmin: boolean
       toast.success(created.message || "Staff member created successfully.");
       router.push(`/dashboard/users/${created.user._id}`);
     } catch (caughtError) {
+      if (caughtError instanceof UserApiError && caughtError.code === "STAFF_EMAIL_VERIFICATION_REQUIRED") {
+        setVerification(null);
+        setOtpExpiresAt(0);
+        setOtpCode("");
+        setOtpError(caughtError.message);
+      }
       const message = caughtError instanceof Error ? caughtError.message : "Unable to create the staff member.";
       const normalized = message.toLowerCase();
       if (normalized.includes("email")) setFieldErrors((current) => ({ ...current, email: message }));
@@ -364,6 +462,25 @@ export default function AddStaffForm({ canGrantAdmin }: { canGrantAdmin: boolean
                   maxLength={60}
                 />
 
+                <DateField
+                  label="Date of birth"
+                  error={fieldErrors.dateOfBirth}
+                  value={values.dateOfBirth}
+                  onChange={(value) => setValue("dateOfBirth", value)}
+                />
+
+                <InputField
+                  label="Phone"
+                  required
+                  error={fieldErrors.phone}
+                  value={values.phone}
+                  onChange={(value) => setValue("phone", value)}
+                  placeholder="+91 98765 43210"
+                  autoComplete="tel"
+                  inputMode="tel"
+                  maxLength={20}
+                />
+
                 <InputField
                   label="Email"
                   required
@@ -381,26 +498,71 @@ export default function AddStaffForm({ canGrantAdmin }: { canGrantAdmin: boolean
                     }));
                   }}
                   autoComplete="email"
+                  maxLength={120}
                 />
 
-                <InputField
-                  label="Phone"
-                  required
-                  error={fieldErrors.phone}
-                  value={values.phone}
-                  onChange={(value) => setValue("phone", value)}
-                  placeholder="+91 98765 43210"
-                  autoComplete="tel"
-                  inputMode="tel"
-                  maxLength={20}
-                />
-
-                <DateField
-                  label="Date of birth"
-                  error={fieldErrors.dateOfBirth}
-                  value={values.dateOfBirth}
-                  onChange={(value) => setValue("dateOfBirth", value)}
-                />
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <label htmlFor={otpExpiresAt > 0 && !emailVerified ? otpInputId : undefined} className="block">
+                        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                          {otpExpiresAt > 0 && !emailVerified ? "Enter OTP" : "Email verification"}
+                        </span>
+                      </label>
+                      <InfoTooltip
+                        text="Select Send OTP to email a six-digit code to the new staff member. Ask them for the code, enter it here, then select Verify. The code expires in 10 minutes. You must verify their email before creating the account."
+                        portal
+                      />
+                    </div>
+                    {otpExpiresAt > 0 && !emailVerified ? (
+                      <button type="button" onClick={() => void sendEmailOtp()} disabled={Boolean(otpBusy) || saving || resendSeconds > 0}
+                        className="shrink-0 text-xs font-semibold text-[#0D1282] disabled:cursor-not-allowed disabled:text-slate-400">
+                        {resendSeconds > 0 ? `Resend in ${resendSeconds}s` : "Resend OTP"}
+                      </button>
+                    ) : null}
+                  </div>
+                  {emailVerified ? (
+                    <p role="status" className="mt-1.5 flex h-10 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-700">
+                      <FiCheckCircle aria-hidden="true" /> Email verified
+                    </p>
+                  ) : otpExpiresAt > 0 ? (
+                    <div className="relative mt-1.5">
+                      <input
+                        id={otpInputId}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={OTP_LENGTH}
+                        placeholder="6-digit code"
+                        value={otpCode}
+                        onChange={(event) => { setOtpCode(event.target.value.replace(/\D/g, "").slice(0, OTP_LENGTH)); setOtpError(""); }}
+                        onPaste={(event) => {
+                          event.preventDefault();
+                          setOtpCode(event.clipboardData.getData("text").replace(/\D/g, "").slice(0, OTP_LENGTH));
+                          setOtpError("");
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") { event.preventDefault(); void verifyEmailOtp(); }
+                        }}
+                        disabled={Boolean(otpBusy) || saving || otpSeconds === 0}
+                        aria-invalid={Boolean(otpError)}
+                        className={`h-10 w-full rounded-lg border bg-white py-2 pl-3 pr-20 text-sm text-slate-900 outline-none transition focus:ring-2 disabled:cursor-not-allowed disabled:bg-slate-50 ${otpError ? "border-red-400 focus:border-red-500 focus:ring-red-100" : "border-slate-300 focus:border-[#0D1282] focus:ring-blue-100"}`}
+                      />
+                      <button type="button" aria-label="Verify email" onClick={() => void verifyEmailOtp()} disabled={Boolean(otpBusy) || saving || otpCode.length !== OTP_LENGTH || otpSeconds === 0}
+                        className="absolute inset-y-1 right-1 rounded-md bg-[#0D1282] px-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-400">
+                        {otpBusy === "verify" ? "Verifying..." : "Verify"}
+                      </button>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={() => void sendEmailOtp()} disabled={Boolean(otpBusy) || saving || resendSeconds > 0}
+                      className="mt-1.5 inline-flex h-10 w-full items-center justify-center rounded-lg border border-[#0D1282]/25 bg-white px-3 text-sm font-semibold text-[#0D1282] transition hover:bg-[#0D1282]/5 disabled:cursor-not-allowed disabled:opacity-50">
+                      {otpBusy === "send" ? "Sending..." : resendSeconds > 0 ? `Resend in ${resendSeconds}s` : "Send OTP"}
+                    </button>
+                  )}
+                  {otpExpiresAt > 0 && !emailVerified ? <p role="status" className="mt-1 text-xs text-slate-500">{otpSeconds > 0 ? `Code expires in ${Math.floor(otpSeconds / 60)}:${String(otpSeconds % 60).padStart(2, "0")}` : "Code expired. Send a new code."}</p> : null}
+                  {verification && !emailVerified ? <p role="status" className="mt-1 text-xs text-amber-700">Email verification expired. Send a new code.</p> : null}
+                  {otpError ? <p role="alert" className="mt-1 text-xs font-medium text-red-600">{otpError}</p> : null}
+                </div>
               </div>
 
               <div className="border-t border-slate-100 pt-5">
@@ -650,7 +812,7 @@ export default function AddStaffForm({ canGrantAdmin }: { canGrantAdmin: boolean
 
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || !emailVerified || Boolean(otpBusy)}
             className="inline-flex h-9 items-center justify-center rounded-lg bg-[#0D1282] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#090d68] disabled:cursor-not-allowed disabled:bg-slate-400"
           >
             {saving ? "Creating..." : "Create Staff"}

@@ -4,6 +4,8 @@ import { createStaffUser, getStaffUser, updateStaffUser, viewStaffDocument, view
 import { attachUser, requireRole } from "../middleware/auth.middleware.js";
 import { staffDocumentUpload } from "../middleware/staffDocumentUpload.middleware.js";
 import { listUserSessions, terminateUserSessions } from "../controllers/userSession.controller.js";
+import { requestStaffEmailVerification, verifyStaffEmailVerification } from "../controllers/staffEmailVerification.controller.js";
+import { staffEmailOtpRequestLimiter, staffEmailOtpVerifyLimiter } from "../middleware/rateLimit.middleware.js";
 import {
   approveClientAccessRequest,
   completeClientAccessRequest,
@@ -30,6 +32,8 @@ userRouter.get("/access-requests", requireAdmin, listClientAccessRequests);
 userRouter.post("/access-requests/:requestId/approve", requireAdmin, approveClientAccessRequest);
 userRouter.post("/access-requests/:requestId/complete", requireAdmin, completeClientAccessRequest);
 userRouter.post("/access-requests/:requestId/decline", requireAdmin, declineClientAccessRequest);
+userRouter.post("/staff/email-otp/request", staffEmailOtpRequestLimiter, requestStaffEmailVerification);
+userRouter.post("/staff/email-otp/verify", staffEmailOtpVerifyLimiter, verifyStaffEmailVerification);
 userRouter.post("/staff", staffDocumentUpload, createStaffUser);
 userRouter.get("/:id/profile-image", viewStaffProfileImage);
 userRouter.get("/:id/documents/:documentType", viewStaffDocument);

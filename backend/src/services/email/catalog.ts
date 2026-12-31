@@ -144,6 +144,7 @@ const catalog: Record<string, CatalogEntry> = {
   // watching a countdown, so this must overtake every queued invoice and digest.
   LOGIN_OTP: { category: "TRANSACTIONAL", priority: 99 },
   BUSINESS_ACCOUNT_EMAIL_OTP: { category: "TRANSACTIONAL", priority: 99 },
+  STAFF_EMAIL_OTP: { category: "TRANSACTIONAL", priority: 99 },
   PICKUP_OTP: { category: "TRANSACTIONAL", priority: 98 },
 
   // Pickup requests and milestones are operationally time-bound commitments;

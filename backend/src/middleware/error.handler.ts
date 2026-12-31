@@ -7,6 +7,7 @@ import type {
 import { RateCardScopeError } from "../services/rateCardScope.service.js";
 import { getTenantContext } from "../services/tenantScope.service.js";
 import { TenantScopeError } from "../models/plugins/tenantOwnedSchema.plugin.js";
+import { StaffEmailVerificationError } from "../services/staffEmailVerification.service.js";
 
 export const notFoundHandler = (
   request: Request,
@@ -24,6 +25,12 @@ export const errorHandler: ErrorRequestHandler = (
   response: Response,
   _next: NextFunction
 ): void => {
+  if (error instanceof StaffEmailVerificationError) {
+    response.setHeader("Cache-Control", "no-store");
+    if (error.resendInSeconds) response.setHeader("Retry-After", String(error.resendInSeconds));
+    response.status(error.statusCode).json({ success: false, code: error.code, message: error.message, resendInSeconds: error.resendInSeconds });
+    return;
+  }
   if (error instanceof RateCardScopeError) {
     response.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
     return;

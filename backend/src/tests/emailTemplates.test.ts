@@ -6,6 +6,19 @@ import { renderEmail } from "../services/email/layout.js";
 import { getEmailTemplate, hasEmailTemplate } from "../services/email/templates/index.js";
 import { getEmailPolicy } from "../services/email/catalog.js";
 
+test("staff email OTP uses a dedicated transactional template and preserves leading zeros", () => {
+  const { content, html, text } = render("STAFF_EMAIL_OTP", { code: "012345", expiresInMinutes: 10 });
+  assert.equal(hasEmailTemplate("STAFF_EMAIL_OTP"), true);
+  assert.equal(getEmailPolicy("STAFF_EMAIL_OTP")?.category, "TRANSACTIONAL");
+  assert.match(content.subject, /staff account/);
+  assert.match(html, /012345/);
+  assert.match(text, /012345/);
+  assert.match(text, /10 minutes/);
+  assert.match(text, /Admin or HR/);
+  assert.doesNotMatch(content.subject, /012345/);
+  assert.doesNotMatch(content.preheader ?? "", /012345/);
+});
+
 const shipmentPayload = {
   trackingNumber: "SWL000123456",
   customerReference: "REF-8891",

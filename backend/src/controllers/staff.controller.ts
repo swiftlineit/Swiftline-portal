@@ -25,6 +25,7 @@ import {
   streamObjectToResponse
 } from "../services/storage/storage.service.js";
 import { recordAudit } from "../services/audit/recordAudit.js";
+import { assertStaffEmailVerified, createEmailVerifiedStaffUser } from "../services/staffEmailVerification.service.js";
 
 // Aadhaar numbers are 12 digits and never begin with 0 or 1.
 const aadhaarPattern = /^[2-9][0-9]{11}$/;
@@ -67,6 +68,7 @@ const staffBodySchema = z.object({
   firstName: z.string().trim().min(1, "First name is required.").max(60),
   lastName: z.string().trim().min(1, "Last name is required.").max(60),
   email: z.string().trim().email("Enter a valid email address.").max(120),
+  verificationToken: z.string().default(""),
   phone: z.string().trim().regex(phonePattern, "Enter a valid phone number."),
   role: z.enum(internalRoleValues),
   password: z.string().min(8, "Password must be at least 8 characters.").max(128),
@@ -259,12 +261,16 @@ async function buildStaffProfile(
   data: StaffBody,
   files: UploadedStaffFiles,
   userId: mongoose.Types.ObjectId,
-  createdBy: mongoose.Types.ObjectId | null
+  createdBy: mongoose.Types.ObjectId | null,
+  storedKeys: string[]
 ): Promise<IStaffProfile> {
   const documents: Partial<Record<StaffDocumentType, IStaffDocument>> = {};
   for (const type of staffDocumentTypes) {
     const file = files[type];
-    if (file) documents[type] = await storeStaffDocument(type, file, userId);
+    if (file) {
+      documents[type] = await storeStaffDocument(type, file, userId);
+      storedKeys.push(documents[type]!.storageKey);
+    }
   }
 
   return {
@@ -415,25 +421,22 @@ export async function createStaffUser(request: Request, response: Response): Pro
   if (!isAdmin && !branchIds.length) return reject(400, "Assign at least one branch.");
 
   const createdBy = getAuthenticatedUserId(request);
+  if (!createdBy) return reject(401, "Unauthorized");
+  const verification = { email, requestedBy: createdBy, verificationToken: data.verificationToken };
+  await assertStaffEmailVerified(verification);
   const passwordHash = await hashPassword(data.password);
 
   // Generated up front because every storage key is namespaced by the owner's id
   // and the documents have to be stored before the record that references them.
   const userId = new mongoose.Types.ObjectId();
-  const profileImage = files.profileImage
-    ? await storeProfileImage(files.profileImage, userId)
-    : null;
-  const staffProfile = await buildStaffProfile(data, files, userId, createdBy);
-  const storedKeys = [
-    ...(profileImage ? [profileImage.storageKey] : []),
-    ...staffDocumentTypes
-      .map((type) => staffProfile.documents?.[type]?.storageKey)
-      .filter((key): key is string => Boolean(key))
-  ];
+  const storedKeys: string[] = [];
 
   let staffUser;
   try {
-    staffUser = await User.create({
+    const profileImage = files.profileImage ? await storeProfileImage(files.profileImage, userId) : null;
+    if (profileImage) storedKeys.push(profileImage.storageKey);
+    const staffProfile = await buildStaffProfile(data, files, userId, createdBy, storedKeys);
+    staffUser = await createEmailVerifiedStaffUser(verification, {
       _id: userId,
       firstName: data.firstName,
       lastName: data.lastName,
@@ -444,8 +447,6 @@ export async function createStaffUser(request: Request, response: Response): Pro
       role: data.role,
       assignedBranches: branchIds,
       userStatus: "active",
-      isVerified: true,
-      emailVerifiedAt: new Date(),
       invitedBy: createdBy,
       profileImage,
       staffProfile
@@ -474,7 +475,8 @@ export async function createStaffUser(request: Request, response: Response): Pro
       metadata: {
         email: staffUser.email,
         role: staffUser.role,
-        assignedBranchCount: staffUser.assignedBranches.length
+        assignedBranchCount: staffUser.assignedBranches.length,
+        emailVerifiedAt: staffUser.emailVerifiedAt
       }
     });
   }

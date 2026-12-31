@@ -50,11 +50,12 @@ try {
   await bootstrap.close();
   const uri = `mongodb://127.0.0.1:${port}/sl_prepaid_offline?replicaSet=swiftline-prepaid-test`;
   const walletOnly = process.argv.includes("--wallet-only");
+  const staffEmailOnly = process.argv.includes('--staff-email-only');
   const paymentOnly = process.argv.includes('--payment-only');
   const operatorBookingOnly = process.argv.includes('--operator-booking-only');
-  if ([walletOnly, paymentOnly, operatorBookingOnly].filter(Boolean).length > 1) throw new Error('Choose one offline test mode.');
+  if ([walletOnly, paymentOnly, operatorBookingOnly, staffEmailOnly].filter(Boolean).length > 1) throw new Error('Choose one offline test mode.');
   console.log('Running tests against a temporary local replica set. External service access is blocked.');
-  const testFiles = walletOnly ? ["src/tests/prepaidWorkflow.offline.integration.test.ts", "src/tests/staticQrWalletFreshStart.test.ts"] : paymentOnly
+  const testFiles = staffEmailOnly ? ['src/tests/staffEmailVerification.integration.test.ts', 'src/tests/emailTemplates.test.ts'] : walletOnly ? ["src/tests/prepaidWorkflow.offline.integration.test.ts", "src/tests/staticQrWalletFreshStart.test.ts"] : paymentOnly
     ? [
         'src/tests/prepaidWorkflow.offline.integration.test.ts',
         'src/tests/shipmentDirectPayment.controller.test.ts',

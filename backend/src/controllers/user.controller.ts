@@ -10,6 +10,8 @@ import { validateAssignedBranches } from "../utils/assignedBranches.js";
 import { normalizePortalRole } from "../utils/portalRole.js";
 import { serializeStaffProfile } from "./staff.controller.js";
 import { recordAudit } from "../services/audit/recordAudit.js";
+import { assertStaffEmailVerified, createEmailVerifiedStaffUser } from "../services/staffEmailVerification.service.js";
+import { normalizeUserEmail } from "../services/userIdentity.service.js";
 
 function getAuthenticatedUserId(request: Request): mongoose.Types.ObjectId | null {
   const user = (request as Request & { user?: { _id?: unknown } }).user;
@@ -23,7 +25,8 @@ const createUserSchema = z.object({
   password: z.string().min(6),
   role: z.enum(assignableRoleValues),
   name: z.string().optional(),
-  assignedBranches: z.array(z.string()).optional().default([])
+  assignedBranches: z.array(z.string()).optional().default([]),
+  verificationToken: z.string().default("")
 });
 
 export async function listUsers(_req: Request, res: Response): Promise<Response> {
@@ -51,6 +54,14 @@ export async function createUser(req: Request, res: Response): Promise<Response>
   if (!parsed.success) return res.status(400).json({ success: false, errors: parsed.error.format() });
 
   const { email, password, role, name, assignedBranches } = parsed.data;
+  const actorId = getAuthenticatedUserId(req);
+  const verification = role !== "client" && actorId
+    ? { email: normalizeUserEmail(email), requestedBy: actorId, verificationToken: parsed.data.verificationToken }
+    : null;
+  if (role !== "client") {
+    if (!verification) return res.status(401).json({ success: false, message: "Unauthorized" });
+    await assertStaffEmailVerified(verification);
+  }
 
   const existing = await User.findOne({ email }).exec();
   if (existing) return res.status(409).json({ success: false, message: "User already exists" });
@@ -59,16 +70,16 @@ export async function createUser(req: Request, res: Response): Promise<Response>
 
   const branchIds = await validateAssignedBranches(assignedBranches);
   if (!branchIds) return res.status(400).json({ success: false, message: "Select valid active branches." });
-  const user = await User.create({
+  const payload = {
     email,
     passwordHash,
     role,
     name,
     isVerified: true,
     assignedBranches: role === "client" ? [] : branchIds
-  });
+  };
+  const user = verification ? await createEmailVerifiedStaffUser(verification, payload) : await User.create(payload);
 
-  const actorId = getAuthenticatedUserId(req);
   if (actorId) {
     await recordAudit({
       action: "USER_CREATED",
@@ -78,7 +89,8 @@ export async function createUser(req: Request, res: Response): Promise<Response>
       metadata: {
         email: user.email,
         role: user.role,
-        assignedBranchCount: user.assignedBranches.length
+        assignedBranchCount: user.assignedBranches.length,
+        ...(role !== "client" ? { emailVerifiedAt: user.emailVerifiedAt } : {})
       }
     });
   }

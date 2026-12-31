@@ -3,6 +3,7 @@ import { env } from "../config/env.js";
 import { enqueueEmails } from "./email/enqueue.js";
 import { flushOutboxRow } from "./email/dispatcher.js";
 import { isMailConfigured } from "./email/transport.js";
+import { EmailOutbox } from "../models/emailOutbox.model.js";
 
 type ClientInvitationEmailInput = {
   to: string;
@@ -70,7 +71,7 @@ function keyForSecret(prefix: string, secret: string) {
  * instead and is never awaited on a request.
  */
 async function enqueueAndSendNow(params: {
-  notificationType: "CLIENT_INVITATION" | "OPERATOR_INVITATION" | "PASSWORD_RESET" | "LOGIN_OTP" | "BUSINESS_ACCOUNT_EMAIL_OTP" | "PICKUP_OTP";
+  notificationType: "CLIENT_INVITATION" | "OPERATOR_INVITATION" | "PASSWORD_RESET" | "LOGIN_OTP" | "BUSINESS_ACCOUNT_EMAIL_OTP" | "STAFF_EMAIL_OTP" | "PICKUP_OTP";
   idempotencyKey: string;
   to: string;
   name: string;
@@ -166,6 +167,35 @@ export async function sendLoginOtpEmail(input: LoginOtpEmailInput): Promise<Mail
     },
     context: { to: input.to }
   });
+}
+
+export async function sendStaffEmailOtpEmail(input: LoginOtpEmailInput): Promise<MailDeliveryResult> {
+  // Noop reports a successful dispatch, but it never delivers a code. Staff
+  // onboarding must not report delivery when the transport intentionally skips it.
+  if (env.MAIL_DRIVER === "noop") return { sent: false, skipped: true };
+  const idempotencyKey = keyForSecret("STAFF_EMAIL_OTP", `${input.to.toLowerCase()}:${input.code}:${input.expiresAt.getTime()}`);
+  try {
+    return await enqueueAndSendNow({
+      notificationType: "STAFF_EMAIL_OTP",
+      idempotencyKey,
+      to: input.to,
+      name: input.name,
+      subject: "Verify your email for your Swiftline staff account",
+      payload: {
+        code: input.code,
+        expiresAt: input.expiresAt,
+        expiresInMinutes: Math.max(1, Math.round((input.expiresAt.getTime() - Date.now()) / 60_000))
+      },
+      context: { to: input.to }
+    });
+  } catch (error) {
+    // The caller invalidates failed codes. Do not retry that obsolete code
+    // through the background drain after the administrator requests another.
+    await EmailOutbox.updateOne({ idempotencyKey: `${idempotencyKey}:${input.to.toLowerCase()}:email`, status: "PENDING" }, {
+      $set: { status: "CANCELLED", lastError: "Staff verification code invalidated after delivery failure." }
+    }).exec();
+    throw error;
+  }
 }
 
 export async function sendBusinessAccountOtpEmail(input: LoginOtpEmailInput): Promise<MailDeliveryResult> {

@@ -88,11 +88,18 @@ function findFirstApiError(value: unknown): string {
     .find(Boolean) || "";
 }
 
+export class UserApiError extends Error {
+  constructor(message: string, public readonly code?: string, public readonly resendInSeconds?: number) {
+    super(message);
+    this.name = "UserApiError";
+  }
+}
+
 async function parseApiResponse<T>(response: Response): Promise<T> {
   const data = await response.json();
   if (!response.ok || !data.success) {
     const formattedError = findFirstApiError(data.errors);
-    throw new Error(data.message || formattedError || "Request failed");
+    throw new UserApiError(data.message || formattedError || "Request failed", data.code, data.resendInSeconds);
   }
   return data as T;
 }
@@ -117,12 +124,21 @@ export async function updateUserStatus(userId: string, status: User["userStatus"
   return parseApiResponse<{ success: true; user: User }>(response);
 }
 
-/**
- * Creates an internal staff member.
- *
- * The body is multipart because it carries the KYC documents, so no
- * Content-Type is set here- the browser adds it along with the boundary.
- */
+export async function requestStaffEmailOtp(email: string) {
+  const response = await fetchWithAuth(apiUrl("/api/v1/users/staff/email-otp/request"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email })
+  });
+  return parseApiResponse<{ success: true; message: string; expiresInSeconds: number; resendInSeconds: number }>(response);
+}
+
+export async function verifyStaffEmailOtp(email: string, code: string) {
+  const response = await fetchWithAuth(apiUrl("/api/v1/users/staff/email-otp/verify"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, code })
+  });
+  return parseApiResponse<{ success: true; verifiedEmail: string; verificationToken: string; expiresInSeconds: number }>(response);
+}
+
+/** Multipart preserves KYC uploads; the browser supplies the boundary. */
 export async function createStaff(form: FormData) {
   const response = await fetchWithAuth(apiUrl("/api/v1/users/staff"), {
     method: "POST",
